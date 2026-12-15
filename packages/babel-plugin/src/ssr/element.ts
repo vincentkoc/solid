@@ -207,7 +207,7 @@ export function transformElement(
   // last value (matching DOM-mode and JSX spread semantics). Strip the
   // earlier occurrences before the rest of the SSR transform runs.
   {
-    const seenAttributes: Record<string, JSXAttributePath> = {};
+    const seenAttributes: Record<string, JSXAttributePath> = Object.create(null);
     const duplicates: JSXAttributePath[] = [];
     path
       .get("openingElement")
