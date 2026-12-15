@@ -829,6 +829,73 @@ describe("Tagged JSX Integration Tests", () => {
         dispose();
       }));
 
+    it("attaches a wide list after constructing all siblings", () => {
+      let first!: Element;
+      const observed: (Node | null)[] = [];
+      const arities: number[] = [];
+      const observers: MutationObserver[] = [];
+      customElements.define(
+        "wide-list-parent",
+        class extends HTMLElement {
+          constructor() {
+            super();
+            const observer = new MutationObserver(() => {});
+            observer.observe(this, { childList: true });
+            observers.push(observer);
+          }
+          append(...nodes: (Node | string)[]) {
+            arities.push(nodes.length);
+            super.append(...nodes);
+          }
+        }
+      );
+      customElements.define(
+        "wide-list-start",
+        class extends HTMLElement {
+          constructor() {
+            super();
+            first = this;
+          }
+        }
+      );
+      customElements.define(
+        "wide-list-end",
+        class extends HTMLElement {
+          constructor() {
+            super();
+            observed.push(first.parentNode);
+          }
+        }
+      );
+      const width = 8192;
+      const markup =
+        "<wide-list-parent><wide-list-start/>" +
+        "<br/>".repeat(width - 2) +
+        "<wide-list-end/></wide-list-parent>";
+      const view = html(Object.assign([markup], { raw: [markup] })) as Element;
+      expect(view.childElementCount).toBe(width);
+      expect(view.firstElementChild!.localName).toBe("wide-list-start");
+      expect(view.lastElementChild!.localName).toBe("wide-list-end");
+      expect(observed[0]).toBeNull();
+      expect(arities).toEqual([width]);
+      const records = observers[0].takeRecords();
+      expect(records).toHaveLength(1);
+      expect(records[0].addedNodes.length).toBe(width);
+      for (const observer of observers) observer.disconnect();
+    });
+
+    it("builds and clones a flat template beyond typical host argument limits", () => {
+      const width = 131_072;
+      const markup = "<div><b/>" + "<br/>".repeat(width - 2) + "<i/></div>";
+      const strings = Object.assign([markup], { raw: [markup] });
+      for (let pass = 0; pass < 2; pass++) {
+        const view = html(strings) as Element;
+        expect(view.childElementCount).toBe(width);
+        expect(view.firstElementChild!.localName).toBe("b");
+        expect(view.lastElementChild!.localName).toBe("i");
+      }
+    });
+
     it("handles template elements correctly", () =>
       createRoot(dispose => {
         const nodes = html`${"hole"}<template>Count: ${() => 1}</template>` as Node[];

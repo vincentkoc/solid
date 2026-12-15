@@ -39,6 +39,8 @@ function createHtml() {
   const rawTextElements = new Set(RawTextElements);
   rawTextElements.delete("template");
 
+  const appendElement = Element.prototype.append;
+  const appendFragment = DocumentFragment.prototype.append;
   const mathTextElements = new Set(["mi", "mo", "mn", "ms", "mtext"]);
   const HTML_NS = "http://www.w3.org/1999/xhtml";
   const SVG_NS = "http://www.w3.org/2000/svg";
@@ -183,20 +185,32 @@ function createHtml() {
             : "";
         // Title uses textarea's character decoding without dropping an initial LF.
         const laterText = textarea ? "<title>" : "";
-        childRoot.append(
-          ...node.children.map((child, index) => {
-            const mathChild =
-              mathText &&
-              child.type === ELEMENT_NODE &&
-              (child.name === "mglyph" || child.name === "malignmark");
-            return buildNodes(
-              child,
-              mathChild ? MATHML_NS : childNs,
-              childRawText,
-              index === 0 ? firstText : laterText
-            );
-          })
-        );
+        const append = childRoot.append;
+        const children = node.children.map((child, index) => {
+          const mathChild =
+            mathText &&
+            child.type === ELEMENT_NODE &&
+            (child.name === "mglyph" || child.name === "malignmark");
+          return buildNodes(
+            child,
+            mathChild ? MATHML_NS : childNs,
+            childRawText,
+            index === 0 ? firstText : laterText
+          );
+        });
+        try {
+          Reflect.apply(append, childRoot, children);
+        } catch (error) {
+          if (
+            children.length < 4096 ||
+            !(error instanceof RangeError) ||
+            (append !== appendElement && append !== appendFragment)
+          )
+            throw error;
+          const fragment = childRoot.ownerDocument.createDocumentFragment();
+          for (const child of children) fragment.appendChild(child);
+          childRoot.appendChild(fragment);
+        }
 
         return elem;
     }
