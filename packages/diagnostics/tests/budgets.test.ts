@@ -74,6 +74,21 @@ describe("budget files", () => {
     expect(() => assertBudgetFile(artifact, file)).toThrow(/No budget defined/);
   });
 
+  it.each(["toString", "constructor", "__proto__"])(
+    "requires an own budget entry for %s",
+    async scenario => {
+      const artifact = await toggleScenario(scenario);
+      expect(() => assertBudgetFile(artifact, file)).toThrow(/No budget defined/);
+      const defined = parseBudgetFile(
+        JSON.stringify({
+          formatVersion: 1,
+          scenarios: { [scenario]: { maxReruns: 0 } }
+        })
+      );
+      expect(() => assertBudgetFile(artifact, defined)).toThrow(/at most 0 re-run/);
+    }
+  );
+
   it("fails for artifacts without a scenario name", async () => {
     const artifact = await toggleScenario();
     expect(() => assertBudgetFile(artifact, file)).toThrow(/scenario name/);

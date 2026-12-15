@@ -88,7 +88,7 @@ export function assertBudgetFile(artifact: DiagnosticsArtifact, file: BudgetFile
       []
     );
   }
-  const budget = file.scenarios[scenario];
+  const budget = Object.hasOwn(file.scenarios, scenario) && file.scenarios[scenario];
   if (!budget) {
     throw new DiagnosticsAssertionError(
       `No budget defined for scenario "${scenario}". Known scenarios: [${Object.keys(
