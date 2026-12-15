@@ -3316,6 +3316,7 @@ export function createProjection<T extends object = {}>(
       let currentResult = result;
       let iter: AsyncIterator<void | T>;
       let firstResult: IteratorResult<void | T> | undefined;
+      let firstDone = false;
       const deferred = createDeferredPromise<void>();
       const [pending, markReady, markError] = createPendingProxy(state, deferred.promise);
       if (seedLoading) markReady(frozenSeed);
@@ -3340,13 +3341,11 @@ export function createProjection<T extends object = {}>(
         () => {
           patches.length = 0;
           const resolved = firstResult;
-          if (
-            resolved &&
-            !resolved.done &&
-            resolved.value !== undefined &&
-            resolved.value !== draft
-          ) {
-            replaceState(state, resolved.value as T);
+          firstResult = undefined;
+          firstDone = !!resolved?.done;
+          if (resolved && !firstDone) {
+            const value = resolved.value;
+            if (value !== undefined && value !== draft) replaceState(state, value as T);
           }
           // Lock SSR-visible state at V1: subsequent generator mutations update
           // `state` (for draft/patch correctness) but reads go through the frozen
@@ -3407,7 +3406,7 @@ export function createProjection<T extends object = {}>(
         ));
       const subscribe = async function* (): AsyncGenerator<T | PatchOp[]> {
         await deferred.promise;
-        if (firstResult?.done) return;
+        if (firstDone) return;
         // A stable point is one with no UNDRAINED writes: `state` then equals
         // the log applied in full, and a snapshot taken here cannot double-
         // apply anything a later batch carries. An in-flight next() whose
@@ -3455,7 +3454,7 @@ export function createProjection<T extends object = {}>(
         // of a standing render.
         deferred.promise.then(
           () => {
-            if (disposed || firstResult?.done) return;
+            if (disposed || firstDone) return;
             framePump(
               () =>
                 pump().then(() => {

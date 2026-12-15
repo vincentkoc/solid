@@ -5,8 +5,7 @@
 // PatchOp batches — and materializes into a live local projection: reads
 // are not-ready until the snapshot lands, then a read-only store the
 // batches keep updating, latched when the trace ends.
-import { Session } from "node:inspector/promises";
-import { setImmediate } from "node:timers/promises";
+import { collectGarbage } from "./collect-garbage.js";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { createStream } from "seroval";
 import { createOwner } from "@solidjs/signals";
@@ -62,18 +61,6 @@ function makeTrace() {
 }
 
 const tick = () => new Promise(r => setTimeout(r, 0));
-
-async function collectGarbage() {
-  await setImmediate();
-  const inspector = new Session();
-  inspector.connect();
-  try {
-    await inspector.post("HeapProfiler.collectGarbage");
-    await inspector.post("HeapProfiler.collectGarbage");
-  } finally {
-    inspector.disconnect();
-  }
-}
 
 describe("materializeContainerTrace", () => {
   test("suspends until the snapshot, then live through patch batches", async () => {

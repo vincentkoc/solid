@@ -17,6 +17,7 @@ import { ssrHandleError } from "../../src/server/hydration.js";
 import { Loading } from "../../src/server/flow.js";
 import { sharedConfig } from "../../src/server/shared.js";
 import { createErrorBoundary, shareAsyncIterable } from "../../src/server/signals.js";
+import { collectGarbage } from "../collect-garbage.js";
 import { inClaimedRender } from "./render-root.js";
 
 // ============================================================================
@@ -3969,6 +3970,77 @@ describe("Async Iterable — createProjection", () => {
 
     // After done, store is readable with initial value
     expect(store.name).toBe("init");
+  });
+
+  test.each(["done", "value"])("shares one observation of an initial result's %s", async field => {
+    const { getProjectionTrace } = await import("../../src/server/signals.js");
+    const { context, serializeLog } = createStreamTrackingContext();
+    sharedConfig.context = context;
+    const first = { done: false, value: { count: 1 } };
+    const read = vi
+      .fn<() => boolean | { count: number }>(() => {
+        throw new Error("initial result was read again");
+      })
+      .mockReturnValueOnce(field === "done" ? false : first.value);
+    Object.defineProperty(first, field, { get: read });
+    const next = vi.fn().mockResolvedValueOnce(first).mockResolvedValue({ done: true });
+    const [dispose, trace] = createRoot(
+      stop => {
+        const store = createProjection(
+          (): AsyncIterable<{ count: number }> => ({ [Symbol.asyncIterator]: () => ({ next }) }),
+          { count: 0 }
+        );
+        return [stop, getProjectionTrace(store)!] as const;
+      },
+      { id: "t" }
+    );
+    try {
+      for (const source of [serializeLog[0].value, trace.subscribe()]) {
+        const reader = source[Symbol.asyncIterator]();
+        expect(await reader.next()).toEqual({ done: false, value: { count: 1 } });
+        expect((await reader.next()).done).toBe(true);
+      }
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(next).toHaveBeenCalledTimes(2);
+    } finally {
+      dispose();
+    }
+  });
+
+  test("a completed projection trace releases the object returned by its done getter", async () => {
+    const { getProjectionTrace } = await import("../../src/server/signals.js");
+    const { context, serializeLog } = createStreamTrackingContext();
+    sharedConfig.context = context;
+    let flag!: WeakRef<object>;
+    const [dispose, trace] = createRoot(
+      stop => {
+        const projection = createProjection(
+          (): AsyncIterable<{ count: number }> => ({
+            [Symbol.asyncIterator]: () => ({
+              next: async () => ({
+                get done() {
+                  const value = {};
+                  flag = new WeakRef(value);
+                  return value as unknown as true;
+                },
+                value: undefined
+              })
+            })
+          }),
+          { count: 0 }
+        );
+        return [stop, getProjectionTrace(projection)!] as const;
+      },
+      { id: "t" }
+    );
+    try {
+      expect((await serializeLog[0].value[Symbol.asyncIterator]().next()).done).toBe(true);
+      await collectGarbage();
+      expect(flag.deref()).toBeUndefined();
+      expect((await trace.subscribe()[Symbol.asyncIterator]().next()).done).toBe(true);
+    } finally {
+      dispose();
+    }
   });
 
   test.each(["done", "value"])("reads a continuation result's %s getter once", async field => {
