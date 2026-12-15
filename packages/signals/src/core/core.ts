@@ -938,6 +938,13 @@ function updateIfNecessary(el: Computed<unknown>): void {
       REACTIVE_PROBE_UNANSWERED);
 }
 
+function installUnobserved(
+  node: { _x: NodeExtension | null },
+  options?: Pick<NodeOptions<unknown>, "unobserved">
+): void {
+  if (options?.unobserved) ext(node)._unobserved = options.unobserved;
+}
+
 export function computed<T>(fn: (prev?: T) => T | PromiseLike<T> | AsyncIterable<T>): Computed<T>;
 export function computed<T>(
   fn: (prev: T) => T | PromiseLike<T> | AsyncIterable<T>,
@@ -1034,7 +1041,7 @@ export function computed<T>(
         // Cold fields live in `_x`: past ~39 in-object fields creation cost ~4x (§12).
         _x: null
       } as Computed<T>);
-  if (options?.unobserved) (ext(self) as NodeExtension)._unobserved = options.unobserved;
+  installUnobserved(self, options);
   if (__DEV__ && options?._supersedes) self._config |= CONFIG_SUPERSEDES;
   setupComputedNode(self, options);
   return self;
@@ -1302,7 +1309,7 @@ export function createEffectNode<T>(
       } as any);
   // Effects share one status notifier (`statusNotifierOf`): a per-node one
   // forced an `_x` on every effect (+23% creation).
-  if (options?.unobserved) ext(self)._unobserved = options.unobserved;
+  installUnobserved(self, options);
   // Dev only: observe mangles `_` option names (CONFIG_WIDE).
   if (__DEV__ && options?._wide) self._config |= CONFIG_WIDE;
   setupComputedNode(self, lazyOptions);
@@ -1383,7 +1390,7 @@ export function signal<T>(v: T, options?: NodeOptions<T>): Signal<T> {
         _x: null
       };
   if (__DEV__) (s as any)._internal = false;
-  if (options?.unobserved) ext(s as any)._unobserved = options.unobserved;
+  installUnobserved(s, options);
   if (snapshotCaptureActive && !(s._config & CONFIG_NO_SNAPSHOT)) takeSnapshot(s as Signal<T>, v);
   return s as Signal<T>;
 }
