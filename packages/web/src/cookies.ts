@@ -66,7 +66,15 @@ export function parseCookieHeader(header: string | null | undefined): Record<str
     if (value.length > 1 && value[0] === '"' && value[value.length - 1] === '"') {
       value = value.slice(1, -1);
     }
-    cookies[name] = decodeSafe(value);
+    value = decodeSafe(value);
+    if (name === "__proto__") {
+      Object.defineProperty(cookies, name, {
+        value,
+        writable: true,
+        enumerable: true,
+        configurable: true
+      });
+    } else cookies[name] = value;
   }
   return cookies;
 }

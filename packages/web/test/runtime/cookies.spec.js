@@ -152,6 +152,20 @@ describe("serializeCookie", () => {
 });
 
 describe("parseCookieHeader", () => {
+  it("keeps __proto__ as an own data property", () => {
+    const pair = serializeCookie("__proto__", "one").split(";")[0];
+    const parsed = parseCookieHeader(`${pair}; ordinary=ok; %5F%5Fproto%5F%5F=two`);
+    expect(Object.getPrototypeOf(parsed)).toBe(Object.prototype);
+    expect(Object.keys(parsed)).toEqual(["__proto__", "ordinary"]);
+    expect(Object.getOwnPropertyDescriptor(parsed, "__proto__")).toEqual({
+      value: "two",
+      writable: true,
+      enumerable: true,
+      configurable: true
+    });
+    expect(parsed.ordinary).toBe("ok");
+  });
+
   it("parses multiple pairs and trims whitespace", () => {
     expect(parseCookieHeader("a=1; b=2;c=3")).toEqual({ a: "1", b: "2", c: "3" });
   });
