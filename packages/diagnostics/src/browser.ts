@@ -124,20 +124,38 @@ export function installDiagnosticsBridge(
       }
       const active = session;
       session = null;
-      // Drain scheduled work so trailing writes are attributed to the capture.
-      flush();
       let attribution: DiagnosticsArtifact["attribution"] = null;
-      if (active.release) {
-        attribution = {
-          reruns: [...engine.history("rerun")],
-          costs: costs(),
-          holds: [...engine.history("hold")],
-          feedback: feedback()
-        };
-        active.release();
+      const stop = () => {
+        let events: DiagnosticsArtifact["diagnostics"];
+        let records: DiagnosticsArtifact["records"];
+        try {
+          active.release?.();
+        } finally {
+          try {
+            events = active.capture.stop();
+          } finally {
+            records = active.records.stop();
+          }
+        }
+        return { events, records };
+      };
+      try {
+        flush();
+        if (active.release) {
+          attribution = {
+            reruns: [...engine.history("rerun")],
+            costs: costs(),
+            holds: [...engine.history("hold")],
+            feedback: feedback()
+          };
+        }
+      } catch (error) {
+        try {
+          stop();
+        } catch {}
+        throw error;
       }
-      const events = active.capture.stop();
-      const records = active.records.stop();
+      const { events, records } = stop();
       return toSerializable({
         capturedAt: active.startedAt.toISOString(),
         timeOrigin: performance.timeOrigin,

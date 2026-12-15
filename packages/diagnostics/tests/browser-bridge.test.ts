@@ -1,4 +1,5 @@
-import { OBSERVE, flush } from "@solidjs/signals";
+import { OBSERVE, action, flush } from "@solidjs/signals";
+import { attribution } from "@solidjs/signals/attribution";
 import { assertBudget, expectNoDiagnostics } from "../src/index.js";
 import { installDiagnosticsBridge, BRIDGE_GLOBAL } from "../src/browser.js";
 import { captureBrowserArtifact } from "../src/playwright.js";
@@ -125,6 +126,51 @@ describe("browser bridge + playwright adapter", () => {
     const { artifact } = await captureBrowserArtifact(page, async () => {});
     expect(artifact.diagnostics).toEqual([]);
   });
+
+  it("releases capture subscriptions when the final flush throws", async () => {
+    const bridge = installDiagnosticsBridge({});
+    const channels = OBSERVE!;
+    expect(channels.attribution.installed).toBeNull();
+    expect(channels.records.observed("call")).toBe(false);
+    bridge.begin();
+    const close = action(function* () {
+      bridge.end();
+    });
+    await expect(close()).rejects.toThrow(/FLUSH_IN_ACTION/);
+    expect(bridge.active()).toBe(false);
+    expect(channels.records.observed("call")).toBe(false);
+    expect(channels.attribution.installed).toBeNull();
+  });
+
+  it.each([false, true])(
+    "stops capture if releasing attribution throws (flush error: %s)",
+    async failFlush => {
+      const bridge = installDiagnosticsBridge({});
+      const failure = new Error("option read failed");
+      let fail = false;
+      bridge.begin();
+      const release = attribution.enable({
+        get log() {
+          if (fail) throw failure;
+          return false;
+        }
+      });
+      try {
+        fail = true;
+        if (failFlush) {
+          const close = action(function* () {
+            bridge.end();
+          });
+          await expect(close()).rejects.toThrow(/FLUSH_IN_ACTION/);
+        } else expect(() => bridge.end()).toThrow(failure);
+        expect(OBSERVE!.records.observed("call")).toBe(false);
+        expect(OBSERVE!.attribution.installed).not.toBeNull();
+      } finally {
+        fail = false;
+        release();
+      }
+    }
+  );
 
   it("answers whyDidRun and costs queries against the open session", async () => {
     const realm: Record<string, unknown> = {};
