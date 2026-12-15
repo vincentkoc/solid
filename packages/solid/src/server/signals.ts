@@ -3383,17 +3383,20 @@ export function createProjection<T extends object = {}>(
         (pumping ??= iter.next().then(
           (r: IteratorResult<void | T>) => {
             pumping = null;
-            if (disposed || r.done) {
+            if (disposed) {
               logDone = true;
               if (!r.done) closeAsyncIterator(iter);
+              return;
+            }
+            if (r.done) {
+              logDone = true;
               return;
             }
             // Apply the replacement through the patch-recording draft BEFORE
             // draining: its sets/deletes must ride in THIS batch, not sit
             // unsent behind an already-emitted empty one (#2948).
-            if (r.value !== undefined && r.value !== draft) {
-              replaceState(draft, r.value as T);
-            }
+            const value = r.value;
+            if (value !== undefined && value !== draft) replaceState(draft, value as T);
             log.push(patches.splice(0));
           },
           (error: any) => {

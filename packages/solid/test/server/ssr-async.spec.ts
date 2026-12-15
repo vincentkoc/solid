@@ -3971,6 +3971,44 @@ describe("Async Iterable — createProjection", () => {
     expect(store.name).toBe("init");
   });
 
+  test.each(["done", "value"])("reads a continuation result's %s getter once", async field => {
+    const { context, serializeLog } = createStreamTrackingContext();
+    sharedConfig.context = context;
+    const getter = vi
+      .fn<() => boolean | { count: number }>(() => {
+        throw new Error("iterator result was read again");
+      })
+      .mockReturnValueOnce(field === "done" ? true : { count: 1 });
+    const step = Object.defineProperty({ done: false }, field, { get: getter });
+    const next = vi
+      .fn()
+      .mockResolvedValueOnce({ done: false, value: { count: 0 } })
+      .mockResolvedValueOnce(step)
+      .mockResolvedValue({ done: true });
+    const dispose = createRoot(
+      stop => {
+        createProjection(
+          (): AsyncIterable<{ count: number }> => ({
+            [Symbol.asyncIterator]: () => ({ next })
+          }),
+          { count: 0 }
+        );
+        return stop;
+      },
+      { id: "t" }
+    );
+    try {
+      const reader = serializeLog[0].value[Symbol.asyncIterator]();
+      expect((await reader.next()).value).toEqual({ count: 0 });
+      if (field === "value")
+        expect(await reader.next()).toEqual({ done: false, value: [[["count"], 1]] });
+      expect((await reader.next()).done).toBe(true);
+      expect(getter).toHaveBeenCalledTimes(1);
+    } finally {
+      dispose();
+    }
+  });
+
   test.each([undefined, null, false, 0, -0, NaN, "", BigInt(0)])(
     "projection trace subscribers retain falsy rejections after a patch (%#)",
     async reason => {
