@@ -20,7 +20,6 @@ import {
 import { OBSERVE, createMemo, onCleanup, type DiagnosticEvent } from "solid-js";
 
 const TICK = 10;
-const LATE = TICK * 15;
 
 function delay(ms: number) {
   return new Promise(r => setTimeout(r, ms));
@@ -60,11 +59,12 @@ const abandoned = () =>
 /**
  * `<main>` with two boundaries: one reading a serialized async iterator
  * (one pull per tick, endless unless `limit`), one whose value settles at
- * `LATE`. Every chunk the render hands the response's sink passes through
+ * the test’s signal. Every chunk the render hands the response's sink passes through
  * `transformChunk`, which records it before the sink can drop it.
  */
 function makePage(options: { limit?: number; location?: string } = {}) {
   const { limit = Infinity, location } = options;
+  const late = Promise.withResolvers<void>();
   const stats = { pulls: 0, finallies: 0, cleanups: 0, writes: [] as string[] };
   async function* ticks() {
     try {
@@ -86,7 +86,7 @@ function makePage(options: { limit?: number; location?: string } = {}) {
     onCleanup(() => stats.cleanups++);
     if (location) httpHeader("Location", location);
     const text = createMemo(async () => {
-      await delay(LATE);
+      await late.promise;
       return "late-done";
     });
     return <p>{text()}</p>;
@@ -105,17 +105,18 @@ function makePage(options: { limit?: number; location?: string } = {}) {
     stats.writes.push(chunk);
     return chunk;
   };
-  return { stats, App, transformChunk };
+  return { stats, App, transformChunk, settleLate: late.resolve };
 }
 
 /** What the render did once nobody could read it: nothing more reached the sink, nothing more was pulled. */
 async function expectTornDown(
   stats: ReturnType<typeof makePage>["stats"],
-  at: { pulls: number; writes: number }
+  at: { pulls: number; writes: number },
+  settleLate: () => void
 ) {
   await until(() => stats.cleanups === 2);
-  // Past the late boundary's settle, with the ticker's pulls stopped.
-  await delay(LATE + TICK * 5);
+  settleLate();
+  await delay(TICK * 5);
   // The pull in flight at teardown may still settle (a generator queues
   // `return()` behind it); nothing starts another.
   expect(stats.pulls).toBeLessThanOrEqual(at.pulls + 1);
@@ -126,7 +127,7 @@ async function expectTornDown(
 
 describe("createSSRResponse tears the render down when its body is cancelled (#3768)", () => {
   test("after the shell was read — the client left", async () => {
-    const { stats, App, transformChunk } = makePage();
+    const { stats, App, transformChunk, settleLate } = makePage();
     const response = await createSSRResponse(
       renderToStream(() => <App />),
       createRequestEvent(new Request("http://localhost/")),
@@ -138,7 +139,7 @@ describe("createSSRResponse tears the render down when its body is cancelled (#3
     await until(() => stats.pulls >= 2);
     const at = { pulls: stats.pulls, writes: stats.writes.length };
     await reader.cancel();
-    await expectTornDown(stats, at);
+    await expectTornDown(stats, at, settleLate);
     expect(stats.finallies).toBe(1);
     const [event, ...rest] = abandoned();
     expect(rest).toHaveLength(0);
@@ -147,7 +148,7 @@ describe("createSSRResponse tears the render down when its body is cancelled (#3
   });
 
   test("before anything was read — a HEAD request", async () => {
-    const { stats, App, transformChunk } = makePage();
+    const { stats, App, transformChunk, settleLate } = makePage();
     const response = await createSSRResponse(
       renderToStream(() => <App />),
       createRequestEvent(new Request("http://localhost/", { method: "HEAD" })),
@@ -156,7 +157,7 @@ describe("createSSRResponse tears the render down when its body is cancelled (#3
     await until(() => stats.pulls >= 2);
     const at = { pulls: stats.pulls, writes: stats.writes.length };
     await response.body!.cancel();
-    await expectTornDown(stats, at);
+    await expectTornDown(stats, at, settleLate);
     expect(stats.finallies).toBe(1);
     expect(abandoned().map(e => e.data!.reason)).toEqual(["consumer"]);
   });
@@ -200,12 +201,13 @@ describe("createSSRResponse tears the render down when its body is cancelled (#3
   });
 
   test("a cancel after the render ended is a no-op", async () => {
-    const { stats, App, transformChunk } = makePage({ limit: 3 });
+    const { stats, App, transformChunk, settleLate } = makePage({ limit: 3 });
     const response = await createSSRResponse(
       renderToStream(() => <App />),
       createRequestEvent(new Request("http://localhost/")),
       { transformChunk }
     );
+    settleLate();
     // Nothing read: the whole render sits queued in the body when it ends.
     await until(() => stats.cleanups === 2);
     expect(stats.writes.join("")).toContain("late-done");
@@ -217,7 +219,7 @@ describe("createSSRResponse tears the render down when its body is cancelled (#3
 
 describe("createSSRResponse tears the render down on a pre-flush redirect (#3768)", () => {
   test("a Location on the stub before the render", async () => {
-    const { stats, App, transformChunk } = makePage();
+    const { stats, App, transformChunk, settleLate } = makePage();
     const event = createRequestEvent(new Request("http://localhost/"));
     event.response.headers.set("Location", "/login");
     const response = await createSSRResponse(
@@ -230,13 +232,13 @@ describe("createSSRResponse tears the render down on a pre-flush redirect (#3768
     expect(response.status).toBe(302);
     expect(response.headers.get("location")).toBe("/login");
     expect(response.body).toBeNull();
-    await expectTornDown(stats, { pulls: 0, writes: 0 });
+    await expectTornDown(stats, { pulls: 0, writes: 0 }, settleLate);
     // A redirect is the request's answer, not a client that left.
     expect(abandoned()).toHaveLength(0);
   });
 
   test("httpHeader('Location') from a component before the shell flushes", async () => {
-    const { stats, App, transformChunk } = makePage({ location: "/login" });
+    const { stats, App, transformChunk, settleLate } = makePage({ location: "/login" });
     const event = createRequestEvent(new Request("http://localhost/"));
     const response = await storage.run(event, () =>
       createSSRResponse(
@@ -248,7 +250,7 @@ describe("createSSRResponse tears the render down on a pre-flush redirect (#3768
     expect(response.status).toBe(302);
     expect(response.headers.get("location")).toBe("/login");
     expect(response.body).toBeNull();
-    await expectTornDown(stats, { pulls: 0, writes: 0 });
+    await expectTornDown(stats, { pulls: 0, writes: 0 }, settleLate);
     expect(abandoned()).toHaveLength(0);
   });
 });
@@ -289,13 +291,14 @@ describe("the render record of a torn-down createSSRResponse (#3768)", () => {
 
 describe("createSSRResponse streams a body read to the end unchanged (#3768)", () => {
   test("every chunk arrives, the sources end on their own, nothing is abandoned", async () => {
-    const { stats, App, transformChunk } = makePage({ limit: 5 });
+    const { stats, App, transformChunk, settleLate } = makePage({ limit: 5 });
     const response = await createSSRResponse(
       renderToStream(() => <App />),
       createRequestEvent(new Request("http://localhost/")),
       { transformChunk }
     );
     expect(response.status).toBe(200);
+    settleLate();
     const html = await response.text();
     for (let n = 0; n < 5; n++) expect(html).toContain("tick" + n);
     expect(html).toContain("late-done");
