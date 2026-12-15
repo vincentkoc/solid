@@ -7,6 +7,7 @@ import {
   createStore,
   createProjection,
   NotReadyError,
+  onCleanup,
   getOwner,
   For,
   Repeat,
@@ -3123,6 +3124,171 @@ describe("Async Iterable — createMemo", () => {
 });
 
 describe("Async Iterable — createProjection", () => {
+  test.each(["before settlement", "in done", "in value"])(
+    "a disposed frame ignores a parked projection continuation when stopped %s",
+    async phase => {
+      const { runInServerComponentScope } = await import("../../src/server/signals.js");
+      const { context } = createStreamTrackingContext();
+      const release = vi.fn();
+      const commit = vi.fn();
+      sharedConfig.context = { ...context, async: false, hold: () => release, commit };
+      const parked = deferred<IteratorResult<{ count: number }>>();
+      const pulling = deferred();
+      const next = vi
+        .fn()
+        .mockResolvedValueOnce({ done: false, value: { count: 1 } })
+        .mockImplementationOnce(() => {
+          pulling.resolve();
+          return parked.promise;
+        });
+      const close = vi.fn();
+      const source = { [Symbol.asyncIterator]: () => ({ next, return: close }) };
+      const seed = { count: 0 };
+      const dispose = createRoot(stop => {
+        runInServerComponentScope(() =>
+          createProjection(() => Promise.resolve(source) as unknown as Promise<typeof seed>, seed)
+        );
+        return stop;
+      });
+      await pulling.promise;
+      expect(seed.count).toBe(1);
+      if (phase === "before settlement") dispose();
+      const done = vi.fn(() => {
+        if (phase === "in done") dispose();
+        return false as const;
+      });
+      const value = vi.fn(() => {
+        if (phase === "in value") dispose();
+        return { count: 2 };
+      });
+      parked.resolve({
+        get done() {
+          return done();
+        },
+        get value() {
+          return value();
+        }
+      });
+      await tick();
+      expect(done).toHaveBeenCalledTimes(phase === "before settlement" ? 0 : 1);
+      expect(value).toHaveBeenCalledTimes(phase === "in value" ? 1 : 0);
+      expect(seed.count).toBe(1);
+      expect(next).toHaveBeenCalledTimes(2);
+      expect(close).toHaveBeenCalledTimes(1);
+      expect(release).toHaveBeenCalledTimes(1);
+      expect(commit).not.toHaveBeenCalled();
+    }
+  );
+
+  test("closes a parked frame projection before tearing down resources acquired during setup", async () => {
+    const { runInServerComponentScope } = await import("../../src/server/signals.js");
+    const { context } = createStreamTrackingContext();
+    const order: string[] = [];
+    sharedConfig.context = {
+      ...context,
+      async: false,
+      hold: () => () => order.push("release"),
+      commit() {}
+    };
+    const pulling = deferred();
+    const iterator = {
+      next: vi
+        .fn()
+        .mockResolvedValueOnce({ done: false, value: { count: 1 } })
+        .mockImplementationOnce(() => {
+          pulling.resolve();
+          return new Promise(() => {});
+        }),
+      return: () => {
+        order.push("close");
+        return Promise.resolve({ done: true });
+      }
+    };
+    let registered = false;
+    const options = {
+      get shallow() {
+        if (!registered) {
+          registered = true;
+          onCleanup(() => order.push("cleanup"));
+        }
+        return false;
+      }
+    };
+    const dispose = createRoot(stop => {
+      runInServerComponentScope(() =>
+        createProjection(
+          () =>
+            Promise.resolve({ [Symbol.asyncIterator]: () => iterator }) as unknown as Promise<{
+              count: number;
+            }>,
+          { count: 0 },
+          options
+        )
+      );
+      return stop;
+    });
+    await pulling.promise;
+    dispose();
+    expect(order).toEqual(["close", "release", "cleanup"]);
+  });
+
+  test("a frame projection ignores a pull settled synchronously by iterator return", async () => {
+    const { runInServerComponentScope } = await import("../../src/server/signals.js");
+    const { context } = createStreamTrackingContext();
+    const release = vi.fn();
+    const commit = vi.fn();
+    sharedConfig.context = { ...context, async: false, hold: () => release, commit };
+    const pulling = deferred();
+    const done = vi.fn(() => false);
+    const value = vi.fn(() => ({ count: 2 }));
+    let settle: (() => void) | undefined;
+    const close = vi.fn(() => {
+      const finish = settle;
+      settle = undefined;
+      finish?.();
+    });
+    const next = vi
+      .fn()
+      .mockResolvedValueOnce({ done: false, value: { count: 1 } })
+      .mockReturnValueOnce({
+        then(read: (result: IteratorResult<{ count: number }>) => boolean) {
+          return {
+            then(complete: (finished: boolean) => void) {
+              settle = () =>
+                complete(
+                  read({
+                    get done() {
+                      return done() as false;
+                    },
+                    get value() {
+                      return value();
+                    }
+                  })
+                );
+              pulling.resolve();
+            }
+          };
+        }
+      });
+    const source = { [Symbol.asyncIterator]: () => ({ next, return: close }) };
+    const seed = { count: 0 };
+    const dispose = createRoot(stop => {
+      runInServerComponentScope(() =>
+        createProjection(() => Promise.resolve(source) as unknown as Promise<typeof seed>, seed)
+      );
+      return stop;
+    });
+    await pulling.promise;
+    dispose();
+    expect(seed.count).toBe(1);
+    expect(done).not.toHaveBeenCalled();
+    expect(value).not.toHaveBeenCalled();
+    expect(next).toHaveBeenCalledTimes(2);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(commit).not.toHaveBeenCalled();
+  });
+
   beforeEach(() => {
     sharedConfig.context = undefined;
   });

@@ -3128,7 +3128,10 @@ export function createProjection<T extends object = {}>(
   // at its next pull: a standing source parks `next()` until the world
   // moves (see pumpIterator).
   let stopPump: (() => void) | undefined;
-  onCleanup(() => stopPump?.());
+  onCleanup(() => {
+    disposed = true;
+    stopPump?.();
+  });
   // Runs a frame pump over `step` (resolves `true` when the source is done)
   // under a response hold; `close` ends the source on disposal.
   const framePump = (step: () => Promise<boolean>, close: () => void) => {
@@ -3138,8 +3141,9 @@ export function createProjection<T extends object = {}>(
       releaseHold();
     };
     stopPump = () => {
+      stopPump = undefined;
       close();
-      release();
+      releaseHold();
     };
     const loop = () => {
       if (disposed) return stopPump?.();
@@ -3171,10 +3175,10 @@ export function createProjection<T extends object = {}>(
             framePump(
               () =>
                 iter.next().then((r: IteratorResult<void | T>) => {
-                  if (r.done) return true;
-                  if (r.value !== undefined && r.value !== draft) {
-                    replaceState(draft, r.value as T);
-                  }
+                  if (disposed || r.done) return true;
+                  const value = disposed ? undefined : r.value;
+                  if (disposed) return true;
+                  if (value !== undefined && value !== draft) replaceState(draft, value as T);
                   patches.length = 0;
                   return false;
                 }),
