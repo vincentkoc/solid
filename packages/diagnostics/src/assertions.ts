@@ -85,6 +85,16 @@ function requireAttribution(artifact: DiagnosticsArtifact, caller: string): Reru
   return requireAttributionData(artifact, caller).reruns;
 }
 
+function nameMatcher(filter: string | RegExp): (name: string) => boolean {
+  if (typeof filter === "string") return name => name === filter;
+  if (!filter.global && !filter.sticky) return name => filter.test(name);
+  const pattern = new RegExp(filter);
+  return name => {
+    pattern.lastIndex = 0;
+    return pattern.test(name);
+  };
+}
+
 export interface RerunBudgetOptions {
   /** Only count re-runs of scopes whose name matches. */
   scope?: string | RegExp;
@@ -102,11 +112,8 @@ export function expectRerunBudget(
 ): void {
   let reruns = requireAttribution(artifact, "expectRerunBudget");
   if (options.scope !== undefined) {
-    const scope = options.scope;
-    reruns =
-      typeof scope === "string"
-        ? reruns.filter(rerun => rerun.nodeName === scope)
-        : reruns.filter(rerun => scope.test(rerun.nodeName));
+    const matches = nameMatcher(options.scope);
+    reruns = reruns.filter(rerun => matches(rerun.nodeName));
   }
   if (reruns.length > max) {
     throw new DiagnosticsAssertionError(
@@ -239,10 +246,8 @@ export function expectHoldBudget(
 ): void {
   let { holds } = requireAttributionData(artifact, "expectHoldBudget");
   if (options.source !== undefined) {
-    const source = options.source;
-    holds = holds.filter(hold =>
-      hold.blockers.some(name => (typeof source === "string" ? name === source : source.test(name)))
-    );
+    const matches = nameMatcher(options.source);
+    holds = holds.filter(hold => hold.blockers.some(matches));
   }
   const over = holds.filter(hold => hold.holdMs > maxMs);
   if (over.length > 0) {

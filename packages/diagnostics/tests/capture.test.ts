@@ -144,6 +144,15 @@ describe("captureArtifact — attribution channel", () => {
     }
 
     expectRerunBudget(artifact, 2, { scope: /double|render/ });
+    const frozen = /double|render/;
+    frozen.lastIndex = 1;
+    Object.freeze(frozen);
+    expectRerunBudget(artifact, 2, { scope: frozen });
+    for (const scope of [/double|render/g, /double|render/y]) {
+      scope.lastIndex = 1;
+      expect(() => expectRerunBudget(artifact, 1, { scope })).toThrow(DiagnosticsAssertionError);
+      expect(scope.lastIndex).toBe(1);
+    }
     expect(() => expectRerunBudget(artifact, 0, { scope: "double" })).toThrow(
       DiagnosticsAssertionError
     );

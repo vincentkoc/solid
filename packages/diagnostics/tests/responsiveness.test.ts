@@ -199,6 +199,15 @@ describe("expectHoldBudget", () => {
     expect(() => expectHoldBudget(artifact, 10, { source: "posts" })).toThrow(
       DiagnosticsAssertionError
     );
+    const frozen = /posts/;
+    frozen.lastIndex = 1;
+    Object.freeze(frozen);
+    expectHoldBudget(artifact, 4_000, { source: frozen });
+    for (const source of [/posts/g, /posts/y]) {
+      source.lastIndex = 1;
+      expect(() => expectHoldBudget(artifact, 10, { source })).toThrow(DiagnosticsAssertionError);
+      expect(source.lastIndex).toBe(1);
+    }
     expectHoldBudget(artifact, 10, { source: /comments/ });
   });
 });
