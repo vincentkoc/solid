@@ -56,6 +56,7 @@ export interface ElementNode {
   props: PropNode[];
   children: ChildNode[];
   template?: HTMLTemplateElement;
+  leadingComment?: true;
   /**
    * Element-claim contract target (`a[href]`, `form[action]`, or a spread
    * that may carry those). Stamped at template build — before static props
@@ -249,7 +250,7 @@ export const parse = (tokens: Token[], voidElements: Set<string>): RootNode => {
             // Self-closing: <div/>
             pos += 2; // Consume '/' and '>'
           } else if (endToken.type === CLOSE_TAG_TOKEN) {
-            // Opening: <div>
+            if (endToken.leadingComment && node.type === ELEMENT_NODE) node.leadingComment = true;
             pos++; // Consume '>'
             stack.push(node);
           }

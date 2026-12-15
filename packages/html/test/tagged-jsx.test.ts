@@ -704,6 +704,31 @@ describe("Tagged JSX Integration Tests", () => {
         dispose();
       }));
 
+    it("drops one decoded leading LF in HTML pre and textarea", () =>
+      createRoot(dispose => {
+        const check = (strings: TemplateStringsArray) => {
+          const actual = html(strings) as Element;
+          const parsed = document.createElement("template");
+          parsed.innerHTML = strings[0];
+          expect(actual.textContent).toBe(parsed.content.firstChild!.textContent);
+        };
+        check`<pre>\0\nx</pre>`;
+        check`<textarea>\0\nx</textarea>`;
+        check`<pre>\r\nx</pre>`;
+        check`<pre>&#10;\nx</pre>`;
+        check`<pre><!-- first -->\nx</pre>`;
+        check`<pre><!-- first -->&#10;x</pre>`;
+        check`<textarea>\rx</textarea>`;
+        check`<textarea>&#xA;x</textarea>`;
+        check`<textarea>&NewLine;x</textarea>`;
+        check`<textarea>&#13;\nx</textarea>`;
+        check`<svg><textarea>&#10;x</textarea></svg>`;
+        // prettier-ignore
+        const textarea = html`<textarea>${"prefix"}&#10;\0x</textarea>` as HTMLTextAreaElement;
+        expect(textarea.defaultValue).toBe("prefix\n\uFFFDx");
+        dispose();
+      }));
+
     it("preserves literal markup while decoding character references in textarea", () =>
       createRoot(dispose => {
         // prettier-ignore

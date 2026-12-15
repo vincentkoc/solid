@@ -112,21 +112,11 @@ function createHtml() {
     }
   };
 
-  const buildNodes = (
-    node: ChildNode,
-    ns?: string,
-    rawText = false,
-    stripFirstLF = false
-  ): Node => {
+  const buildNodes = (node: ChildNode, ns?: string, rawText = false, textContext = ""): Node => {
     switch (node.type) {
       case TEXT_NODE:
         if (rawText) return document.createTextNode(node.value);
-        textTemplate.innerHTML = trustedHTML(
-          (stripFirstLF && node.value.startsWith("\n") ? node.value.slice(1) : node.value).replace(
-            /</g,
-            "&lt;"
-          )
-        );
+        textTemplate.innerHTML = trustedHTML(textContext + node.value.replace(/</g, "&lt;"));
         return document.createTextNode(textTemplate.content.textContent ?? "");
       case EXPRESSION_NODE:
         return document.createComment("+");
@@ -176,11 +166,17 @@ function createHtml() {
           elem.namespaceURI !== SVG_NS &&
           elem.namespaceURI !== MATHML_NS &&
           (node.name === "script" || node.name === "style");
-        const stripChildLF =
-          childNs === undefined && (node.name === "pre" || node.name === "textarea");
+        const textarea = childNs === undefined && node.name === "textarea";
+        const firstText = textarea
+          ? "<textarea>"
+          : childNs === undefined && node.name === "pre" && !node.leadingComment
+            ? "<pre>"
+            : "";
+        // Title uses textarea's character decoding without dropping an initial LF.
+        const laterText = textarea ? "<title>" : "";
         childRoot.append(
           ...node.children.map((child, index) =>
-            buildNodes(child, childNs, childRawText, stripChildLF && index === 0)
+            buildNodes(child, childNs, childRawText, index === 0 ? firstText : laterText)
           )
         );
 
