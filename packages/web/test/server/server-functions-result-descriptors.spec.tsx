@@ -88,7 +88,8 @@ test.each(["freeze", "seal", "preventExtensions"] as const)(
     Object.defineProperty(array, 0, { get: () => shared });
     array[2] = shared;
     array[3] = array;
-    Object[lock](array);
+    const applyLock: (value: unknown[]) => unknown = Object[lock];
+    applyLock(array);
     const id = "descriptors-array-cycle-" + lock;
     registerServerFunction(id, () => array);
     const response = await handleServerFunctionRequest(scriptedPost(id));
