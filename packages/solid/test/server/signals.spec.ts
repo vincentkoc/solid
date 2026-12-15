@@ -505,6 +505,194 @@ describe("Server reconcile", () => {
     expect(target.b).toBeUndefined();
   });
 
+  test("reconciles array length when the replacement ends in holes", () => {
+    const [state, set] = createStore({ rows: [1, 2, 3, 4] });
+    const shorter = new Array<number>(2);
+    shorter[0] = 5;
+    set(draft => reconcile(shorter)(draft.rows));
+    expect(state.rows).toStrictEqual(shorter);
+
+    const longer = new Array<number>(5);
+    longer[0] = 6;
+    set(draft => reconcile(longer)(draft.rows));
+    expect(state.rows).toStrictEqual(longer);
+  });
+
+  test.each([1, 4])("uses the length an indexed getter changes to %i", length => {
+    const [rows, set] = createStore<number[]>([]);
+    const source = new Array<number>(2);
+    Object.defineProperty(source, 0, {
+      enumerable: true,
+      get() {
+        source.length = length;
+        return 7;
+      }
+    });
+    set(draft => reconcile(source)(draft));
+    expect(rows.length).toBe(length);
+    expect(Object.keys(rows)).toEqual(["0"]);
+    expect(rows[0]).toBe(7);
+  });
+
+  test.each(["before", "after"])("handles an unreadable length %s the index is copied", when => {
+    const [rows, set] = createStore<number[]>([]);
+    const source = new Array<number>(3);
+    source[0] = 7;
+    let indexed = false;
+    const replacement = new Proxy(source, {
+      get(target, key, receiver) {
+        if (key === "length" && indexed === (when === "after"))
+          throw new Error("length unavailable");
+        if (key === "0") indexed = true;
+        return Reflect.get(target, key, receiver);
+      }
+    });
+    set(draft => reconcile(replacement)(draft));
+    expect(rows.length).toBe(3);
+    expect(Object.keys(rows)).toEqual(["0"]);
+    expect(rows[0]).toBe(7);
+  });
+
+  test("copies existing own indices over a read-only inherited index", () => {
+    const rows = [0, 0];
+    const source = [7, 8];
+    const previous = Object.getOwnPropertyDescriptor(Array.prototype, 1);
+    const previousLength = Array.prototype.length;
+    try {
+      Object.defineProperty(Array.prototype, 1, { configurable: true, value: 0, writable: false });
+      reconcile(source)(rows);
+    } finally {
+      if (previous) Object.defineProperty(Array.prototype, 1, previous);
+      else delete Array.prototype[1];
+      Array.prototype.length = previousLength;
+    }
+    expect(rows).toEqual(source);
+  });
+
+  test("copies enumerable indices when a source reports an invalid extent", () => {
+    const [rows, set] = createStore<number[]>([]);
+    const replacement = new Proxy([7], {
+      get(target, key, receiver) {
+        return key === "length" ? -1 : Reflect.get(target, key, receiver);
+      }
+    });
+    set(draft => reconcile(replacement)(draft));
+    expect(rows).toEqual([7]);
+  });
+
+  test.each([2, 4])(
+    "uses the final length %i that a source returns while revoking itself",
+    length => {
+      const rows: number[] = [];
+      const target = new Array<number>(2);
+      Object.defineProperty(target, 0, {
+        enumerable: true,
+        get() {
+          target.length = length;
+          return 7;
+        }
+      });
+      const source = Proxy.revocable(target, {
+        get(array, key, receiver) {
+          const value = Reflect.get(array, key, receiver);
+          if (key === "length") source.revoke();
+          return value;
+        }
+      });
+      reconcile(source.proxy)(rows);
+      expect(rows.length).toBe(length);
+      expect(Object.keys(rows)).toEqual(["0"]);
+      expect(rows[0]).toBe(7);
+    }
+  );
+
+  test("a target can revoke itself while returning its current length", () => {
+    const rows: number[] = [];
+    const target = Proxy.revocable(rows, {
+      get(array, key, receiver) {
+        const value = Reflect.get(array, key, receiver);
+        if (key === "length") target.revoke();
+        return value;
+      }
+    });
+    const [, set] = createStore(target.proxy);
+    const replacement = new Array<number>(2);
+    replacement[0] = 7;
+    set(draft => reconcile(replacement)(draft));
+    expect(rows).toEqual([7]);
+  });
+
+  test("a last record getter can revoke its source after its keys have been collected", () => {
+    const [store, set] = createStore<{ value?: number }>({});
+    const source = Proxy.revocable(
+      {
+        get value() {
+          source.revoke();
+          return 7;
+        }
+      },
+      {}
+    );
+    set(draft => reconcile(source.proxy)(draft));
+    expect(store.value).toBe(7);
+  });
+
+  test("includes an index the source exposes while collecting its keys", () => {
+    const [store, set] = createStore<number[]>([]);
+    const source = new Proxy<number[]>([], {
+      ownKeys(rows) {
+        rows.push(7);
+        return Reflect.ownKeys(rows);
+      }
+    });
+    set(draft => reconcile(source)(draft));
+    expect(store).toEqual([7]);
+  });
+
+  test("captures the array extent before an indexed getter can revoke its source", () => {
+    const [store, set] = createStore<number[]>([]);
+    const rows = new Array<number>(2);
+    const source = Proxy.revocable(rows, {});
+    Object.defineProperty(rows, 0, {
+      enumerable: true,
+      get() {
+        source.revoke();
+        return 7;
+      }
+    });
+    set(draft => reconcile(source.proxy)(draft));
+    expect(store.length).toBe(2);
+    expect(store[0]).toBe(7);
+    expect(1 in store).toBe(false);
+  });
+
+  test("an empty source can revoke itself as key collection finishes", () => {
+    const [state, set] = createStore<number[]>([]);
+    const source = Proxy.revocable<number[]>([], {
+      getOwnPropertyDescriptor(rows, key) {
+        const descriptor = Reflect.getOwnPropertyDescriptor(rows, key);
+        if (key === "length") source.revoke();
+        return descriptor;
+      }
+    });
+    set(draft => reconcile(source.proxy)(draft));
+    expect(state).toEqual([]);
+  });
+
+  test("a target can revoke itself after accepting the final index", () => {
+    const rows: number[] = [];
+    const target = Proxy.revocable(rows, {
+      set(array, key, value) {
+        const accepted = Reflect.set(array, key, value);
+        target.revoke();
+        return accepted;
+      }
+    });
+    const [, set] = createStore(target.proxy);
+    set(draft => reconcile([7])(draft));
+    expect(rows).toEqual([7]);
+  });
+
   test("reconciles a nested draft through the store setter (#5379)", () => {
     const [store, setStore] = createStore({ item: { name: "before", extra: 1 } as any });
     setStore(s => {

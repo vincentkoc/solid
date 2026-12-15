@@ -3483,6 +3483,28 @@ export function createProjection<T extends object = {}>(
   return state;
 }
 
+function validArrayLength(length: unknown): number | undefined {
+  if (typeof length === "number" && Number.isInteger(length) && length >= 0 && length <= 0xffffffff)
+    return length;
+}
+
+function updateArrayLength(target: unknown[], value: object, initialLength: number | undefined) {
+  let length = initialLength;
+  try {
+    if (Array.isArray(value)) length = validArrayLength(value.length) ?? initialLength;
+  } catch {
+    // Indexed access can leave an array proxy revoked or its length unreadable.
+  }
+  if (length === undefined) return;
+  try {
+    const current = validArrayLength(target.length);
+    if (current === undefined || current === length || !Array.isArray(target)) return;
+  } catch {
+    return;
+  }
+  target.length = length;
+}
+
 /**
  * Server `reconcile`: writes `value`'s keys into the given state in place and
  * returns nothing, like the client transform (#5379).
@@ -3490,7 +3512,21 @@ export function createProjection<T extends object = {}>(
 export function reconcile<T extends U, U extends object>(value: T): (state: U) => void {
   return state => {
     if (!isWrappable(state) || !isWrappable(value)) return;
-    const targetKeys = Object.keys(value) as (keyof T)[];
+    const array = Array.isArray(state) ? state : undefined;
+    let targetKeys: (keyof T)[];
+    let initialLength: number | undefined;
+    if (array && Array.isArray(value)) {
+      const keys = Object.getOwnPropertyNames(value);
+      let count = 0;
+      for (let i = 0; i < keys.length; i++) {
+        const key = keys[i];
+        const descriptor = Object.getOwnPropertyDescriptor(value, key);
+        if (descriptor?.enumerable) keys[count++] = key;
+        if (key === "length") initialLength = validArrayLength(descriptor?.value);
+      }
+      keys.length = count;
+      targetKeys = keys as (keyof T)[];
+    } else targetKeys = Object.keys(value) as (keyof T)[];
     const previousKeys = Object.keys(state) as (keyof T)[];
     for (let i = 0, len = targetKeys.length; i < len; i++) {
       const key = targetKeys[i];
@@ -3499,6 +3535,7 @@ export function reconcile<T extends U, U extends object>(value: T): (state: U) =
     for (let i = 0, len = previousKeys.length; i < len; i++) {
       if (value[previousKeys[i]] === undefined) setProperty(state, previousKeys[i], undefined);
     }
+    if (array) updateArrayLength(array, value, initialLength);
   };
 }
 
