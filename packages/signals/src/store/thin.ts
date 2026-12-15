@@ -1290,10 +1290,17 @@ const BASE: ProxyHandler<any> = {
     // An enumerator already holds the key set (`k`) this pass: it reads the
     // frame, no presence node (#3664). A descriptor read alone tracks
     // presence (R13).
-    const v = holdsKeys(t) || BASE.has!(_, key) ? valueOf(t, key) : ABSENT;
+    if (!holdsKeys(t) && !BASE.has!(_, key)) return undefined;
+    let v: any;
+    if (t.n?.[key] === undefined && (!t.l || L!.ix(key) === -2)) {
+      const raw = Object.getOwnPropertyDescriptor(t.v, key);
+      if (raw === undefined) return undefined;
+      if (!hasOwn.call(raw, "value")) return ((raw.configurable = true), raw);
+      v = t.v[key];
+    } else v = valueOf(t, key);
     if (v === ABSENT) return undefined;
     if (v instanceof Box)
-      return v.d.get || v.d.set
+      return !hasOwn.call(v.d, "value")
         ? { ...v.d, configurable: true }
         : { ...v.d, value: child(t, v.d.value), configurable: true };
     const d = Object.getOwnPropertyDescriptor(t.v, key);

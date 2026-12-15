@@ -1579,6 +1579,57 @@ describe("Proxy invariant correctness", () => {
     expect(Object.keys(state)).toEqual(["visible"]);
   });
 
+  test("inspecting an untouched accessor keeps its getter lazy", () => {
+    const source = {
+      get x(): number {
+        throw new Error("accessor evaluated");
+      }
+    };
+    const [state] = createStore(source);
+    const descriptor = Object.getOwnPropertyDescriptor(source, "x");
+    expect(Object.getOwnPropertyDescriptor(state, "x")).toEqual(descriptor);
+    expect(Object.keys(state)).toEqual(["x"]);
+
+    createRoot(dispose => {
+      const read = createMemo(() => Object.getOwnPropertyDescriptor(state, "x"));
+      try {
+        expect(read()).toEqual(descriptor);
+      } finally {
+        dispose();
+      }
+    });
+  });
+
+  test("an accessor with no getter or setter stays an accessor during inspection", () => {
+    const source = Object.defineProperty({}, "x", {
+      get: undefined,
+      set: undefined,
+      enumerable: true
+    });
+    const [state] = createStore(source);
+    const descriptor = Object.getOwnPropertyDescriptor(state, "x");
+    expect(descriptor).toEqual({
+      get: undefined,
+      set: undefined,
+      enumerable: true,
+      configurable: true
+    });
+  });
+
+  test("a data override of an empty accessor has a data descriptor", () => {
+    const [state, setState] = createStore(
+      Object.defineProperty({}, "x", { get: undefined, set: undefined, enumerable: true })
+    );
+    for (const value of [42, undefined]) {
+      const descriptor = { value, writable: true, enumerable: true, configurable: true };
+      setState(draft => {
+        Object.defineProperty(draft, "x", descriptor);
+      });
+      flush();
+      expect(Object.getOwnPropertyDescriptor(state, "x")).toEqual(descriptor);
+    }
+  });
+
   test("written accessor properties keep accessor descriptors", () => {
     const source = {
       _count: 1,
