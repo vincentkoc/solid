@@ -20,24 +20,23 @@ const tick = async () => {
 describe("a guess on a field keeps the earlier guesses on it (#4988)", () => {
   for (const between of [false, true])
     it(between ? "with a guess on another field between" : "with nothing between", async () => {
-      let rows!: any[];
-      let setRows!: (f: (d: any[]) => void) => void;
+      type Row = { id: number; title: string; done: number };
       let seen = "";
-      const dispose = createRoot(d => {
-        [rows, setRows] = createOptimisticStore(
+      const { rows, setRows, dispose } = createRoot(dispose => {
+        const [rows, setRows] = createOptimisticStore<Row[]>(
           async () => [{ id: 1, title: "Write spec", done: 0 }],
-          [] as any[],
-          { key: "id" } as any
-        ) as any;
+          [],
+          { key: "id" }
+        );
         createRenderEffect(
           () => rows.map(r => `${r.title} ${r.done}`).join(","),
           v => {
             seen = v;
           }
         );
-        return d;
+        return { rows, setRows, dispose };
       });
-      const write = action(function* (f: (d: any) => void) {
+      const write = action(function* (f: (d: Row[]) => void) {
         setRows(f);
         yield new Promise(() => {}); // never answers
         refresh(rows);
