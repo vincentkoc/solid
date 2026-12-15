@@ -86,6 +86,7 @@ import {
 import { landed, latestOf } from "./truth.js";
 import { deleteFromHeap, enqueueSub } from "./heap.js";
 import {
+  storeParkHook,
   blocked,
   dirtyQueue,
   clock,
@@ -153,7 +154,7 @@ function observeFlight(c: Computed<any>, el: Computed<any>): boolean {
   if (el._config & CONFIG_INPUTS_PUBLISHED || (el._config & CONFIG_HELD && bornInto(c, txOf(el))))
     return false;
   // A derived store's derive with no reader is no display (F-3).
-  if (globalQueue._running && (c as any)._fam?.live.size !== 0) {
+  if (globalQueue._running && (!storeParkHook || (c as any)._fam?.live.size !== 0)) {
     joinFuture(null);
     if (!(el._config & CONFIG_HELD)) queuePendingNode(el);
     ahead.splice(ahead.indexOf(c) >>> 0, 1);

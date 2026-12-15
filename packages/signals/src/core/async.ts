@@ -191,7 +191,10 @@ export function stageError(el: Computed<any>, error: any, inPass?: boolean): boo
   if (
     !(
       el._config & CONFIG_HELD ||
-      (inPass && el._flags & REACTIVE_STAGED_READ && globalQueue._running && !(el as any)._fam)
+      (inPass &&
+        el._flags & REACTIVE_STAGED_READ &&
+        globalQueue._running &&
+        (!storeParkHook || !(el as any)._fam))
     ) ||
     passLane
   )
@@ -304,9 +307,7 @@ export function settlePendingSource(el: Computed<any>, source: Computed<any> = e
       // verdict changing, so it re-runs (F-9). A derivation of a staged error
       // carries it (D-41).
       return (
-        holdWorkHook && node._config & CONFIG_VERDICT
-          ? enqueueSub(node)
-          : stageMark(node, el),
+        holdWorkHook && node._config & CONFIG_VERDICT ? enqueueSub(node) : stageMark(node, el),
         false
       );
     node._time = clock;
@@ -515,7 +516,7 @@ export function handleAsync<T>(
     el._time = clock;
     // Release lazy dependents the error settled (#2934).
     if (!stillPending) releaseSettledDependents(el);
-    onError?.(error, stillPending);
+    if (storeParkHook) onError?.(error, stillPending);
   };
 
   const asyncWrite = (value: T, then?: () => void) => {
@@ -528,10 +529,10 @@ export function handleAsync<T>(
       return;
     // A write's flush is queued: it carries this landing (#4495).
     const carried = holdWorkHook && pendingNodes.some(n => n._pendingValue !== NOT_PENDING);
-    const wasUninitialized = el._statusFlags & STATUS_UNINITIALIZED;
+    const wasUninitialized = storeParkHook ? el._statusFlags & STATUS_UNINITIALIZED : 0;
     landStatus(el);
     const observed = __OBSERVE__ && attrHooks !== null;
-    if (setter) {
+    if (storeParkHook && setter) {
       // False: the derive's commit threw, taken as the flight's error.
       if (!setter(value, wasUninitialized, handleError)) return;
     } else if (observed) {
@@ -885,7 +886,7 @@ export function propagateStatus(el: Computed<any>, status: number, error: any): 
       }
       notifyStatus(sub, status, error);
       // A derived store's derive is marked, not re-run: its family walks the leaves.
-      (sub as any)._fam?.st(status, error);
+      if (storeParkHook) (sub as any)._fam?.st(status, error);
     }
   });
 }
