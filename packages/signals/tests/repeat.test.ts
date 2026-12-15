@@ -221,6 +221,38 @@ it("maps each slot once when consecutive large indexes round to the same number"
   expect([...retired].sort()).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
 });
 
+it.each([false, true])(
+  "retains a unique shared index beside unshared duplicates (reverse: %s)",
+  reverse => {
+    const m = 2 ** 53;
+    const wide: [number, number] = [m, 4];
+    const narrow: [number, number] = [m + 4, 1];
+    const [window, setWindow] = createSignal(reverse ? narrow : wide);
+    const retired: number[] = [];
+    const { view, dispose } = createRoot(dispose => ({
+      dispose,
+      view: repeat(
+        () => window()[1],
+        index => {
+          onCleanup(() => retired.push(index));
+          return { index };
+        },
+        { from: () => window()[0] }
+      )
+    }));
+    try {
+      const survivor = view()[reverse ? 0 : 3];
+      expect(survivor.index).toBe(m + 4);
+      setWindow(reverse ? wide : narrow);
+      flush();
+      expect(view()[reverse ? 3 : 0]).toBe(survivor);
+      expect(retired).toEqual(reverse ? [] : [m, m, m + 2]);
+    } finally {
+      dispose();
+    }
+  }
+);
+
 it("keeps existing slots when only the count changes at a rounded index", () => {
   const from = Number.MAX_SAFE_INTEGER;
   const [count, setCount] = createSignal(2);

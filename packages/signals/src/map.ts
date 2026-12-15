@@ -768,12 +768,18 @@ function updateRepeat<MappedItem>(this: RepeatData<MappedItem>): any[] {
   return this._mappings;
 }
 
-function repeatIndexSlots(from: number, count: number): Map<number, number> | undefined {
+function repeatIndexSlots(
+  from: number,
+  count: number,
+  previous?: Map<number, number>
+): Map<number, number> | undefined {
   const slots = new Map<number, number>();
   for (let slot = 0; slot < count; slot++) {
     const index = from + slot;
-    if (slots.has(index)) return undefined;
-    slots.set(index, slot);
+    const duplicate = slots.has(index);
+    const old = previous?.get(index);
+    if (old !== undefined && (duplicate || old === -1)) return undefined;
+    slots.set(index, duplicate ? -1 : slot);
   }
   return slots;
 }
@@ -820,7 +826,7 @@ function updateRepeatRows<MappedItem>(
       !Number.isSafeInteger(to) ||
       !Number.isSafeInteger(prevTo));
   const oldSlots = compareSlots ? repeatIndexSlots(oldStart, this._len) : undefined;
-  const nextSlots = oldSlots && repeatIndexSlots(start, newLen);
+  const nextSlots = oldSlots && repeatIndexSlots(start, newLen, oldSlots);
 
   if (nextSlots) {
     for (const [index, slot] of nextSlots) {
