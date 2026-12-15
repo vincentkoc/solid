@@ -88,6 +88,7 @@ import { deleteFromHeap, enqueueSub } from "./heap.js";
 import {
   storeParkHook,
   blocked,
+  bumpNotifyEpoch,
   clock,
   dropFlushTx,
   flushTransaction,
@@ -875,6 +876,8 @@ function unwake(n: Signal<any>): void {
           isSame(dep, tickBase(dep), dep._pendingValue));
     }
     if (same) {
+      // A netted rewrite cleared the mark from the last subscriber walk (D-8).
+      bumpNotifyEpoch();
       deleteFromHeap(sub);
       sub._flags &= ~(REACTIVE_DIRTY | REACTIVE_CHECK);
     }
