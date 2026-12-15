@@ -3,10 +3,26 @@
  */
 import { describe, expect, test, vi } from "vitest";
 import { createRoot, flush } from "solid-js";
-import { spread, style } from "../src/client.js";
+import { assign, spread, style } from "../src/client.js";
 import { ssrElement, ssrStyle } from "../src/server.js";
 
 describe("inherited DOM properties", () => {
+  test.each(["input", "option", "select", "textarea", "audio", "video"] as const)(
+    "%s treats prototype names as ordinary attributes",
+    tag => {
+      const element = document.createElement(tag);
+      const originalConstructor = element.constructor;
+      const previous = Object.create(null);
+      assign(element, { constructor: "first", toString: "text" }, true, previous);
+      expect(element.constructor).toBe(originalConstructor);
+      expect(element.getAttribute("constructor")).toBe("first");
+      expect(element.getAttribute("toString")).toBe("text");
+      assign(element, { __proto__: null, constructor: "second" }, true, previous);
+      expect(element.getAttribute("constructor")).toBe("second");
+      expect(element.hasAttribute("toString")).toBe(false);
+    }
+  );
+
   test("style objects ignore inherited enumerable declarations consistently with SSR", () => {
     const value = Object.assign(Object.create({ color: "red" }), { display: "block" });
     const element = document.createElement("div");

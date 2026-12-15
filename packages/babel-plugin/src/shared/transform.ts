@@ -58,7 +58,7 @@ export function transformJSX(path: NodePath<t.JSXElement | t.JSXFragment>, state
   const visit = (p: NodePath<t.JSXElement>) => {
     const tagName = getTagName(p.node);
     if (isComponent(tagName)) return;
-    if (!DOMWithState[tagName.toUpperCase()]) return;
+    if (!Object.hasOwn(DOMWithState, tagName.toUpperCase())) return;
     const tagRenderer = (config.renderers ?? []).find(r => r.elements.includes(tagName));
     const willBeDOM = tagRenderer?.name === "dom" || config.generate === "dom";
     const willBeSSR = !willBeDOM && config.generate === "ssr";

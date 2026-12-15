@@ -18,7 +18,7 @@
 // reached through `solid-js` — `OBSERVE.diagnostics.emit` and `DEV.report`,
 // the host-runtime seams the core exposes for exactly this.
 import { DEV, OBSERVE, getOwner, type DiagnosticEvent } from "solid-js";
-import { DOMWithState } from "./constants.js";
+import { domPropertyMode } from "./constants.js";
 
 const IS_DEV = "_SOLID_DEV_" as unknown as boolean;
 const IS_OBSERVE = "_SOLID_OBSERVE_" as unknown as boolean;
@@ -156,7 +156,7 @@ function statefulRecord(node: Element, prop: string) {
   // `<select value>` is excluded: its write is deferred until matching
   // options exist and a multiple select takes an array, so the value read
   // back after a write is not what the user last left there.
-  if (DOMWithState[node.nodeName]?.[prop] !== 1 || node.nodeName === "SELECT") return;
+  if (domPropertyMode(node.nodeName, prop) !== 1 || node.nodeName === "SELECT") return;
   let records = statefulWrites.get(node);
   if (!records) statefulWrites.set(node, (records = {}));
   return records;

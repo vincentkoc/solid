@@ -186,7 +186,7 @@ export const waitAsset = (promise: Promise<unknown>): void => {
 };
 
 import reconcileArrays from "./reconcile.js";
-import { DOMWithState } from "./constants.js";
+import { domPropertyMode } from "./constants.js";
 import {
   HEAD_ELIGIBLE_TAGS,
   HEAD_ATTR_NAME,
@@ -3104,7 +3104,8 @@ function assignProp(node, prop, value, prev, skipRef, nodeName) {
   if (prop === "class") return (className(node, value, prev), value);
   // dom with state may differs from reactive state
   // dom value derives from reactive state
-  if (value === prev && (spreadHeld || DOMWithState[nodeName]?.[prop] !== 1)) return prev;
+  const mode = domPropertyMode(nodeName, prop);
+  if (value === prev && (spreadHeld || mode !== 1)) return prev;
   if (prop === "ref") {
     if (!skipRef && value) ref(() => value, node);
     return value;
@@ -3130,11 +3131,7 @@ function assignProp(node, prop, value, prev, skipRef, nodeName) {
       delegate && delegateEvents([name]);
       if (!delegate) return attached;
     }
-  } else if (
-    (hasNamespace && prop.slice(0, 5) === "prop:") ||
-    ChildProperties.has(prop) ||
-    DOMWithState[nodeName]?.[prop]
-  ) {
+  } else if ((hasNamespace && prop.slice(0, 5) === "prop:") || ChildProperties.has(prop) || mode) {
     if (hasNamespace) prop = prop.slice(5);
     else if (
       isHydrating(node) &&

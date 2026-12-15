@@ -1686,7 +1686,7 @@ function tagInfo(tag: string): TagInfo {
       formAttributes = Object.create(null);
       const state = DOMWithState[tag.toUpperCase()];
       for (const prop in state) {
-        if (state[prop] === 2) {
+        if (Object.hasOwn(state, prop) && state[prop] === 2) {
           const attr = prop.slice(7).toLowerCase();
           formDefaults[attr] = prop;
           formAttributes[prop] = attr;

@@ -2,6 +2,7 @@ import * as t from "@babel/types";
 import { addNamed } from "@babel/helper-module-imports";
 import {
   DOMWithState,
+  domPropertyMode,
   MathMLElements,
   Namespaces,
   SVGElements
@@ -957,9 +958,11 @@ export function transformSpecialCaseAttributes(
   const transforms: { propName: string; attr: NodePath<t.JSXAttribute> }[] = [];
   const hasSpread = path.node.openingElement.attributes.some(a => t.isJSXSpreadAttribute(a));
 
-  let hasOrHadAttribute: Record<string, boolean> = {};
+  const hasOrHadAttribute: Record<string, boolean> = Object.create(null);
 
-  for (const propName in DOMWithState[tagName]) {
+  const state = DOMWithState[tagName];
+  for (const propName in state) {
+    if (!Object.hasOwn(state, propName)) continue;
     const attr = getAttributeNamed(path, propName);
     if (attr) {
       hasOrHadAttribute[propName] = true;
@@ -1043,7 +1046,7 @@ export function isDOMWithState(tagName: string | undefined, propName: string): n
     propName = propName.replace("prop:", "");
   }
 
-  return DOMWithState[tagName]?.[propName];
+  return domPropertyMode(tagName, propName);
 }
 
 export function isStatefulDOMProperty(tagName: string | undefined, propName: string): boolean {

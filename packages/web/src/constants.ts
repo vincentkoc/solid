@@ -13,6 +13,12 @@ const DOMWithState: Record<string, Record<string, 1 | 2>> = {
   AUDIO: { muted: 1, defaultMuted: 2 }
 };
 
+function domPropertyMode(tag: string, prop: string): 1 | 2 | undefined {
+  if (!Object.hasOwn(DOMWithState, tag)) return;
+  const state = DOMWithState[tag];
+  return state && Object.hasOwn(state, prop) ? state[prop] : undefined;
+}
+
 const ChildProperties = /*#__PURE__*/ new Set([
   "innerHTML",
   "textContent",
@@ -261,6 +267,7 @@ function isEventName(name: string): boolean {
 
 export {
   DOMWithState,
+  domPropertyMode,
   ChildProperties,
   LinkAttributes,
   DelegatedEvents,
