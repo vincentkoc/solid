@@ -37,7 +37,7 @@ export interface OpenTagToken {
 
 export interface CloseTagToken {
   type: typeof CLOSE_TAG_TOKEN;
-  // value: ">";
+  leadingComment?: true;
 }
 
 export interface SlashToken {
@@ -104,6 +104,7 @@ export const tokenize = (
   const tokens: Token[] = [];
   let state = STATE_TEXT;
   let lastTagName = "";
+  let preOpening: CloseTagToken | undefined;
   let cursor = 0;
 
   for (let i = 0; i < strings.length; i++) {
@@ -138,6 +139,8 @@ export const tokenize = (
               });
 
             if (str[nextTag + 1] === "!" && str[nextTag + 2] === "-" && str[nextTag + 3] === "-") {
+              if (preOpening && preOpening === tokens[tokens.length - 1])
+                preOpening.leadingComment = true;
               state = STATE_COMMENT;
               cursor = nextTag + 4;
             } else {
@@ -154,7 +157,8 @@ export const tokenize = (
           if (isWhitespace(code)) {
             cursor++;
           } else if (code === 62) {
-            // ">"
+            const end: CloseTagToken = { type: CLOSE_TAG_TOKEN };
+            if (lastTagName === "pre") preOpening = end;
             if (
               rawTextElements.has(lastTagName) &&
               tokens[tokens.length - 1]?.type !== SLASH_TOKEN &&
@@ -165,7 +169,7 @@ export const tokenize = (
               state = STATE_TEXT;
               lastTagName = "";
             }
-            tokens.push({ type: CLOSE_TAG_TOKEN });
+            tokens.push(end);
 
             cursor++;
           } else if (code === 61) {
