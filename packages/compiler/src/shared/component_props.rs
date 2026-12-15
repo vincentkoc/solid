@@ -1,5 +1,5 @@
 use oxc_allocator::{Allocator, CloneIn};
-use oxc_ast::ast::{Expression, ObjectPropertyKind};
+use oxc_ast::ast::{Expression, ObjectPropertyKind, PropertyKey, PropertyKind};
 use oxc_span::Span;
 
 use crate::dom::element::AstDomTransform;
@@ -149,6 +149,18 @@ pub(crate) fn component_property<'a>(
 ) -> ObjectPropertyKind<'a> {
     if needs_getter {
         ctx.object_getter_property(span, name, value)
+    } else if name == "__proto__" {
+        let ast = ctx.ast();
+        let key = PropertyKey::StringLiteral(ast.alloc_string_literal(span, ast.str(name), None));
+        ast.object_property_kind_object_property(
+            span,
+            PropertyKind::Init,
+            key,
+            value,
+            false,
+            false,
+            true,
+        )
     } else {
         ctx.object_property(span, name, value)
     }
