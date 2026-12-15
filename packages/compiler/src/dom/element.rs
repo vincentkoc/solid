@@ -14,6 +14,7 @@ use crate::shared::utils::{
 };
 
 pub(crate) struct AstDomTransform<'a, 'source> {
+    pub(crate) foreign_raw_text_spans: std::vec::Vec<oxc_span::Span>,
     pub(crate) allocator: &'a Allocator,
     pub(crate) source: &'source str,
     pub(crate) module_name: &'source str,
@@ -170,6 +171,7 @@ impl<'a, 'source> AstDomTransform<'a, 'source> {
             location_base: config.location_base,
             context_to_custom_elements: config.context_to_custom_elements,
             delegate_events: config.delegate_events,
+            foreign_raw_text_spans: Vec::new(),
             delegated_events: config.delegated_events,
             omit_quotes: config.omit_quotes,
             omit_attribute_spacing: config.omit_attribute_spacing,

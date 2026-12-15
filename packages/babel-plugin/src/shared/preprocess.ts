@@ -31,10 +31,10 @@ export default (path: NodePath<t.Program>, state: PluginPass) => {
       return;
     }
   }
-  // SSR `<script>`/`<style>` render raw only in HTML. Their namespace is read
+  // `<script>`/`<style>` render raw text only in HTML. Their namespace is read
   // here, while every JSX ancestor is still in place: an outer template is
   // lowered before the JSX inside its expressions.
-  if (merged.generate === "ssr")
+  if (merged.generate !== "universal")
     path.traverse({
       JSXElement(element) {
         const tagName = getTagName(element.node);

@@ -1,6 +1,8 @@
 use crate::dom::attrs::CloseTagContext;
 use crate::dom::element::{AstDomTransform, has_attribute_named, jsx_expression_to_expression};
-use crate::dom::static_template::lower_static_native_template;
+use crate::dom::static_template::{
+    lower_static_native_template, needs_text_insertion, static_raw_text,
+};
 use crate::dom::template::InsertMarker;
 use crate::error::{Error, Result};
 use crate::shared::classify::check_length;
@@ -79,6 +81,16 @@ impl<'a> AstDomTransform<'a, '_> {
         operations: &mut std::vec::Vec<Statement<'a>>,
         dynamics: &mut crate::dom::dynamics::DynamicsBatch<'a>,
     ) -> Result<()> {
+        if let Some(text) = static_raw_text(self, element, tag_name, &element.children) {
+            if needs_text_insertion(&text) {
+                self.template_state.uses_insert = true;
+                let value = crate::dom::static_template::raw_text_value(self, element, &text);
+                operations.push(self.insert_statement(element.span, element_id, value, None, None));
+            } else {
+                template.push_both(&text);
+            }
+            return Ok(());
+        }
         let child_to_be_closed = self.child_close_context(tag_name, close_context);
         let last_element = self.find_last_element(&element.children);
         // Mirror of the Babel generate: when a parent hosts multiple dynamic
@@ -534,7 +546,11 @@ impl<'a> AstDomTransform<'a, '_> {
                 // claim targets (a[href] / form[action]) need an element
                 // reference even when fully static — the emitted
                 // claimElement call walks to them
-                if crate::dom::element::element_is_claim_target(element) {
+                if crate::dom::element::element_is_claim_target(element)
+                    || static_raw_text(self, element, &tag_name, &element.children)
+                        .as_deref()
+                        .is_some_and(needs_text_insertion)
+                {
                     return true;
                 }
                 let has_expression_attr =
@@ -550,9 +566,12 @@ impl<'a> AstDomTransform<'a, '_> {
                                         matches!(
                                             name.name.as_str(),
                                             "textContent" | "innerHTML" | "innerText"
-                                        ) || (tag_name == "select"
-                                            && name.name == "value"
-                                            && attr.value.is_some())
+                                        ) || (matches!(tag_name.as_str(), "script" | "style")
+                                            && element.children.is_empty()
+                                            && name.name == "children")
+                                            || (tag_name == "select"
+                                                && name.name == "value"
+                                                && attr.value.is_some())
                                             || stateful_prop_beside_default(
                                                 element, &tag_name, &name.name,
                                             )

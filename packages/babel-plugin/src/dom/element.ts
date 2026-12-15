@@ -1453,6 +1453,38 @@ function findLastElement(children: JSXChildPath[], hydratable?: boolean): number
   return lastElement;
 }
 
+function staticRawText(
+  path: BabelPath<babelTypes.JSXElement>,
+  tagName: string
+): string | undefined {
+  if (
+    (tagName !== "script" && tagName !== "style") ||
+    (path.node as { _foreignContent?: boolean })._foreignContent
+  )
+    return;
+
+  let text = "",
+    needsRawText = false;
+  for (const child of path.get("children")) {
+    if (t.isJSXText(child.node)) {
+      text += trimWhitespace((child.node.extra?.raw as string | undefined) ?? "");
+    } else if (child.isJSXExpressionContainer()) {
+      if (t.isJSXEmptyExpression(child.node.expression)) continue;
+      const value = getStaticExpression(child);
+      if (value === false) return;
+      text += value;
+      if (typeof value === "string" && (value.includes("&") || needsTextInsertion(value))) {
+        needsRawText = true;
+      }
+    } else return;
+  }
+  if (needsRawText) return text;
+}
+
+function needsTextInsertion(text: string): boolean {
+  return /[<\r\0\uD800-\uDFFF]/u.test(text);
+}
+
 function transformChildren(
   path: BabelPath<babelTypes.JSXElement>,
   results: DOMTransformResult,
@@ -1462,6 +1494,23 @@ function transformChildren(
     tagName = getTagName(path.node),
     childPostExprs: babelTypes.Statement[] = [],
     i = 0;
+  const rawText = staticRawText(path, tagName);
+  if (rawText !== undefined) {
+    if (needsTextInsertion(rawText)) {
+      const insert = registerImportMethod(
+        path,
+        "insert",
+        getRendererConfig(path, "dom").moduleName
+      );
+      results.exprs.push(
+        t.expressionStatement(t.callExpression(insert, [results.id!, t.stringLiteral(rawText)]))
+      );
+    } else {
+      results.template += rawText;
+      results.templateWithClosingTags += rawText;
+    }
+    return;
+  }
   const filteredChildren = filterChildren(path.get("children")),
     lastElement = findLastElement(filteredChildren, config.hydratable),
     droppedLineBreak = leadingLineBreakChildren(tagName, filteredChildren),
@@ -1748,12 +1797,17 @@ function detectExpressions(
       // claim targets (a[href] / form[action]) need an element reference
       // even when fully static — the emitted claimElement call walks to them
       if (isClaimTarget(child)) return true;
+      const rawText = staticRawText(children[i] as BabelPath<babelTypes.JSXElement>, tagName);
+      if (rawText !== undefined && needsTextInsertion(rawText)) return true;
       if (
         child.openingElement.attributes.some(
           attr =>
             t.isJSXSpreadAttribute(attr) ||
             (t.isJSXIdentifier(attr.name) &&
               ["textContent", "innerHTML", "innerText"].includes(attr.name.name)) ||
+            ((tagName === "script" || tagName === "style") &&
+              !child.children.length &&
+              t.isJSXIdentifier(attr.name, { name: "children" })) ||
             (tagName === "select" &&
               t.isJSXIdentifier(attr.name) &&
               attr.name.name === "value" &&

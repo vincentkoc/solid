@@ -1,12 +1,79 @@
 use crate::error::{Error, Result};
-use oxc_ast::ast::{JSXChild, JSXElement, JSXExpression};
+use oxc_ast::ast::{BinaryOperator, Expression, JSXChild, JSXElement, JSXExpression};
 
 use crate::dom::attrs::CloseTagContext;
-use crate::dom::element::{AstDomTransform, children_attribute_child};
+use crate::dom::element::{
+    AstDomTransform, children_attribute_child, jsx_expression_to_expression,
+};
 use crate::shared::utils::{
     element_name, escape_html_text, escape_html_text_expression, is_component_name,
     static_jsx_expression_value, trim_jsx_text,
 };
+
+pub(crate) fn static_raw_text<'a>(
+    ctx: &AstDomTransform<'a, '_>,
+    element: &JSXElement<'a>,
+    tag: &str,
+    children: &[JSXChild<'a>],
+) -> Option<String> {
+    if !matches!(tag, "script" | "style") || ctx.foreign_raw_text_spans.contains(&element.span) {
+        return None;
+    }
+    let mut text = String::new();
+    let mut needs_raw_text = false;
+    for child in children {
+        match child {
+            JSXChild::Text(node) => text.push_str(&trim_jsx_text(&node.value)),
+            JSXChild::ExpressionContainer(container) => {
+                if matches!(container.expression, JSXExpression::EmptyExpression(_)) {
+                    continue;
+                }
+                let value = ctx.static_jsx_expression_value(&container.expression)?;
+                needs_raw_text |= value.contains('&') || needs_text_insertion(&value);
+                text.push_str(&value);
+            }
+            _ => return None,
+        }
+    }
+    needs_raw_text.then_some(text)
+}
+
+pub(crate) fn needs_text_insertion(text: &str) -> bool {
+    text.contains(['<', '\r', '\0', '\u{fffd}'])
+}
+
+pub(crate) fn raw_text_value<'a>(
+    ctx: &AstDomTransform<'a, '_>,
+    element: &JSXElement<'a>,
+    text: &str,
+) -> Expression<'a> {
+    let literal = |value: &str| {
+        ctx.ast()
+            .expression_string_literal(element.span, ctx.allocator.alloc_str(value), None)
+    };
+    if !text.contains('\u{fffd}') {
+        return literal(text);
+    }
+
+    // Oxc uses U+FFFD as a sentinel for lone UTF-16 surrogates. Each original
+    // literal carries its own decoding flag, which a folded Rust string loses.
+    let mut value = literal("");
+    for child in &element.children {
+        let piece = match child {
+            JSXChild::Text(node) => literal(&trim_jsx_text(&node.value)),
+            JSXChild::ExpressionContainer(container)
+                if !matches!(container.expression, JSXExpression::EmptyExpression(_)) =>
+            {
+                jsx_expression_to_expression(&container.expression, ctx.allocator)
+            }
+            _ => continue,
+        };
+        value = ctx
+            .ast()
+            .expression_binary(element.span, value, BinaryOperator::Addition, piece);
+    }
+    value
+}
 
 pub(crate) fn lower_static_native_template<'a>(
     ctx: &AstDomTransform<'a, '_>,
@@ -71,6 +138,16 @@ pub(crate) fn lower_static_native_template<'a>(
     let children: &[JSXChild<'a>] = match (&children_replacement, &attribute_child) {
         (Some(child), _) | (_, Some(child)) => std::slice::from_ref(child),
         (None, None) => &element.children,
+    };
+    let raw_text = static_raw_text(ctx, element, &tag_name, children);
+    if raw_text.as_deref().is_some_and(needs_text_insertion) {
+        return Ok(None);
+    }
+    let children = if let Some(text) = raw_text {
+        template.push_both(&text);
+        &[][..]
+    } else {
+        children
     };
     let last_element = ctx.find_last_element(children);
     let dropped = ctx.leading_line_break_end(&tag_name, children);

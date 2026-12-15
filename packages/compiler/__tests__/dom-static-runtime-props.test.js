@@ -188,6 +188,33 @@ describe.each(["babel", "oxc"])("%s", compiler => {
       return { root, dispose };
     }
 
+    test("static script and style strings keep their authored text", async () => {
+      const source = `
+        export const view = () => <main>
+          <script type="application/json">{'"A&B"'}</script>
+          <style>{'a::after { content: "&amp; <"; }'}</style>
+          <script type="application/json">{'"</ScR'}{/* split */}{'iPt><b>literal</b>"'}</script>
+          <svg><style>{'text { font-family: "A&B"; }'}</style></svg>
+          <div><span /><script type="application/json" children={'"<3"'} /></div>
+          <script type="application/json">{'\\uFFFDd800'}{'<\\uD800'}{' &\\uDC00'}</script>
+          <script type="application/json">{'&\\uD800'}</script>
+          <style>{'\\uDFFF'}</style>
+        </main>;
+      `;
+      const { view } = await loadModule(compile(compiler, hydratable, source));
+      const main = view();
+      const [data, style, closing, svg] = main.children;
+      expect(JSON.parse(data.textContent)).toBe("A&B");
+      expect(style.textContent).toBe('a::after { content: "&amp; <"; }');
+      expect(JSON.parse(closing.textContent)).toBe("</ScRiPt><b>literal</b>");
+      expect(svg.firstElementChild.textContent).toBe('text { font-family: "A&B"; }');
+      expect(JSON.parse(main.children[4].lastElementChild.textContent)).toBe("<3");
+      expect(main.children[5].textContent).toBe("\uFFFDd800<\uD800 &\uDC00");
+      expect(main.children[6].textContent).toBe("&\uD800");
+      expect(main.children[7].textContent).toBe("\uDFFF");
+      expect(main.childElementCount).toBe(8);
+    });
+
     test("a static select value after a sibling selects its option", () => {
       const { root, dispose } = mount("selectValue");
       try {
