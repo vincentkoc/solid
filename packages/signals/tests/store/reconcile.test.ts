@@ -1036,3 +1036,65 @@ describe("adoption after a draft write in the same batch (#3296)", () => {
     expect(count()).toBe(0);
   });
 });
+
+test.each([false, true])("checks slot presence before reading a getter (shallow=%s)", shallow => {
+  const [rows, setRows] = createStore<(number | undefined)[]>([1, 2, 3], { shallow });
+  const next = new Array<number | undefined>(3);
+  Object.setPrototypeOf(next, Object.create(Array.prototype, { 1: { value: undefined } }));
+  let reads = 0;
+  Object.defineProperty(next, 0, {
+    configurable: true,
+    get() {
+      reads++;
+      delete next[0];
+      return undefined;
+    }
+  });
+  setRows(reconcile(next, null));
+  flush();
+  expect(reads).toBe(1);
+  expect(Object.keys(rows)).toEqual(["0", "1"]);
+  expect(rows[0]).toBeUndefined();
+  expect(rows[1]).toBeUndefined();
+});
+
+test("a wrapped row can be replaced by null", () => {
+  const [rows, setRows] = createStore<({ id: number } | null)[]>([{ id: 1 }]);
+  expect(rows[0]?.id).toBe(1);
+  setRows(reconcile([null], "id"));
+  flush();
+  expect(rows[0]).toBeNull();
+});
+
+test.each([false, true])(
+  "reconciling sparse arrays preserves missing and undefined slots (shallow=%s)",
+  shallow => {
+    function arrays() {
+      const out: (number | undefined)[][] = [];
+      for (let length = 0; length <= 3; length++) {
+        for (let mask = 0; mask < 3 ** length; mask++) {
+          const array = new Array<number | undefined>(length);
+          for (let i = 0; i < length; i++) {
+            const kind = Math.floor(mask / 3 ** i) % 3;
+            if (kind) array[i] = kind === 1 ? undefined : i + 1;
+          }
+          out.push(array);
+        }
+      }
+      return out;
+    }
+    const cases = arrays();
+    for (const before of cases)
+      for (const after of cases) {
+        const [state, set] = createStore(before.slice(), { shallow });
+        set(reconcile(after, null));
+        flush();
+        expect(state.length).toBe(after.length);
+        expect(
+          Object.keys(state),
+          `from ${before.length} [${Object.keys(before)}] to ${after.length} [${Object.keys(after)}]`
+        ).toEqual(Object.keys(after));
+        for (let i = 0; i < after.length; i++) expect(state[i]).toBe(after[i]);
+      }
+  }
+);

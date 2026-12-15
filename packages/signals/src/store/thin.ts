@@ -1870,6 +1870,13 @@ function merge(
   if (t._fam === null) pt.sv = nv;
   return pv;
 }
+function nextArraySlot(next: any[], i: number, shallow = false): any {
+  const present = i in next;
+  if (shallow) rawThin(next[i]);
+  const value = next[i];
+  return present || value !== undefined ? value : ABSENT;
+}
+
 function reconcileTarget(
   t: Target,
   next: any,
@@ -1895,7 +1902,7 @@ function reconcileTarget(
   if (t.s && t._fam === null) {
     if (t.r) {
       const len = valueOf(t, "length");
-      for (let i = 0; i < next.length; i++) (rawThin(next[i]), write(t, i, next[i]));
+      for (let i = 0; i < next.length; i++) write(t, i, nextArraySlot(next, i, true));
       for (let i = next.length; i < len; i++) write(t, i, ABSENT);
       write(t, "length", next.length);
     } else {
@@ -1918,7 +1925,7 @@ function reconcileTarget(
     let oldKeys: any[] | null = null;
     let oldVals: any[] | null = null;
     for (let i = 0; i < next.length; i++) {
-      const nv = next[i];
+      const nv = nextArraySlot(next, i);
       // An unwritten list's slot is its raw's (an index is no prototype's).
       let cur = i >= len ? ABSENT : oldVals !== null ? oldVals[i] : undefined;
       if (i < len && oldVals === null)
@@ -1926,11 +1933,11 @@ function reconcileTarget(
       let pv = i < len ? cur : undefined;
       // The same raw at the same slot, its row unmoved by a write: the
       // write would be a no-op and there is nothing below to diff.
-      if (pv === nv && (typeof nv !== "object" || nv === null || !map.get(nv)?.w)) continue;
+      if (cur === nv && (typeof nv !== "object" || nv === null || !map.get(nv)?.w)) continue;
       // The source last merged into the row at this slot, re-sent and
       // nothing written since: no pairing or diff (`merge`'s identity skip,
       // and the slot keeps its row, so the write is a no-op).
-      if (kept(t, next, map, pv, nv)) continue;
+      if (nv !== null && typeof nv === "object" && kept(t, next, map, pv, nv)) continue;
       const nk = keyFn !== null && isWrappable(nv) ? keyFn(nv) : undefined;
       if (
         nk !== undefined &&
