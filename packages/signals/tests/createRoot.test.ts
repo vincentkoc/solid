@@ -69,6 +69,32 @@ it("disposes a deeply nested owner tree in child-first order", () => {
   expect(seen).toEqual([0]);
 });
 
+it("replaces a deeply nested memo subtree when its source changes", () => {
+  const [enabled, setEnabled] = createSignal(true);
+  const cleaned: string[] = [];
+  const depth = 131072;
+  const stop = createRoot(dispose => {
+    const active = createMemo(() => {
+      if (!enabled()) return false;
+      createRoot(() => onCleanup(() => cleaned.push("older sibling")));
+      let owner = getOwner()!;
+      for (let i = 0; i < depth; i++) owner = runWithOwner(owner, createOwner);
+      runWithOwner(owner, () => onCleanup(() => cleaned.push("leaf")));
+      return true;
+    });
+    createRenderEffect(active, () => {});
+    onCleanup(() => cleaned.push("outer root"));
+    return dispose;
+  });
+  flush();
+  expect(cleaned).toEqual([]);
+  setEnabled(false);
+  flush();
+  expect(cleaned).toEqual(["leaf", "older sibling"]);
+  stop();
+  expect(cleaned).toEqual(["leaf", "older sibling", "outer root"]);
+});
+
 it("should not resurrect a dependency-free computation queued before disposal (#2983)", () => {
   // Owner disposal must pull queued children out of the scheduler heap even
   // when they have no reactive dependencies. A dependency-free memo queued

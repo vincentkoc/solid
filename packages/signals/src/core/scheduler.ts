@@ -57,7 +57,7 @@ import {
 import { sweepDormant, trimStaleDeps } from "./graph.js";
 import { deleteFromHeap, enqueueSub, markNode, runHeap, type Heap } from "./heap.js";
 import { devCheckQuiescent } from "./invariants.js";
-import { hasParkedFrame, rethrowCleanupError } from "./owner.js";
+import { hasParkedFrame, rethrowCleanupError, walkDescendants } from "./owner.js";
 import type { Computed, Owner, Signal } from "./types.js";
 
 // Optional-module hooks: module bindings, not `GlobalQueue` statics, so a
@@ -742,14 +742,13 @@ export function list(n: Signal<any>, t: Transaction): void {
  * too (ruling A: a lane pass's children are the lane's), revealed and
  * retired at the lane's seam. */
 function holdFrame(owner: Owner, t: Transaction): void {
-  for (let c = owner._firstChild; c !== null; c = c._nextSibling) {
-    if ((c as Computed<any>)._x?._transaction?._lane) continue;
+  walkDescendants(owner, c => {
+    if ((c as Computed<any>)._x?._transaction?._lane) return false;
     if ((c as Computed<any>)._fn !== undefined) {
       if (!(c._config & CONFIG_HELD)) holdNode(c as unknown as Signal<any>, t);
       c._config |= CONFIG_HELD_FRAME;
     }
-    holdFrame(c, t);
-  }
+  });
 }
 
 /** The nodes under `owner` a transaction other than `t` holds (boundaries.ts:
@@ -759,11 +758,10 @@ export function heldUnder(
   t: Transaction | null,
   fn: (n: Computed<any>) => void
 ): void {
-  for (let c = owner._firstChild; c !== null; c = c._nextSibling) {
+  walkDescendants(owner, c => {
     if ((c._config & (CONFIG_HELD | CONFIG_OVERRIDE)) === CONFIG_HELD && txOf(c as any) !== t)
       fn(c as Computed<any>);
-    heldUnder(c, t, fn);
-  }
+  });
 }
 
 /** `n` leaves the hold it was staged in: its next pass publishes mainline. */
