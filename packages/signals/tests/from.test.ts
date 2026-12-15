@@ -507,6 +507,49 @@ describe("from: AsyncIterable sources", () => {
     };
   }
 
+  for (const cancel of ["return", "dispose"] as const) {
+    it.each(["buffered", "fulfill", "reject"] as const)(
+      `finishes the current %s pull when the producer triggers ${cancel} inside next()`,
+      async mode => {
+        let iterator!: AsyncIterator<number>;
+        let dispose!: () => void;
+        let resolve!: (value: IteratorResult<number>) => void;
+        let reject!: (error: Error) => void;
+        const gate = new Promise<IteratorResult<number>>((r, j) => ((resolve = r), (reject = j)));
+        const value = { done: false as const, value: 7 };
+        const close = vi.fn(async () => ({ done: true as const, value: undefined }));
+        createRoot(stop => {
+          dispose = stop;
+          iterator = from<number>({
+            [Symbol.asyncIterator]: () => ({
+              next() {
+                if (cancel === "return") void iterator.return!();
+                else dispose();
+                return mode === "buffered" ? (value as any) : gate;
+              },
+              return: close
+            })
+          })[Symbol.asyncIterator]();
+        });
+        try {
+          const seen: IteratorResult<number>[] = [];
+          const pull = Promise.resolve(iterator.next()).then(result => {
+            seen.push(result);
+          });
+          await microtasks();
+          expect(seen).toEqual([{ done: true, value: undefined }]);
+          if (mode === "reject") reject(new Error("late"));
+          else resolve(value);
+          await pull;
+          expect(await iterator.next()).toEqual({ done: true, value: undefined });
+          expect(close).toHaveBeenCalledTimes(1);
+        } finally {
+          dispose();
+        }
+      }
+    );
+  }
+
   it("streams every value (no coalescing)", async () => {
     async function* gen() {
       yield 1;

@@ -101,9 +101,10 @@ function wrapIterable<T>(source: AsyncIterable<T>): AsyncIterable<T> {
           if (closed) return Promise.resolve(DONE);
           const step = it.next(...args);
           // A bare result (the producer's buffered fast path) passes through.
-          if (!isThenable(step)) return step as any;
+          if (!isThenable(step)) return (closed ? DONE : step) as any;
           return new Promise((resolve, reject) => {
-            pending.add(resolve);
+            if (closed) resolve(DONE);
+            else pending.add(resolve);
             step.then(
               r => pending.delete(resolve) && resolve(r),
               e => pending.delete(resolve) && reject(e)
