@@ -30,17 +30,17 @@ export {
 
 export { flatten } from "@solidjs/signals";
 
-const sourceScopes = new WeakMap<SSROwner, { retired: boolean }>();
+const scopeLifetimes = new WeakMap<SSROwner, { retired: boolean }>();
 
-function captureSourceScope(owner: SSROwner) {
-  const current = sourceScopes.get(owner);
+function captureScopeLifetime(owner: SSROwner) {
+  const current = scopeLifetimes.get(owner);
   if (current && !owner._disposed) return current;
   const scope = { retired: owner._disposed };
   if (!scope.retired) {
-    sourceScopes.set(owner, scope);
+    scopeLifetimes.set(owner, scope);
     onCleanup(() => {
       scope.retired = true;
-      sourceScopes.delete(owner);
+      scopeLifetimes.delete(owner);
     });
   }
   return scope;
@@ -60,7 +60,7 @@ export function from<T>(source: FromSource<T>): AsyncIterable<T> {
   // The compute's owner: the runtime opens the iterable later, from a seat
   // on its shared multicast, where no owner is current.
   const owner = currentOwner;
-  const scope = owner && captureSourceScope(owner);
+  const scope = owner && captureScopeLifetime(owner);
   if (isLiveSource(source)) return source as AsyncIterable<T>;
   const inner = signalsFrom(source);
   const ended = () => scope?.retired || owner?._disposed;
@@ -253,6 +253,7 @@ let currentOwner: SSROwner | null = null;
 const OWNER_POOL_MAX = 4096;
 const ownerPool: SSROwner[] = [];
 let runningOwnerCleanup = false;
+let activeReactionArms: Set<SSROwner> | undefined;
 
 /** @internal */
 export function formatChildId(prefix: string, id: number): string {
@@ -576,8 +577,12 @@ export function setContext<T>(
  */
 function recycleOwner(node: SSROwner): void {
   if (node._rootDisposer) node._rootDisposer = undefined;
-  node.id = undefined;
+  if (activeReactionArms?.has(node)) {
+    node._childCount = 0;
+    return;
+  }
   node._context = defaultSSRContext;
+  node.id = undefined;
   // A reentrant disposal can retire an owner whose retry is still unwinding.
   if (!runningOwnerCleanup && ownerPool.length < OWNER_POOL_MAX) ownerPool.push(node);
 }
@@ -2719,8 +2724,29 @@ export function createReaction(
   effectFn: EffectFunction<undefined> | EffectBundle<undefined>,
   options?: EffectOptions
 ) {
+  const owner = currentOwner;
+  const lifetime = owner && captureScopeLifetime(owner);
+  let disposeArm: (() => void) | undefined;
   return (tracking: () => void) => {
-    tracking();
+    disposeArm?.();
+    if (!owner || lifetime?.retired || owner._disposed) {
+      tracking();
+      return;
+    }
+    runWithOwner(owner as unknown as Owner, () =>
+      createRoot(dispose => {
+        disposeArm = dispose;
+        const arm = currentOwner!;
+        (activeReactionArms ??= new Set()).add(arm);
+        try {
+          tracking();
+        } finally {
+          if (arm._disposed) arm._context = defaultSSRContext;
+          activeReactionArms.delete(arm);
+          if (!activeReactionArms.size) activeReactionArms = undefined;
+        }
+      })
+    );
   };
 }
 

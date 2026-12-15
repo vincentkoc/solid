@@ -9,6 +9,7 @@ import {
   createRenderEffect,
   createTrackedEffect,
   createReaction,
+  createUniqueId,
   createStore,
   createOptimistic,
   createOptimisticStore,
@@ -41,6 +42,7 @@ import {
   createErrorBoundary,
   createLoadingBoundary,
   resetOwnerForRerun,
+  setContext,
   NotReadyError as NotReadyErrorClass,
   type Owner
 } from "../../src/server/signals.js";
@@ -338,6 +340,137 @@ describe("Server createTrackedEffect", () => {
 
 // === createReaction ===
 describe("Server createReaction", () => {
+  test("each arm takes a child id from the reaction's creating owner", () => {
+    const inside: string[] = [];
+    createRoot(
+      stop => {
+        try {
+          const track = createReaction(() => {});
+          createRoot(
+            stopOther => {
+              try {
+                track(() => {
+                  inside.push(createUniqueId());
+                });
+                expect(createUniqueId()).toBe("other0");
+              } finally {
+                stopOther();
+              }
+            },
+            { id: "other" }
+          );
+          expect(createUniqueId()).toBe("app1");
+          track(() => {
+            inside.push(createUniqueId());
+          });
+          expect(createUniqueId()).toBe("app3");
+          expect(inside).toEqual(["app00", "app20"]);
+        } finally {
+          stop();
+        }
+      },
+      { id: "app" }
+    );
+  });
+
+  test("replacing a reaction arm from inside tracking disposes it before the next arm", () => {
+    const log: string[] = [];
+    createRoot(
+      stop => {
+        const track = createReaction(() => {});
+        track(() => {
+          log.push(createUniqueId());
+          onCleanup(() => {
+            log.push("outer closed");
+          });
+          track(() => {
+            log.push(createUniqueId());
+            onCleanup(() => {
+              log.push("inner closed");
+            });
+          });
+        });
+        log.push(createUniqueId());
+        stop();
+      },
+      { id: "r-" }
+    );
+    expect(log).toEqual(["r-00", "outer closed", "r-10", "r-2", "inner closed"]);
+  });
+
+  test("a tracking callback resumed after replacement still has its retired owner", () => {
+    const late = vi.fn();
+    const theme = createContext("default");
+    createRoot(
+      stop => {
+        const track = createReaction(() => {});
+        track(() => {
+          const outer = getOwner()!;
+          setContext(theme, "provided");
+          expect(createUniqueId()).toBe("r-00");
+          track(() => expect(createUniqueId()).toBe("r-10"));
+          stop();
+          const stopForeign = runWithOwner(null, () =>
+            createRoot(dispose => dispose, { id: "foreign" })
+          );
+          try {
+            expect(getOwner()).toBe(outer);
+            expect(useContext(theme)).toBe("provided");
+            expect(isDisposed(outer)).toBe(true);
+            expect(createUniqueId()).toBe("r-00");
+            onCleanup(late);
+          } finally {
+            stopForeign();
+          }
+        });
+      },
+      { id: "r-" }
+    );
+    expect(late).not.toHaveBeenCalled();
+  });
+
+  test("a late arm keeps the caller scope after its creating root was recycled", () => {
+    const track = createRoot(
+      stop => {
+        const track = createReaction(() => {});
+        stop();
+        return track;
+      },
+      { id: "original" }
+    );
+    createRoot(
+      stop => {
+        try {
+          track(() => expect(createUniqueId()).toBe("caller0"));
+          expect(createUniqueId()).toBe("caller1");
+        } finally {
+          stop();
+        }
+      },
+      { id: "caller" }
+    );
+  });
+
+  test("a thrown tracking callback is synchronous and its arm cleans up on rearm", () => {
+    createRoot(stop => {
+      try {
+        const track = createReaction(() => {});
+        const clean = vi.fn();
+        const failure = new Error("tracking");
+        expect(() =>
+          track(() => {
+            onCleanup(clean);
+            throw failure;
+          })
+        ).toThrow(failure);
+        expect(clean).not.toHaveBeenCalled();
+        track(() => expect(clean).toHaveBeenCalledTimes(1));
+      } finally {
+        stop();
+      }
+    });
+  });
+
   test("calls tracking function once", () => {
     const effectFn = vi.fn();
     const tracking = vi.fn();
