@@ -2,6 +2,10 @@
 // Slightly modified version of: https://github.com/WebReflection/udomdiff/blob/master/index.js
 import { $$SLOT, $$INDEX } from "./constants.js";
 
+const connectedDocument = (node: Node): Document | false =>
+  Reflect.get(Node.prototype, "isConnected", node) &&
+  (Reflect.get(Node.prototype, "ownerDocument", node) || node);
+
 export default function reconcileArrays(
   parentNode: Node,
   a: Node[],
@@ -31,11 +35,14 @@ export default function reconcileArrays(parentNode: any, a: any[], b: any[], mar
   // node this way, and never `replaceChild()`, took dbmon's 1,000-row sort
   // from ~2.0 ms to ~0.75 ms. New nodes are not connected and take
   // `insertBefore()`. It throws for a detached parent, hence the parent check.
-  const mv = parentNode.moveBefore && parentNode.isConnected;
+  const movableParent = () =>
+    typeof parentNode.moveBefore === "function" && connectedDocument(parentNode);
   // A markerless hole retags with its parent, so a tag from another slot never sticks.
   const slot = marker || parentNode;
   const insert = (n, ref) => {
-    mv && n.isConnected ? parentNode.moveBefore(n, ref) : parentNode.insertBefore(n, ref);
+    const doc = movableParent();
+    if (doc && connectedDocument(n) === doc) parentNode.moveBefore(n, ref);
+    else parentNode.insertBefore(n, ref);
     if (marker || n[$$SLOT]) n[$$SLOT] = slot;
   };
   // First mount: skip the diff's setup, which cost spa-navigation mounts ~8%.
@@ -152,7 +159,7 @@ export default function reconcileArrays(parentNode: any, a: any[], b: any[], mar
             // leave the old node waiting in place, connected.
             const newNode = b[bStart++];
             aStart++;
-            mv ? insert(newNode, anchor) : parentNode.replaceChild(newNode, anchor);
+            movableParent() ? insert(newNode, anchor) : parentNode.replaceChild(newNode, anchor);
             if (marker || newNode[$$SLOT]) newNode[$$SLOT] = slot;
           }
         } else aStart++;

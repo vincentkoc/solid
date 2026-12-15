@@ -21,8 +21,13 @@ let detached: Node[];
 function install() {
   moved = [];
   detached = [];
+  const ownerDocument = Object.getOwnPropertyDescriptor(proto, "ownerDocument")!.get!;
   proto.moveBefore = function (node: Node, ref: Node | null) {
-    if (!node.isConnected || !this.isConnected || node.ownerDocument !== this.ownerDocument)
+    if (
+      !node.isConnected ||
+      !this.isConnected ||
+      ownerDocument.call(node) !== ownerDocument.call(this)
+    )
       throw new DOMException("", "HierarchyRequestError");
     moved.push(node);
     const active = document.activeElement as HTMLElement | null;
@@ -147,6 +152,106 @@ test("takes insertBefore where moveBefore would throw", () => {
   expect([...live.childNodes]).toEqual(fresh);
   expect(moved).toEqual([]);
   live.remove();
+});
+
+test("a keyed list adopts a connected row from another document", () => {
+  const iframe = document.body.appendChild(document.createElement("iframe"));
+  const other = iframe.contentDocument!;
+  const foreign = other.body.appendChild(other.createElement("b"));
+  const local = document.createElement("b");
+  const [items, setItems] = createSignal([local]);
+  const root = document.body.appendChild(document.createElement("div"));
+  const dispose = render(
+    () => (
+      <section>
+        before<For each={items()}>{node => node}</For>after
+      </section>
+    ),
+    root
+  );
+  try {
+    flush();
+    setItems([local, foreign]);
+    flush();
+    const section = root.firstElementChild!;
+    expect([...section.children]).toEqual([local, foreign]);
+    expect(foreign.ownerDocument).toBe(document);
+    expect(other.body.childNodes).toHaveLength(0);
+    expect(section.firstChild?.textContent).toBe("before");
+    expect(section.lastChild?.textContent).toBe("after");
+  } finally {
+    dispose();
+    root.remove();
+    iframe.remove();
+  }
+});
+
+test.each([false, true])(
+  "a form's named document property preserves moves (parent %s)",
+  parentForm => {
+    const form = document.createElement("form");
+    const parent = document.body.appendChild(parentForm ? form : document.createElement("div"));
+    const input = document.createElement("input");
+    input.name = "ownerDocument";
+    form.appendChild(input);
+    const row = parentForm ? input : parent.appendChild(form);
+    const rest = rows(parent, 4);
+    Object.defineProperty(form, "ownerDocument", { configurable: true, value: input });
+    try {
+      input.focus();
+      reconcileArrays(parent, [row, ...rest], [...rest, row]);
+      expect(parent.lastChild).toBe(row);
+      expect(moved).toContain(row);
+      expect(document.activeElement).toBe(input);
+    } finally {
+      parent.remove();
+    }
+  }
+);
+
+test("preserves the next row's focus when an insertion adopts the parent", () => {
+  const iframe = document.body.appendChild(document.createElement("iframe"));
+  const other = iframe.contentDocument!;
+  const parent = document.body.appendChild(document.createElement("div"));
+  const input = other.body.appendChild(other.createElement("input"));
+  customElements.define(
+    "solid-adopt-row-parent",
+    class extends HTMLElement {
+      connectedCallback() {
+        if (parent.parentNode === other.body) return;
+        other.body.appendChild(parent);
+        input.focus();
+      }
+    }
+  );
+  try {
+    const first = document.createElement("solid-adopt-row-parent");
+    reconcileArrays(parent, [], [first, input]);
+    expect([...parent.children]).toEqual([first, input]);
+    expect(moved).toContain(input);
+  } finally {
+    parent.remove();
+    iframe.remove();
+  }
+});
+
+test("propagates a same-document move failure without detaching the row", () => {
+  const parent = document.body.appendChild(document.createElement("div"));
+  const current = rows(parent, 4);
+  const error = new DOMException("row locked", "HierarchyRequestError");
+  parent.moveBefore = () => {
+    throw error;
+  };
+  try {
+    current[0].focus();
+    expect(() => reconcileArrays(parent, current, [...current.slice(1), current[0]])).toThrow(
+      error
+    );
+    expect([...parent.children]).toEqual(current);
+    expect(document.activeElement).toBe(current[0]);
+  } finally {
+    parent.remove();
+  }
 });
 
 test("without moveBefore the reconcile behaves as before", () => {
