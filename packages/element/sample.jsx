@@ -1,5 +1,5 @@
 import { createSignal } from "solid-js";
-import { customElement } from "solid-element";
+import { customElement } from "@solidjs/element";
 
 const style = `div * {
           font-size: 200%;
@@ -25,9 +25,9 @@ customElement("my-counter", () => {
   return (
     <div>
       <style>{style}</style>
-      <button onClick={() => setCount(count() - 1)}>-</button>
+      <button onClick={() => setCount(value => value - 1)}>-</button>
       <span>{count}</span>
-      <button onClick={() => setCount(count() + 1)}>+</button>
+      <button onClick={() => setCount(value => value + 1)}>+</button>
     </div>
   );
 });
