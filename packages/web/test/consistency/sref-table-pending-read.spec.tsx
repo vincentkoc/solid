@@ -43,6 +43,8 @@ const slot = (ref: string) => ({
 const html = { type: "html", id: WIRE, version: 1, html: ARTICLE };
 const complete = { type: "complete", id: WIRE, version: 1 };
 
+type PendingRead = Promise<unknown> & { s: number; v: unknown; c: (() => void)[] };
+
 const disposers: (() => void)[] = [];
 afterEach(() => {
   for (const d of disposers.splice(0)) d();
@@ -159,6 +161,27 @@ describe("S-ref — the pending read is the table's", () => {
     expect(late.s).toBe(2);
     expect(late.v).toBe(reason);
     await expect(late).rejects.toBe(reason);
+  });
+
+  test("a close from a settlement callback leaves the original rejection on every read", async () => {
+    const table = createJSONDataTable();
+    const first = table.resolve<PendingRead>({ $ref: "first" });
+    const second = table.resolve<PendingRead>({ $ref: "second" });
+    const calls: string[] = [];
+    first.c.push(() => {
+      calls.push("first");
+      if (calls.length === 1) table.close("nested");
+    });
+    second.c.push(() => calls.push("second"));
+
+    table.close("outer");
+
+    expect(calls).toEqual(["first", "second"]);
+    for (const read of [first, second]) {
+      expect(read.s).toBe(2);
+      expect(read.v).toBe("outer");
+      await expect(read).rejects.toBe("outer");
+    }
   });
 
   test.each([false, 0, "", null])(
