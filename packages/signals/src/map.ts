@@ -392,7 +392,8 @@ function commitWindow<Item>(
 
 // Checks the row itself, not `_items`: an aborted pass can leave a row written or staged.
 const writeRow = <Item>(row: Signal<Item>, v: Item) =>
-  (row._value === v && row._pendingValue === NOT_PENDING) || setSignal(row, v);
+  (row._value === v && row._pendingValue === NOT_PENDING) ||
+  setSignal(row, typeof v === "function" ? () => v : v);
 
 function updateKeyedMap<Item, MappedItem>(this: MapData<Item, MappedItem>): any[] {
   // Untracked reads inside the internal owner resolve via _parentComputed:

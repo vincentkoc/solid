@@ -343,6 +343,32 @@ describe("mapArray window commit — key function (row accessors)", () => {
   });
 });
 
+it.each(["custom key", "index"])("keeps callable row data intact by %s", mode => {
+  const first = () => 1;
+  let calls = 0;
+  const next = () => ++calls;
+  const [items, setItems] = createSignal([first]);
+  const mapped = (read: () => () => number) => ({ read });
+  const { rows, stop } = createRoot(stop => ({
+    rows:
+      mode === "index"
+        ? mapArray(items, mapped, { keyed: false })
+        : mapArray(items, mapped, { keyed: () => 1 }),
+    stop
+  }));
+  try {
+    const row = rows()[0];
+    expect(row.read()).toBe(first);
+    setItems([next]);
+    flush();
+    expect(rows()[0]).toBe(row);
+    expect(calls).toBe(0);
+    expect(row.read()).toBe(next);
+  } finally {
+    stop();
+  }
+});
+
 describe("mapArray window commit — keyed: false (by index)", () => {
   it("tail growth and tail shrink: row accessors read the new items, owners kept", () => {
     const [$src, setSrc] = createSignal(items(10));
