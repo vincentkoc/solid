@@ -806,20 +806,21 @@ function updateRepeatRows<MappedItem>(
   }
   const mappings: MappedItem[] = new Array(newLen);
   const nodes: Root[] = new Array(newLen);
-  const to = from + newLen;
-  const prevTo = this._offset + this._len;
-  // Retained overlap [keepStart, keepEnd) in global indexes; empty when the
-  // windows are disjoint or when coming from empty/fallback.
-  const keepStart = Math.max(from, this._offset);
+  const sameOrigin = from === this._offset;
+  const start = sameOrigin ? 0 : from;
+  const oldStart = sameOrigin ? 0 : this._offset;
+  const to = start + newLen;
+  const prevTo = oldStart + this._len;
+  const keepStart = Math.max(start, oldStart);
   const keepEnd = Math.min(to, prevTo);
   const compareSlots =
     this._len > 0 &&
-    (!Number.isSafeInteger(from) ||
-      !Number.isSafeInteger(this._offset) ||
+    (!Number.isSafeInteger(start) ||
+      !Number.isSafeInteger(oldStart) ||
       !Number.isSafeInteger(to) ||
       !Number.isSafeInteger(prevTo));
-  const oldSlots = compareSlots ? repeatIndexSlots(this._offset, this._len) : undefined;
-  const nextSlots = oldSlots && repeatIndexSlots(from, newLen);
+  const oldSlots = compareSlots ? repeatIndexSlots(oldStart, this._len) : undefined;
+  const nextSlots = oldSlots && repeatIndexSlots(start, newLen);
 
   if (nextSlots) {
     for (const [index, slot] of nextSlots) {
@@ -830,21 +831,21 @@ function updateRepeatRows<MappedItem>(
     }
   } else {
     for (let i = keepStart; i < keepEnd; i++) {
-      nodes[i - from] = this._nodes[i - this._offset];
-      mappings[i - from] = this._mappings[i - this._offset];
+      nodes[i - start] = this._nodes[i - oldStart];
+      mappings[i - start] = this._mappings[i - oldStart];
     }
   }
   try {
     for (let slot = 0; slot < newLen; slot++) {
-      const index = from + slot;
+      const index = start + slot;
       if (nextSlots ? oldSlots!.has(index) : index >= keepStart && index < keepEnd) continue;
       mappings[slot] = runWithOwner<MappedItem>((nodes[slot] = createOwner()), () =>
-        this._map(index)
+        this._map(from + slot)
       )!;
     }
   } catch (err) {
     for (let slot = 0; slot < newLen; slot++) {
-      const index = from + slot;
+      const index = start + slot;
       if (nextSlots ? !oldSlots!.has(index) : index < keepStart || index >= keepEnd)
         nodes[slot]?.dispose();
     }
@@ -855,8 +856,8 @@ function updateRepeatRows<MappedItem>(
   if (this._len === 0) this._nodes[0]?.dispose();
   else
     for (let slot = 0; slot < this._len; slot++) {
-      const index = this._offset + slot;
-      if (nextSlots ? !nextSlots.has(index) : index < from || index >= to)
+      const index = oldStart + slot;
+      if (nextSlots ? !nextSlots.has(index) : index < start || index >= to)
         this._nodes[slot].dispose();
     }
   this._mappings = mappings;

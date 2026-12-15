@@ -221,6 +221,44 @@ it("maps each slot once when consecutive large indexes round to the same number"
   expect([...retired].sort()).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
 });
 
+it("keeps existing slots when only the count changes at a rounded index", () => {
+  const from = Number.MAX_SAFE_INTEGER;
+  const [count, setCount] = createSignal(2);
+  const retired: number[] = [];
+  let calls = 0;
+  const { view, dispose } = createRoot(dispose => ({
+    dispose,
+    view: repeat(
+      count,
+      index => {
+        const id = calls++;
+        onCleanup(() => retired.push(id));
+        return { id, index };
+      },
+      { from: () => from }
+    )
+  }));
+
+  try {
+    const initial = view();
+    expect(initial.map(row => row.id)).toEqual([0, 1]);
+    setCount(3);
+    flush();
+    expect(view().map(row => row.id)).toEqual([0, 1, 2]);
+    expect(view()[1]).toBe(initial[1]);
+    expect(view()[2].index).toBe(initial[1].index);
+    expect(retired).toEqual([]);
+    setCount(2);
+    flush();
+    expect(view()[1]).toBe(initial[1]);
+    expect(retired).toEqual([2]);
+  } finally {
+    dispose();
+  }
+  expect(calls).toBe(3);
+  expect(retired).toEqual([2, 1, 0]);
+});
+
 it("reuses only shared indexes when fractional windows intersect", () => {
   const [from, setFrom] = createSignal(0);
   const cleaned: number[] = [];
