@@ -968,16 +968,16 @@ export function thinRunDirect(fn: () => void): void {
   }
 }
 
+function writeLength(t: Target, value: any): void {
+  const length = value >>> 0;
+  if (length !== +value) throw new RangeError("Invalid array length");
+  for (let i = length, end = valueOf(t, "length"); i < end; i++) write(t, i, ABSENT);
+  write(t, "length", length);
+}
+
 /** A draft assignment: an array's length follows its indices. */
 function writeSlot(t: Target, key: PropertyKey, v: any): void {
-  if (t.r) {
-    const len = valueOf(t, "length");
-    if (key === "length") {
-      for (let i = v; i < len; i++) write(t, i, ABSENT);
-    } else if (isIndex(key)) {
-      if (+key >= len) write(t, "length", +key + 1);
-    }
-  }
+  if (t.r && isIndex(key) && +key >= valueOf(t, "length")) write(t, "length", +key + 1);
   write(t, key, v);
 }
 /** An optimistic family with a guess out. */
@@ -1268,9 +1268,11 @@ const BASE: ProxyHandler<any> = {
     if (key === "__proto__") return true;
     // A plain data property is a write; anything else is boxed whole into
     // the slot (staged with the frame like any value).
-    if (!d.get && !d.set && d.enumerable !== false && d.writable !== false)
-      writeSlot(t, key, held(t, d.value));
-    else write(t, key, new Box(d.get || d.set ? d : { ...d, value: unwrapThin(d.value) }));
+    if (!d.get && !d.set && d.enumerable !== false && d.writable !== false) {
+      if (t.r && key === "length") {
+        if ("value" in d) writeLength(t, d.value);
+      } else writeSlot(t, key, held(t, d.value));
+    } else write(t, key, new Box(d.get || d.set ? d : { ...d, value: unwrapThin(d.value) }));
     return true;
   },
   set(_, key, value) {
@@ -1281,6 +1283,7 @@ const BASE: ProxyHandler<any> = {
     // is dropped, as a write to that store is (A25); the chain stays.
     if (t.c !== null && t.c[$THIN]._fam?.node?._statusFlags & STATUS_UNINITIALIZED)
       return (__DEV__ && devWriteThroughLoading(subKeys!.get(t)), true);
+    if (t.r && key === "length") return (writeLength(t, value), true);
     if (t.s) return (rawThin(value), writeSlot(t, key, value), true);
     // #4845: a derive's draft write of another store's proxy chains the
     // key to it, as the return form does (CS-R3/CS-R5).
