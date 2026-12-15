@@ -292,6 +292,54 @@ describe("callback prop wrap", () => {
     }
   );
 
+  test("resolves a deeply nested render callback result without flattening it", () => {
+    const depth = 65536;
+    const callback = label => {
+      let value = h("span", label);
+      for (let i = 0; i < depth; i++) value = [value];
+      return value;
+    };
+    const Label = props => {
+      let value = props.callback("ok");
+      for (let i = 0; i < depth; i++) {
+        if (!Array.isArray(value) || value.length !== 1) throw Error("lost array level");
+        value = value[0];
+      }
+      return value;
+    };
+    expect(mount(() => h(Label, { callback })).outerHTML).toBe("<span>ok</span>");
+  });
+
+  test("revisits an array returned by its own getter", () => {
+    let reads = 0;
+    const result = [];
+    Object.defineProperty(result, 0, {
+      get() {
+        return ++reads === 1 ? result : h("span", "ok");
+      }
+    });
+    const Label = props => props.callback(1)[0][0];
+    expect(mount(() => h(Label, { callback: _ => result })).outerHTML).toBe("<span>ok</span>");
+    expect(reads).toBe(2);
+  });
+
+  test("keeps a permanent array cycle catchable", () => {
+    const ring = Array.from({ length: 2049 }, () => []);
+    let laps = 0;
+    for (let i = 0; i < ring.length - 1; i++) ring[i].push(ring[i + 1]);
+    Object.defineProperty(ring[ring.length - 1], 0, {
+      get() {
+        if (++laps > 100) throw Error("repeated full traversal of cycle");
+        return ring[0];
+      }
+    });
+    const Label = props => {
+      expect(() => props.callback(1)).toThrow(RangeError);
+      return h("span");
+    };
+    expect(mount(() => h(Label, { callback: _ => ring[0] })).tagName).toBe("SPAN");
+  });
+
   test("is idempotent across nested components (passing through doesn't re-wrap)", () => {
     // The wrap exists only to materialize tagged thunks at the
     // boundary; threading a wrapped callback through more layers must

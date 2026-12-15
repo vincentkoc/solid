@@ -33,16 +33,41 @@ export type HyperScript = {
   Fragment: (props: { children: any }) => any;
 };
 
-// Recursively invokes h() thunks (and walks arrays containing them) so a
-// callback's return value lands in the consumer pre-rendered.
-function resolveThunks(value: any): any {
-  if (typeof value === "function" && (value as any)[$ELEMENT]) return resolveThunks(value());
-  if (Array.isArray(value)) {
-    const out = new Array(value.length);
-    for (let i = 0; i < value.length; i++) out[i] = resolveThunks(value[i]);
-    return out;
+function resolveThunks(value: any, reentered = false): any {
+  if (typeof value === "function" && value[$ELEMENT]) return resolveThunks(value(), reentered);
+  if (!Array.isArray(value)) return value;
+
+  if (reentered) {
+    const output = new Array(value.length);
+    for (let i = 0; i < value.length; i++) output[i] = resolveThunks(value[i], true);
+    return output;
   }
-  return value;
+
+  const frame = (input: any[]) => ({ input, output: new Array(input.length), index: 0 });
+  let current = frame(value);
+  const parents: (typeof current)[] = [];
+  const active = new Set([value]);
+  for (;;) {
+    if (current.index < current.input.length) {
+      const child = current.input[current.index];
+      if (!Array.isArray(child)) {
+        current.output[current.index++] = resolveThunks(child);
+      } else if (active.has(child)) {
+        // A getter can return an ancestor once. A permanent cycle reaches the native stack limit.
+        current.output[current.index++] = resolveThunks(child, true);
+      } else {
+        parents.push(current);
+        active.add(child);
+        current = frame(child);
+      }
+    } else {
+      const parent = parents.pop();
+      if (!parent) return current.output;
+      active.delete(current.input);
+      parent.output[parent.index++] = current.output;
+      current = parent;
+    }
+  }
 }
 
 // Common arities (1 and 2) are hand-shaped so the wrapped function has
