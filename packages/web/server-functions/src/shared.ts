@@ -1074,9 +1074,11 @@ export function isJSONSafe(value) {
     ancestors.add(v);
     stack.push(v, EXIT);
     if (Array.isArray(v)) {
-      // index iteration on purpose: a sparse array's holes read undefined
-      // (unsafe — stringify corrupts them to null), which for-in would skip
-      for (let i = 0; i < v.length; i++) stack.push(v[i]);
+      for (let i = 0; i < v.length; i++) {
+        const d = Object.getOwnPropertyDescriptor(v, i);
+        if (!d || !Object.hasOwn(d, "value")) return false;
+        stack.push(v[i]);
+      }
     } else {
       const proto = Object.getPrototypeOf(v);
       if (proto !== Object.prototype && proto !== null) return false;
@@ -1092,7 +1094,7 @@ export function isJSONSafe(value) {
         // saw the object (#3176). Any accessor answers "not safe": the
         // codec path materializes it under guardFailures' protection.
         const descriptor = Object.getOwnPropertyDescriptor(v, k);
-        if (descriptor === undefined || !("value" in descriptor)) return false;
+        if (descriptor === undefined || !Object.hasOwn(descriptor, "value")) return false;
         stack.push(descriptor.value);
       }
     }

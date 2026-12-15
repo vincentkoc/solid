@@ -436,6 +436,58 @@ describe("server-function addressing (#3070, built bundles)", () => {
     expect(() => serverFunctionActionUrl("addr-bound-1", new Date())).toThrow(/JSON-safe/);
   });
 
+  it.each([serverFunctionActionUrl, serverFunctionActionUrlServer])(
+    "checks indexed arguments without invoking accessors",
+    actionUrl => {
+      let reads = 0;
+      const value = Object.defineProperty([], 0, {
+        get: () => (++reads === 1 ? 1 : -0)
+      });
+      expect(() => actionUrl("addr-array", value)).toThrow(/JSON-safe/);
+      expect(reads).toBe(0);
+      const proto = Object.create(Array.prototype, { 0: { get: () => ++reads } });
+      const sparse = Object.setPrototypeOf(new Array(1), proto);
+      expect(() => actionUrl("addr-array", sparse)).toThrow(/JSON-safe/);
+      expect(reads).toBe(0);
+      const proxy = new Proxy([1], {
+        get(target, key, receiver) {
+          return key === "0" ? -0 : Reflect.get(target, key, receiver);
+        }
+      });
+      expect(() => actionUrl("addr-array", proxy)).toThrow(/JSON-safe/);
+      const data = Object.defineProperty([], 0, { value: 1, enumerable: false });
+      const url = new URL(actionUrl("addr-array", data), "https://example.org");
+      expect(url.searchParams.get("args")).toBe("[[1]]");
+    }
+  );
+
+  it("requires an own data descriptor when the descriptor prototype has a value", () => {
+    let reads = 0;
+    const get = () => ++reads;
+    const array = Object.defineProperty([], 0, { get });
+    const record = Object.defineProperty({}, "k", { get, enumerable: true });
+    const errors: unknown[] = [];
+    const original = Object.getOwnPropertyDescriptor(Object.prototype, "value");
+    try {
+      Object.defineProperty(Object.prototype, "value", { value: 0, configurable: true });
+      for (const url of [serverFunctionActionUrl, serverFunctionActionUrlServer]) {
+        for (const arg of [array, record]) {
+          try {
+            url("addr-descriptor", arg);
+          } catch (error) {
+            errors.push(error);
+          }
+        }
+      }
+    } finally {
+      if (original) Object.defineProperty(Object.prototype, "value", original);
+      else Reflect.deleteProperty(Object.prototype, "value");
+    }
+    expect(reads).toBe(0);
+    expect(errors).toHaveLength(4);
+    for (const error of errors) expect(String(error)).toMatch(/JSON-safe/);
+  });
+
   it("does not fold an encoded path or control character onto the plain id", async () => {
     // The segment is percent-DECODED before the registry is asked, so what
     // arrives is a different string than the id it was built from and the
