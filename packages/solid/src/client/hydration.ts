@@ -1045,7 +1045,8 @@ export function applyPatches(target: any, patches: any[]) {
     for (let i = 0; i < path.length - 1; i++) current = current[path[i]];
     const key = path[path.length - 1];
     if (patch.length === 1) {
-      Array.isArray(current) ? current.splice(key as number, 1) : delete current[key];
+      if (typeof key === "number" && Array.isArray(current)) current.splice(key, 1);
+      else if (key !== "length" || !Array.isArray(current)) delete current[key];
     } else if (patch.length === 3) {
       (current as any[]).splice(key as number, 0, patch[1]);
     } else {

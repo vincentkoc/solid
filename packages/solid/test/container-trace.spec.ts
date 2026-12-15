@@ -24,7 +24,7 @@ function makeStream() {
     for (const l of listeners) l[mode]?.(value);
   };
   const stream = {
-    __SEROVAL_STREAM__: true,
+    __SEROVAL_STREAM__: true as const,
     on(listener: any) {
       listeners.push(listener);
       for (const e of buffer) listener[e.mode]?.(e.value);
@@ -107,6 +107,45 @@ describe("materializeContainerTrace", () => {
     flush();
     expect(store[2]).toBe("c");
     push(undefined, true);
+  });
+
+  test("replays array property deletion without shifting the remaining rows", async () => {
+    const { createDeepProxy } = await import("../src/server/signals.js");
+    const patches: import("../src/server/signals.js").PatchOp[] = [];
+    const rows = Object.assign(["a", "b", "c", "d"], { label: "items" });
+    const draft = createDeepProxy({ rows }, patches);
+    const stream = makeStream();
+    stream.next({ rows: Object.assign([...rows], { label: rows.label }) });
+    const store: any = materializeContainerTrace({ $tr: stream, $ta: 0 });
+
+    expect(store.rows.label).toBe("items");
+    delete draft.rows[1];
+    Reflect.deleteProperty(draft.rows, "label");
+    stream.next(patches.splice(0));
+    flush();
+    expect(store.rows.length).toBe(4);
+    expect(Object.keys(store.rows)).toEqual(["0", "2", "3"]);
+    expect(store.rows[2]).toBe("c");
+
+    draft.rows.splice(0, 1);
+    stream.next(patches.splice(0));
+    flush();
+    expect(store.rows.length).toBe(3);
+    expect(Object.keys(store.rows)).toEqual(["1", "2"]);
+    expect(store.rows[1]).toBe("c");
+    stream.return();
+  });
+
+  test("a rejected array length deletion from a 2.0.5 producer leaves the batch live", () => {
+    const stream = makeStream();
+    stream.next({ rows: ["kept"], record: { length: 1 }, ok: 0 });
+    const store: any = materializeContainerTrace({ $tr: stream, $ta: 0 });
+    stream.next([[["rows", "length"]], [["record", "length"]], [["ok"], 1]]);
+    flush();
+    expect(store.ok).toBe(1);
+    expect(store.rows).toEqual(["kept"]);
+    expect(Object.hasOwn(store.record, "length")).toBe(false);
+    stream.return();
   });
 
   test("snapshot replaces the seed wholesale (no stale keys)", async () => {
