@@ -103,6 +103,37 @@ describe("createDeferred (D-40)", () => {
     }
   });
 
+  it("pulls a deep checked chain when an existing pending reader runs", async () => {
+    const [waiting, setWaiting] = createSignal(false);
+    const gate = gated();
+    const verdicts: boolean[] = [];
+    const { tip, stop } = createRoot(stop => {
+      let tip = createDeferred(() => (waiting() ? gate.wait(2) : 1));
+      for (let i = 0; i < 65536; i++) {
+        const previous = tip;
+        tip = createMemo(() => previous());
+      }
+      createRenderEffect(
+        () => isPending(tip),
+        v => void verdicts.push(v)
+      );
+      return { tip, stop };
+    });
+    try {
+      flush();
+      setWaiting(true);
+      flush();
+      expect(verdicts).toEqual([false, true]);
+      const answer = until(tip);
+      gate.gates.shift()!();
+      await tick();
+      expect(await answer).toBe(2);
+      expect(verdicts).toEqual([false, true, false]);
+    } finally {
+      stop();
+    }
+  });
+
   it("panels: the write commits now, each panel lags to its own landing, isPending per panel", async () => {
     const [period, setPeriod] = createSignal(1);
     const fast = gated();

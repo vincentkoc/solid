@@ -895,41 +895,54 @@ function updateIfNecessary(el: Computed<unknown>): void {
   // Never re-enter a computing node: its dep bookkeeping is live (#3037).
   // Never recompute a disposed node: it would come back alive (#2983).
   if (el._flags & (REACTIVE_RECOMPUTING_DEPS | REACTIVE_DISPOSED)) return;
-  if (el._flags & REACTIVE_CHECK) {
-    for (let d = el._deps; d; d = d._nextDep) {
-      const dep = d._dep;
-      if ((dep as Computed<unknown>)._fn) {
-        updateIfNecessary(dep as Computed<unknown>);
+  let link = el._flags & REACTIVE_CHECK ? el._deps : null;
+  let parents: Link[] | undefined;
+  for (;;) {
+    while (link) {
+      const dep = link._dep as Computed<unknown>;
+      if (
+        dep._fn !== undefined &&
+        !(dep._flags & (REACTIVE_RECOMPUTING_DEPS | REACTIVE_DISPOSED))
+      ) {
+        if (!(dep._flags & REACTIVE_CHECK) || dep._height < el._height) {
+          (parents ??= []).push(link);
+          el = dep;
+          link = el._flags & REACTIVE_CHECK ? el._deps : null;
+          continue;
+        }
+        updateIfNecessary(dep);
       }
-      if (el._flags & REACTIVE_DIRTY) {
-        break;
-      }
+      link = el._flags & REACTIVE_DIRTY ? null : link._nextDep;
     }
-  }
 
-  if (
-    el._flags & REACTIVE_DIRTY ||
-    (el._statusFlags & STATUS_PENDING && el._x?._error && el._time < clock && !el._x?._inFlight)
-  ) {
-    recompute(el);
-  }
+    if (
+      el._flags & REACTIVE_DIRTY ||
+      (el._statusFlags & STATUS_PENDING && el._x?._error && el._time < clock && !el._x?._inFlight)
+    ) {
+      recompute(el);
+    }
 
-  // The pass may have disposed the node (#3621): carry the flag. The manual
-  // write mark is state, lifted only by a re-deriving pass or the commit
-  // (D-8, #3612); keep the last pass's landing verdicts too.
-  el._flags =
-    el._flags &
-    (REACTIVE_SNAPSHOT_STALE |
-      REACTIVE_IN_HEAP |
-      REACTIVE_IN_HEAP_HEIGHT |
-      REACTIVE_ZOMBIE |
-      REACTIVE_DISPOSED |
-      REACTIVE_MANUAL_WRITE |
-      REACTIVE_FRAME_READ |
-      REACTIVE_STAGED_READ |
-      REACTIVE_LANE_READ |
-      REACTIVE_SCREEN_READ |
-      REACTIVE_PROBE_UNANSWERED);
+    // The pass may have disposed the node (#3621): carry the flag. The manual
+    // write mark is state, lifted only by a re-deriving pass or the commit
+    // (D-8, #3612); keep the last pass's landing verdicts too.
+    el._flags =
+      el._flags &
+      (REACTIVE_SNAPSHOT_STALE |
+        REACTIVE_IN_HEAP |
+        REACTIVE_IN_HEAP_HEIGHT |
+        REACTIVE_ZOMBIE |
+        REACTIVE_DISPOSED |
+        REACTIVE_MANUAL_WRITE |
+        REACTIVE_FRAME_READ |
+        REACTIVE_STAGED_READ |
+        REACTIVE_LANE_READ |
+        REACTIVE_SCREEN_READ |
+        REACTIVE_PROBE_UNANSWERED);
+    const parent = parents?.pop();
+    if (!parent) return;
+    el = parent._sub;
+    link = el._flags & REACTIVE_DIRTY ? null : parent._nextDep;
+  }
 }
 
 export function computed<T>(fn: (prev?: T) => T | PromiseLike<T> | AsyncIterable<T>): Computed<T>;
