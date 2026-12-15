@@ -208,6 +208,10 @@ const Namespaces: Record<string, string> = {
   xml: "http://www.w3.org/XML/1998/namespace"
 };
 
+function attributeNamespace(prefix: string): string | undefined {
+  return Object.hasOwn(Namespaces, prefix) ? Namespaces[prefix] : undefined;
+}
+
 const VoidElements = /*#__PURE__*/ new Set([
   "area",
   "base",
@@ -276,6 +280,7 @@ export {
   VoidElements,
   RawTextElements,
   Namespaces,
+  attributeNamespace,
   DOMElements,
   $$SLOT,
   $$INDEX,

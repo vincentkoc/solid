@@ -60,6 +60,27 @@ test.each([
   expect(actual).toBe(expected);
 });
 
+test.each(["constructor", "toString", "__proto__", "hasOwnProperty", "xlink"])(
+  "looks up the %s prefix in the namespace table",
+  prefix => {
+    const { ast } = babel.transformSync(
+      `const view = p => <svg><use ${prefix}:href={p.value} /></svg>`,
+      {
+        ast: true,
+        code: false,
+        configFile: false,
+        babelrc: false,
+        filename: "attrs.jsx",
+        plugins: [[plugin, { generate: "dom", moduleName: "r-dom" }]]
+      }
+    );
+    const imports = ast.program.body
+      .filter(node => babel.types.isImportDeclaration(node))
+      .flatMap(node => node.specifiers.map(specifier => specifier.imported.name));
+    expect(imports).toContain(prefix === "xlink" ? "setAttributeNS" : "setAttribute");
+  }
+);
+
 describe.each(["dom", "ssr"])("native attribute names in %s output", generate => {
   test.each(["constructor", "__proto__", "hasOwnProperty", "toString"])(
     "keeps the last %s attribute",

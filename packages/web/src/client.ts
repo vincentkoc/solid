@@ -1,6 +1,12 @@
 // @ts-nocheck
 import { flattenClassList } from "./class-list.js";
-import { ChildProperties, Namespaces, DelegatedEvents, $$SLOT, $$HOST } from "./constants.js";
+import {
+  ChildProperties,
+  attributeNamespace,
+  DelegatedEvents,
+  $$SLOT,
+  $$HOST
+} from "./constants.js";
 import {
   getOwner,
   runWithOwner,
@@ -3153,7 +3159,7 @@ function assignProp(node, prop, value, prev, skipRef, nodeName) {
     // The claim contract is in plain names: `prop:href` re-claims as `href`.
     reclaimAttribute(node, prop);
   } else {
-    const ns = hasNamespace && Namespaces[prop.split(":")[0]];
+    const ns = hasNamespace && attributeNamespace(prop.split(":")[0]);
     if (ns) setAttributeNS(node, ns, prop, value);
     else setAttribute(node, prop, value);
   }

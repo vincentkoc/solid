@@ -9,6 +9,7 @@ import {
   SVGElements,
   MathMLElements,
   Namespaces,
+  attributeNamespace,
   VoidElements
 } from "../../../web/src/constants.js";
 import {
@@ -511,7 +512,7 @@ export function setAttr(
     return t.assignmentExpression("=", t.memberExpression(elem, t.identifier(name)), value);
   }
 
-  const ns = name.indexOf(":") > -1 && Namespaces[name.split(":")[0]];
+  const ns = name.indexOf(":") > -1 && attributeNamespace(name.split(":")[0]);
   if (ns) {
     return t.callExpression(
       registerImportMethod(path, "setAttributeNS", getRendererConfig(path, "dom").moduleName),

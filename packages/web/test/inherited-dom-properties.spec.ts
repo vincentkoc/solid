@@ -23,6 +23,24 @@ describe("inherited DOM properties", () => {
     }
   );
 
+  test.each(["constructor", "toString", "__proto__", "hasOwnProperty", "xlink"])(
+    "looks up the %s attribute prefix on an SVG element",
+    prefix => {
+      const el = document.createElementNS("http://www.w3.org/2000/svg", "use");
+      const name = prefix + ":href";
+      const ns = prefix === "xlink" ? "http://www.w3.org/1999/xlink" : null;
+      const previous = Object.create(null);
+      assign(el, { [name]: "#first" }, true, previous);
+      const attr = el.getAttributeNode(name);
+      expect(attr?.namespaceURI).toBe(ns);
+      expect(attr?.value).toBe("#first");
+      assign(el, { [name]: "#second" }, true, previous);
+      expect(el.getAttributeNS(ns, ns ? "href" : name)).toBe("#second");
+      assign(el, {}, true, previous);
+      expect(el.hasAttribute(name)).toBe(false);
+    }
+  );
+
   test("style objects ignore inherited enumerable declarations consistently with SSR", () => {
     const value = Object.assign(Object.create({ color: "red" }), { display: "block" });
     const element = document.createElement("div");
