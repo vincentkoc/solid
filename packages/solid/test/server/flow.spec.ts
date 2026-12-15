@@ -73,6 +73,16 @@ describe("Server Repeat", () => {
     expect(val).toEqual(["item-0", "item-1", "item-2"]);
   });
 
+  test.each([-1, -0.5, -Infinity])("renders an empty window for a count of %s", count => {
+    createRoot(() => {
+      let rows = 0;
+      const map = () => ++rows;
+      expect(repeat(() => count, map)()).toEqual([]);
+      expect(repeat(() => count, map, { fallback: () => "empty" })()).toEqual(["empty"]);
+      expect(rows).toBe(0);
+    });
+  });
+
   test("reads element children once per row (#4296)", () => {
     let reads = 0;
     const result = Repeat({
