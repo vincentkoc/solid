@@ -19,29 +19,30 @@ interface Item {
 const items = (n: number): Item[] =>
   Array.from({ length: n }, (_, i) => ({ id: i, label: `r${i}` }));
 
+type MapRows = (
+  list: Accessor<Item[]>,
+  mount: (row: Accessor<Item>) => Accessor<Item>
+) => Accessor<Accessor<Item>[]>;
+
 const modes = [
-  ["keyed by fn", { keyed: (r: Item) => r.id }],
-  ["keyed: false", { keyed: false as const }]
-] as const;
+  ["keyed by fn", (list, mount) => mapArray(list, mount, { keyed: row => row.id })],
+  ["keyed: false", (list, mount) => mapArray(list, mount, { keyed: false })]
+] satisfies [string, MapRows][];
 
 afterEach(() => setWriteHook(null));
 
-function setup(initial: Item[], options: (typeof modes)[number][1]) {
+function setup(initial: Item[], mapRows: MapRows) {
   const [$src, setSrc] = createSignal(initial);
   const runs = new Map<number, number>();
   const dispose = createRoot(d => {
-    const map = mapArray(
-      $src,
-      (row: Accessor<Item>) => {
-        const id = row().id;
-        createRenderEffect(
-          () => row().label,
-          () => void runs.set(id, (runs.get(id) ?? 0) + 1)
-        );
-        return row;
-      },
-      options
-    );
+    const map = mapRows($src, row => {
+      const id = row().id;
+      createRenderEffect(
+        () => row().label,
+        () => void runs.set(id, (runs.get(id) ?? 0) + 1)
+      );
+      return row;
+    });
     createRenderEffect(map, () => {});
     return d;
   });
@@ -50,10 +51,10 @@ function setup(initial: Item[], options: (typeof modes)[number][1]) {
 }
 
 describe("mapArray row writes", () => {
-  for (const [name, options] of modes) {
+  for (const [name, mapRows] of modes) {
     it(`${name}: tail remove and append write no unchanged row`, () => {
       let list = items(50);
-      const { setSrc, runs, dispose } = setup(list, options);
+      const { setSrc, runs, dispose } = setup(list, mapRows);
       const tail = list[49];
       let writes = 0;
       setWriteHook(() => writes++);
@@ -70,7 +71,7 @@ describe("mapArray row writes", () => {
 
     it(`${name}: a new object in an unchanged slot still reaches the row's readers`, () => {
       const list = items(5);
-      const { setSrc, runs, dispose } = setup(list, options);
+      const { setSrc, runs, dispose } = setup(list, mapRows);
       const next = list.slice();
       next[0] = { id: 0, label: "first" };
       next[4] = { id: 4, label: "last" };

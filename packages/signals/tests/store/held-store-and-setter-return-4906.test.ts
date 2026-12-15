@@ -75,11 +75,11 @@ describe("a plain store holding another store: one identity, shared state (CS-R2
         mapArray(
           () => rows,
           row => () => row().name,
-          { keyed: (row: { id: number }) => row.id } as any
+          { keyed: row => row.id }
         )
       );
       createRenderEffect(
-        () => (mapped() as any[]).map(r => r()),
+        () => mapped().map(r => r()),
         names => void (screen = names)
       );
     });
