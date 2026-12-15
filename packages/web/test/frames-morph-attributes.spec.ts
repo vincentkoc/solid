@@ -1,5 +1,6 @@
 /** @vitest-environment jsdom */
 import { expect, test } from "vitest";
+import { registerElementClaim } from "../src/index.js";
 import { createFrame } from "../frames/src/frame-client.js";
 import { graft } from "../frames/src/frame-morph.js";
 
@@ -34,6 +35,257 @@ test("a frame morph preserves XML and XLink attribute namespaces on a retained S
     expect(use.getAttributeNS(null, "href")).toBe("#local");
   } finally {
     frame.dispose();
+  }
+});
+
+test.each([true, false])(
+  "a frame restores the server's attribute prefix (value changed: %s)",
+  changed => {
+    const container = document.createElement("div");
+    const frame = createFrame(container);
+    const ns = "http://www.w3.org/1999/xlink";
+    const apply = (version: number, href: string) =>
+      frame.apply({
+        version,
+        r: { "": { kind: "html", value: `<div><svg><use xlink:href="${href}"></use></svg></div>` } }
+      });
+    try {
+      apply(1, "#a");
+      const use = container.querySelector("use")!;
+      use.removeAttributeNS(ns, "href");
+      use.setAttributeNS(ns, "alternate:href", "#a");
+      apply(2, changed ? "#b" : "#a");
+      expect(container.querySelector("use")).toBe(use);
+      expect(use.getAttribute("xlink:href")).toBe(changed ? "#b" : "#a");
+      expect(use.hasAttribute("alternate:href")).toBe(false);
+    } finally {
+      frame.dispose();
+    }
+  }
+);
+
+function frameWithMarkup(html: string) {
+  const container = document.createElement("div");
+  const frame = createFrame(container);
+  return {
+    container,
+    apply: (version: number) => frame.apply({ version, r: { "": { kind: "html", value: html } } }),
+    dispose: () => frame.dispose()
+  };
+}
+
+test("repairing a frame attribute prefix keeps the neighboring form and its edited field", () => {
+  const html =
+    '<section><svg><use xlink:href="#a"></use></svg><form><input name="nodeType"><template><b>saved</b></template></form></section>';
+  const { container, apply, dispose } = frameWithMarkup(html);
+  try {
+    apply(1);
+    const use = container.querySelector("use")!;
+    const form = container.querySelector("form")!;
+    const input = form.querySelector("input")!;
+    Object.defineProperty(form, "nodeType", { value: input });
+    input.value = "edited";
+    const ns = "http://www.w3.org/1999/xlink";
+    use.removeAttributeNS(ns, "href");
+    use.setAttributeNS(ns, "other:href", "#a");
+    apply(2);
+    expect(use.getAttributeNodeNS(ns, "href")?.name).toBe("xlink:href");
+    expect(container.querySelector("form")).toBe(form);
+    expect(container.querySelector("input")).toBe(input);
+    expect(input.value).toBe("edited");
+  } finally {
+    dispose();
+  }
+});
+
+test.each([
+  ["preserved element", "<div data-preserve>", "</div>"],
+  ["nested frame", '<solid-frame data-fid="child">', "</solid-frame>"],
+  ["live slot", "<!--slot:item:start-->", "<!--slot:item:end-->"]
+])("reapplying a frame keeps attribute prefixes inside a %s", (_, before, after) => {
+  const svg = '<svg><use xlink:href="#a"></use></svg>';
+  const html = "<section>" + svg + before + svg + after + "</section>";
+  const { container, apply, dispose } = frameWithMarkup(html);
+  const ns = "http://www.w3.org/1999/xlink";
+  try {
+    apply(1);
+    const [owned, protectedLeaf] = container.querySelectorAll("use");
+    for (const el of [owned, protectedLeaf]) {
+      el.removeAttributeNS(ns, "href");
+      el.setAttributeNS(ns, "other:href", "#a");
+    }
+    apply(2);
+    const updated = container.querySelectorAll("use");
+    expect(updated[0]).toBe(owned);
+    expect(updated[1]).toBe(protectedLeaf);
+    expect(owned.getAttributeNodeNS(ns, "href")?.name).toBe("xlink:href");
+    expect(protectedLeaf.getAttributeNodeNS(ns, "href")?.name).toBe("other:href");
+  } finally {
+    dispose();
+  }
+});
+
+test.each(["detach", "move into a preserved subtree"])(
+  "a link claim can %s its child during a prefix repair",
+  action => {
+    const html =
+      '<svg><g data-preserve></g><a href="/go" xlink:href="#a"><use xlink:href="#a"></use></a><use xlink:href="#a"></use></svg>';
+    const { container, apply, dispose } = frameWithMarkup(html);
+    const ns = "http://www.w3.org/1999/xlink";
+    let unregister;
+    try {
+      apply(1);
+      const link = container.querySelector("a")!;
+      const [removed, retained] = container.querySelectorAll("use");
+      for (const el of [link, removed, retained]) {
+        el.removeAttributeNS(ns, "href");
+        el.setAttributeNS(ns, "other:href", "#a");
+      }
+      unregister = registerElementClaim(el => {
+        if (action === "detach") el.replaceChildren();
+        else container.querySelector("g")!.append(removed);
+      });
+      apply(2);
+      expect(container.querySelector("a")).toBe(link);
+      expect(link.getAttributeNodeNS(ns, "href")?.name).toBe("xlink:href");
+      expect(link.firstChild).toBeNull();
+      expect(removed.getAttributeNodeNS(ns, "href")?.name).toBe("other:href");
+      expect(container.querySelector("svg")!.lastElementChild).toBe(retained);
+      expect(retained.getAttributeNodeNS(ns, "href")?.name).toBe("xlink:href");
+    } finally {
+      unregister?.();
+      dispose();
+    }
+  }
+);
+
+test.each(["append", "prepend"] as const)(
+  "a link claim can %s the matching SVG to a preserved subtree",
+  move => {
+    const html =
+      '<aside data-preserve><b>keep</b></aside><svg><a href="/go" xlink:href="#a"><title>link</title></a><use xlink:href="#a"></use></svg><input value="initial">';
+    const { container, apply, dispose } = frameWithMarkup(html);
+    let unregister;
+    try {
+      apply(1);
+      const svg = container.querySelector("svg")!;
+      const link = svg.querySelector("a")!;
+      const leaf = svg.querySelector("use")!;
+      const input = container.querySelector("input")!;
+      input.value = "edited";
+      const aside = container.querySelector("aside")!;
+      const ns = "http://www.w3.org/1999/xlink";
+      for (const el of [link, leaf]) {
+        el.removeAttributeNS(ns, "href");
+        el.setAttributeNS(ns, "other:href", "#a");
+      }
+      unregister = registerElementClaim(() => aside[move](svg));
+      apply(2);
+      expect(svg.parentNode).toBe(aside);
+      expect(aside.querySelector("b")?.textContent).toBe("keep");
+      expect(container.querySelectorAll("input")).toHaveLength(1);
+      expect(container.querySelector("input")).toBe(input);
+      expect(input.value).toBe("edited");
+      expect(link.getAttributeNodeNS(ns, "href")?.name).toBe("xlink:href");
+      expect(leaf.getAttributeNodeNS(ns, "href")?.name).toBe("other:href");
+    } finally {
+      unregister?.();
+      dispose();
+    }
+  }
+);
+
+test("checking a prefix repair leaves an unrelated preserved widget opaque", () => {
+  const html =
+    '<section><svg><use xlink:href="#a"></use></svg><x-frame-widget data-preserve></x-frame-widget></section>';
+  const { container, apply, dispose } = frameWithMarkup(html);
+  try {
+    apply(1);
+    const widget = container.querySelector("x-frame-widget")!;
+    Object.defineProperty(widget, "nodeType", {
+      get() {
+        throw Error("unexpected widget read");
+      }
+    });
+    const use = container.querySelector("use")!;
+    const ns = "http://www.w3.org/1999/xlink";
+    use.removeAttributeNS(ns, "href");
+    use.setAttributeNS(ns, "other:href", "#a");
+    apply(2);
+    expect(container.querySelector("x-frame-widget")).toBe(widget);
+    expect(use.getAttributeNodeNS(ns, "href")?.name).toBe("xlink:href");
+  } finally {
+    dispose();
+  }
+});
+
+test("an unchanged SVG attribute keeps its live qualified-name getter untouched", () => {
+  const html = '<svg><use xlink:href="#a"></use></svg>';
+  const { container, apply, dispose } = frameWithMarkup(html);
+  try {
+    apply(1);
+    const use = container.querySelector("use")!;
+    const attr = use.getAttributeNodeNS("http://www.w3.org/1999/xlink", "href")!;
+    Object.defineProperty(attr, "name", {
+      get() {
+        throw Error("unexpected name read");
+      }
+    });
+    apply(2);
+    expect(container.querySelector("use")).toBe(use);
+    expect(use.getAttributeNode("xlink:href")).toBe(attr);
+  } finally {
+    dispose();
+  }
+});
+
+test("repairing an SVG prefix does not read an unchanged attribute's name getter", () => {
+  const html = '<svg><use xml:lang="en" xlink:href="#a"></use></svg>';
+  const { container, apply, dispose } = frameWithMarkup(html);
+  try {
+    apply(1);
+    const use = container.querySelector("use")!;
+    const lang = use.getAttributeNode("xml:lang")!;
+    Object.defineProperty(lang, "name", {
+      get() {
+        throw Error("unexpected attribute read");
+      }
+    });
+    const ns = "http://www.w3.org/1999/xlink";
+    use.removeAttributeNS(ns, "href");
+    use.setAttributeNS(ns, "other:href", "#a");
+    apply(2);
+    expect(use.getAttributeNodeNS(ns, "href")?.name).toBe("xlink:href");
+    expect(use.getAttributeNode("xml:lang")).toBe(lang);
+  } finally {
+    dispose();
+  }
+});
+
+test("claiming a link keeps a pending prefix repair on another decorated link", () => {
+  const html = '<svg><a href="/one" xlink:href="#a"></a><a href="/two" xlink:href="#a"></a></svg>';
+  const { container, apply, dispose } = frameWithMarkup(html);
+  let unregister;
+  try {
+    apply(1);
+    const [first, second] = container.querySelectorAll("a");
+    const ns = "http://www.w3.org/1999/xlink";
+    for (const el of [first, second]) {
+      el.removeAttributeNS(ns, "href");
+      el.setAttributeNS(ns, "other:href", "#a");
+    }
+    const claimed: Element[] = [];
+    unregister = registerElementClaim(el => {
+      claimed.push(el);
+      if (el === first) second.setAttribute("aria-current", "page");
+    });
+    apply(2);
+    expect(claimed).toEqual([first, second]);
+    expect(second.getAttribute("aria-current")).toBe("page");
+    expect(second.getAttributeNodeNS(ns, "href")?.name).toBe("xlink:href");
+  } finally {
+    unregister?.();
+    dispose();
   }
 });
 

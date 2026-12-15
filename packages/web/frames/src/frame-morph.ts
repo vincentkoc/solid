@@ -249,8 +249,108 @@ export function morphAttributes(oldEl, newEl, claim) {
     claim(oldEl, true);
 }
 
+function walkFrameElements(node, proto, visit, peer) {
+  if (proto.hasAttribute.call(node, "data-preserve")) return;
+  visit(node, peer);
+  if (!proto.hasAttribute.call(node, FRAME_ID_ATTR)) walkFrameChildren(node, proto, visit, peer);
+}
+
+function walkFrameChildren(node, proto, visit, peer, start = null, end = null) {
+  const children = Reflect.get(proto, "childNodes", node);
+  const peers = peer && Reflect.get(proto, "childNodes", peer);
+  const from = start ? Array.prototype.indexOf.call(children, start) + 1 : 0;
+  const until = end ? Array.prototype.indexOf.call(children, end) : children.length;
+  if (start && from === 0) return;
+  let slot = null;
+  for (let i = from; i < until; i++) {
+    const child = children[i];
+    const type = Reflect.get(proto, "nodeType", child);
+    if (type === COMMENT_NODE) {
+      const data = Reflect.get(proto, "nodeValue", child);
+      if (slot !== null) {
+        if (data === slot) slot = null;
+      } else {
+        const match = SLOT_START.exec(data);
+        if (match) slot = slotEnd(match[1]);
+      }
+    } else if (slot === null && type === ELEMENT_NODE) {
+      walkFrameElements(child, proto, visit, peers?.[i]);
+    }
+  }
+}
+
+function prefixMismatch(el, attr, proto) {
+  if (!attr.namespaceURI) return null;
+  const current = proto.getAttributeNodeNS.call(el, attr.namespaceURI, attr.localName);
+  return current && Reflect.get(Object.getPrototypeOf(attr), "name", current) !== attr.name
+    ? current
+    : null;
+}
+
+// DOM equality omits attribute prefixes. Keep equal subtrees in place, including live form state.
+function collectAttributePrefixes(root, source, proto, pending) {
+  walkFrameElements(
+    source,
+    proto,
+    (incoming, live) => {
+      const attrs = Reflect.get(proto, "attributes", incoming);
+      let wanted;
+      for (let i = 0; i < attrs.length; i++) {
+        if (prefixMismatch(live, attrs[i], proto)) (wanted ??= []).push(attrs[i]);
+      }
+      if (wanted) (pending.repairs ??= new Map()).set(live, wanted);
+    },
+    root
+  );
+}
+
+function repairAttributePrefixes(repairs, parent, start, end, claim) {
+  if (!repairs) return;
+  const proto = elementPrototype();
+  const owned = new Set();
+  function refresh() {
+    owned.clear();
+    walkFrameChildren(
+      parent,
+      proto,
+      node => {
+        if (repairs.has(node)) owned.add(node);
+      },
+      null,
+      start,
+      end
+    );
+  }
+  refresh();
+  for (const [live, wanted] of repairs) {
+    repairs.delete(live);
+    if (!owned.has(live)) continue;
+    const renames = new Map();
+    let reclaim = false;
+    for (const attr of wanted) {
+      const current = prefixMismatch(live, attr, proto);
+      if (!current || Reflect.get(Object.getPrototypeOf(attr), "value", current) !== attr.value)
+        continue;
+      renames.set(current, attr);
+      reclaim ||=
+        claimedAttr(attr.name) ||
+        claimedAttr(Reflect.get(Object.getPrototypeOf(attr), "name", current));
+    }
+    if (!renames.size) continue;
+    const attrs = Reflect.get(proto, "attributes", live);
+    for (let i = attrs.length - 1; i >= 0; i--)
+      if (renames.has(attrs[i])) proto.removeAttributeNode.call(live, attrs[i]);
+    for (const attr of renames.values())
+      proto.setAttributeNS.call(live, attr.namespaceURI, attr.name, attr.value);
+    if (claim && (reclaim || callNodeMethod(live, "matches", [CLAIMED_ELEMENTS]))) {
+      claim(live, true);
+      if (repairs.size) refresh();
+    }
+  }
+}
+
 /** Morph `oldNode` in place to match `newNode` (assumed `compatible`). */
-function morphNode(oldNode, newNode, claim, ranges, grafts) {
+function morphNode(oldNode, newNode, claim, ranges, grafts, pending) {
   if (oldNode.nodeType === ELEMENT_NODE) {
     // Escape hatch (the claim contract's analogue): an element the author
     // marks `data-preserve` keeps its live attributes AND subtree untouched
@@ -258,12 +358,19 @@ function morphNode(oldNode, newNode, claim, ranges, grafts) {
     // (a rich editor, a chart) or any state the deny-list above can't name.
     // The element stays matched in position; only its interior is frozen.
     if (callElementMethod(oldNode, "hasAttribute", "data-preserve")) return;
-    // An identical subtree has nothing to morph: one native compare instead
-    // of walking it. Not while slot ranges are indexed for relocation — a
-    // skipped subtree would leave its ranges looking unmatched.
-    if (!ranges?.size && callElementMethod(oldNode, "isEqualNode", newNode)) return;
+    // Skipping a subtree while ranges are indexed would leave its slots unmatched.
+    if (!ranges?.size && callElementMethod(oldNode, "isEqualNode", newNode)) {
+      const proto = elementPrototype();
+      if (
+        (Reflect.get(proto, "namespaceURI", newNode) !== "http://www.w3.org/1999/xhtml" ||
+          proto.querySelector.call(newNode, "svg, math")) &&
+        proto.isEqualNode.call(oldNode, newNode)
+      )
+        collectAttributePrefixes(oldNode, newNode, proto, pending);
+      return;
+    }
     morphAttributes(oldNode, newNode, claim);
-    reconcileChildren(oldNode, newNode, null, null, claim, ranges, grafts);
+    reconcileFrameChildren(oldNode, newNode, null, null, claim, ranges, grafts, pending);
   } else if (oldNode.data !== newNode.data) {
     oldNode.data = newNode.data;
   }
@@ -354,6 +461,22 @@ export function reconcileChildren(
   ranges: any = null,
   grafts: any = null
 ) {
+  const pending = {};
+  reconcileFrameChildren(parent, source, boundStart, boundEnd, claim, ranges, grafts, pending);
+  // Prefix-only claims may move a matched node while a structural cursor still points to it.
+  repairAttributePrefixes(pending.repairs, parent, boundStart, boundEnd, claim);
+}
+
+function reconcileFrameChildren(
+  parent,
+  source,
+  boundStart,
+  boundEnd,
+  claim,
+  ranges,
+  grafts,
+  pending
+) {
   let oldChild = boundStart ? boundStart.nextSibling : firstChildOf(parent);
   let newChild = firstChildOf(source);
 
@@ -406,7 +529,7 @@ export function reconcileChildren(
       continue;
     }
     if (compatible(old, newChild)) {
-      morphNode(old, newChild, claim, ranges, grafts);
+      morphNode(old, newChild, claim, ranges, grafts, pending);
       oldChild = old.nextSibling;
       newChild = nextNew;
       continue;
@@ -437,7 +560,7 @@ export function reconcileChildren(
       }
       if (ahead && ahead !== boundEnd) {
         callNodeMethod(parent, "insertBefore", [ahead, old]);
-        morphNode(ahead, newChild, claim, ranges, grafts);
+        morphNode(ahead, newChild, claim, ranges, grafts, pending);
         newChild = nextNew;
         continue;
       }
