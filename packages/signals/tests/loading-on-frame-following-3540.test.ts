@@ -406,7 +406,7 @@ describe("3b. an outside reader of a flight the `on` change did not start: the f
                   () => "holder fallback"
                 )
               );
-        createRenderEffect(read, v => {
+        createRenderEffect<number | string>(read, v => {
           log.push(`outside ${v}`);
         });
         const view = untrack(() =>

@@ -8,7 +8,8 @@ import {
   createRoot,
   createSignal,
   flush,
-  untrack
+  untrack,
+  type Accessor
 } from "../src/index.js";
 
 class NotFound extends Error {}
@@ -18,7 +19,8 @@ it.each([false, true])(
   "an outer boundary recovers when the inner fallback that rethrew is replaced by content (nested: %s)",
   nested => {
     const [which, setWhich] = createSignal(0);
-    let screen = "";
+    type Screen = string | Accessor<string>;
+    let screen: Screen = "";
     createRoot(() => {
       const m = createMemo(() => {
         const w = which();
@@ -37,7 +39,7 @@ it.each([false, true])(
         );
       const inner = nested ? null : untrack(makeInner);
       const outer = untrack(() =>
-        createErrorBoundary(
+        createErrorBoundary<Screen, string>(
           nested ? makeInner : () => inner!(),
           err => "outer:" + (err() as Error).message
         )
@@ -49,7 +51,7 @@ it.each([false, true])(
         }
       );
     });
-    const seen: string[] = [];
+    const seen: Screen[] = [];
     flush();
     seen.push(screen);
     for (const w of [1, 0, 2, 0, 1, 0]) {
