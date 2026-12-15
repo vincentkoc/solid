@@ -1740,7 +1740,7 @@ describe("Proxy invariant correctness", () => {
         return this.n;
       }
     });
-    const [view, setView] = createStore(() => base, { n: 0 });
+    const [view, setView] = createStore<{ n: number; readonly x?: number }>(() => base, { n: 0 });
     expect(view.x).toBe(1);
     setView(draft => {
       draft.n = 2;

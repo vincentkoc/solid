@@ -133,7 +133,7 @@ describe("sync landing after a pending first flight wakes unchanged-node readers
     let release!: () => void;
     let store!: Store<number[]>;
     createRoot(() => {
-      [store] = createStore<number[]>(() => source() ?? new Promise(() => {}), [9, 9, 9]);
+      [store] = createStore<number[]>(() => source() ?? new Promise<number[]>(() => {}), [9, 9, 9]);
     });
     flush();
 
@@ -211,7 +211,7 @@ describe("#3726 on the hold model — the parked reader is the derive's, woken b
     let pending: boolean | undefined;
     let presence = "";
     createRoot(() => {
-      const [store] = createStore<number[]>(() => source() ?? new Promise(() => {}), []);
+      const [store] = createStore<number[]>(() => source() ?? new Promise<number[]>(() => {}), []);
       createRenderEffect(
         () => isPending(() => "length" in store),
         v => {
@@ -243,7 +243,7 @@ describe("#3726 on the hold model — the parked reader is the derive's, woken b
     let store!: Store<number[]>;
     const seen: string[] = [];
     createRoot(() => {
-      [store] = createStore<number[]>(() => source() ?? new Promise(() => {}), [9, 9, 9]);
+      [store] = createStore<number[]>(() => source() ?? new Promise<number[]>(() => {}), [9, 9, 9]);
       createRenderEffect(
         () => ("length" in store ? "present" : "missing"),
         v => {
@@ -284,7 +284,7 @@ describe("#3726 on the hold model — the parked reader is the derive's, woken b
     let presence = "";
     let shown: unknown;
     createRoot(() => {
-      const [store] = createStore<number[]>(() => source() ?? new Promise(() => {}), []);
+      const [store] = createStore<number[]>(() => source() ?? new Promise<number[]>(() => {}), []);
       const boundary = createLoadingBoundary(
         () => {
           createRenderEffect(

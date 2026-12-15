@@ -667,8 +667,8 @@ describe("CAUGHT_REACTIVE_READ (dev): a caught reactive read that completed", ()
           { name: "link" }
         );
         const siblingKey = createMemo(() => ({ hash: link() }), { name: "sibling-key" });
-        const p = createProjection(
-          (_draft: { value?: string }) => {
+        const p = createProjection<{ value?: string }>(
+          _draft => {
             try {
               untrack(siblingKey);
             } catch (err) {
@@ -676,7 +676,7 @@ describe("CAUGHT_REACTIVE_READ (dev): a caught reactive read that completed", ()
             }
             return Promise.resolve({ value: "fetched" });
           },
-          {} as { value?: string },
+          {},
           { name: "query" }
         );
         createRenderEffect(
