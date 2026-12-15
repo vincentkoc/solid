@@ -3499,7 +3499,10 @@ function proxySource(read: Accessor<any>) {
       return property in (read() || {});
     },
     ownKeys() {
-      return Object.keys(read() || {});
+      const source = Object(read());
+      return Reflect.ownKeys(source).filter(key =>
+        Object.prototype.propertyIsEnumerable.call(source, key)
+      );
     },
     getOwnPropertyDescriptor(_, property) {
       const source = Object(read() || {});
