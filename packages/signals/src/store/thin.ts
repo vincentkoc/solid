@@ -113,22 +113,27 @@ installStoreHooks(
     if (s !== null) for (const n of s) release(n);
   }
 );
+function retainSlot(node: any, settled?: boolean): boolean {
+  if (node._subs !== null) return true;
+  if (
+    node._pendingValue !== NOT_PENDING ||
+    node._config & (CONFIG_OVERRIDE | CONFIG_HELD | CONFIG_GUESS)
+  ) {
+    (staged ??= new Set()).add(node);
+    return true;
+  }
+  if (node._x !== null && !settled) {
+    (laneCarried ??= new Set()).add(node);
+    return true;
+  }
+  return false;
+}
 /** A node whose last reader let go leaves its target when the raw already
  * says what it says (#3351): nothing is lost, the next read re-creates it
  * from the seed. A target with no node leaves its family's live index. A
  * written node, or one a frame still carries, stays. */
 function release(node: any, settled?: boolean): void {
-  if (node._subs !== null) return;
-  // A staged write or a guess the node still carries: released at its
-  // commit.
-  if (
-    node._pendingValue !== NOT_PENDING ||
-    node._config & (CONFIG_OVERRIDE | CONFIG_HELD | CONFIG_GUESS)
-  )
-    return void (staged ??= new Set()).add(node);
-  // One a lane carried may come back while anything is still out (a
-  // revert's kept guess, #4336): released once everything settled (S7).
-  if (node._x !== null && !settled) return void (laneCarried ??= new Set()).add(node);
+  if (retainSlot(node, settled)) return;
   const t: Target = node._host;
   const key = node._key;
   if (key === $TRACK) {
@@ -137,16 +142,34 @@ function release(node: any, settled?: boolean): void {
   } else if (key === $DEEP) {
     if (t.dv !== node) return;
     t.dv = null;
-  } else if (t.n?.[key] === node) {
-    if (!Object.is(node._value, seed(t, key))) return;
-    delete t.n![key];
+  } else {
+    const valueSlot = t.n?.[key] === node;
+    const previous = node._value,
+      raw = t.v,
+      chain = t.c;
+    if (valueSlot) {
+      if (!matchesSeed(t, key, previous)) return;
+    } else {
+      if (t.h?.[key] !== node || chain !== null) return;
+      const present =
+        t.n?.[key] !== undefined || (t.l && L!.ix(key) !== -2)
+          ? valueOf(t, key) !== ABSENT
+          : hasOwn.call(raw, key);
+      if (previous !== present) return;
+    }
+    const slots = valueSlot ? t.n : t.h;
+    if (
+      slots === null ||
+      slots[key] !== node ||
+      t.v !== raw ||
+      t.c !== chain ||
+      !Object.is(previous, node._value) ||
+      retainSlot(node, settled)
+    )
+      return;
+    delete slots[key];
     t.q!--;
-  } else if (t.h?.[key] === node) {
-    // A chained target's presence is the chain's: not released here.
-    if (t.c !== null || node._value !== (valueOf(t, key) !== ABSENT)) return;
-    delete t.h![key];
-    t.q!--;
-  } else return;
+  }
   // A count, not an enumeration: a wide map deleted key by key goes
   // dictionary-mode, and a `for…in` per release was quadratic (clear).
   if (t.q === 0) {
@@ -442,6 +465,16 @@ function peek(node: Signal<any>, t: Target, mode = 0): any {
   // Dev: a read after an await is reported by the trap, once per store
   // (core's per-node report is skipped under untrack).
   return tracking || (__DEV__ && asyncTailFlights !== 0) ? untrack(() => read(node)) : read(node);
+}
+function matchesSeed(t: Target, key: PropertyKey, value: any): boolean {
+  if (t.c !== null) return value === DELEGATE;
+  if (value === ABSENT) return !hasOwn.call(t.v, key);
+  const d = Object.getOwnPropertyDescriptor(t.v, key);
+  return (
+    d !== undefined &&
+    (hasOwn.call(d, "value") || d.get === undefined) &&
+    Object.is(value, t.v[key])
+  );
 }
 function seed(t: Target, key: PropertyKey): any {
   return t.c !== null ? DELEGATE : hasOwn.call(t.v, key) ? t.v[key] : ABSENT;
