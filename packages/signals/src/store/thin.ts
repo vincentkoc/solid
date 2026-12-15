@@ -1032,8 +1032,13 @@ function arrayLength(value: any): number {
   return length;
 }
 
+function trimArray(t: Target, length: number, visited = 0): void {
+  for (let i = length, end = Math.max(visited, valueOf(t, "length")); i < end; i++)
+    write(t, i, ABSENT);
+}
+
 function writeLength(t: Target, length: number): void {
-  for (let i = length, end = valueOf(t, "length"); i < end; i++) write(t, i, ABSENT);
+  trimArray(t, length);
   write(t, "length", length);
 }
 
@@ -1991,9 +1996,9 @@ function reconcileTarget(
   }
   if (t.s && t._fam === null) {
     if (t.r) {
-      const len = valueOf(t, "length");
-      for (let i = 0; i < next.length; i++) write(t, i, nextArraySlot(next, i, true));
-      for (let i = next.length; i < len; i++) write(t, i, ABSENT);
+      let i = 0;
+      for (; i < next.length; i++) write(t, i, nextArraySlot(next, i, true));
+      trimArray(t, next.length, i);
       write(t, "length", next.length);
     } else {
       for (const key of keysOf(t)) if (!owns(next, key)) write(t, key, ABSENT);
@@ -2018,7 +2023,8 @@ function reconcileTarget(
     // The old rows' keys from the first mismatch on (`keyOf` once per row).
     let oldKeys: any[] | null = null;
     let oldVals: any[] | null = null;
-    for (let i = 0; i < next.length; i++) {
+    let i = 0;
+    for (; i < next.length; i++) {
       const nv = nextArraySlot(next, i);
       // An unwritten list's slot is its raw's (an index is no prototype's).
       let cur = i >= len ? ABSENT : oldVals !== null ? oldVals[i] : undefined;
@@ -2075,7 +2081,7 @@ function reconcileTarget(
       else if (!Object.is(cur, m)) write(t, i, m, cur);
     }
     ((sentFor = sf), (sentSet = ss));
-    for (let i = next.length; i < len; i++) write(t, i, ABSENT);
+    trimArray(t, next.length, i);
     if (bumpFor === t) {
       const hit = bumped;
       ((bumpFor = bf), (bumped = bd));

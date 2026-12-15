@@ -1061,6 +1061,86 @@ describe("adoption after a draft write in the same batch (#3296)", () => {
   });
 });
 
+test.each([false, true])(
+  "truncates rows added while the replacement is read (shallow=%s)",
+  shallow => {
+    const [rows, set] = createStore([0], { shallow });
+    const incoming = [1];
+    Object.defineProperty(incoming, 0, {
+      enumerable: true,
+      get() {
+        set(draft => {
+          draft[1] = 2;
+        });
+        return 1;
+      }
+    });
+
+    set(reconcile(incoming, null));
+    flush();
+    expect(rows.length).toBe(1);
+    expect(1 in rows).toBe(false);
+    expect(Object.getOwnPropertyDescriptor(rows, 1)).toBeUndefined();
+    set(draft => {
+      draft.length = 2;
+    });
+    flush();
+    expect(Object.keys(rows)).toEqual(["0"]);
+    expect(rows[1]).toBeUndefined();
+  }
+);
+
+test.each([false, true])(
+  "discards a row read while the incoming array shrinks (shallow=%s)",
+  shallow => {
+    const [rows, set] = createStore([1], { shallow });
+    const incoming = [1, 2];
+    Object.defineProperty(incoming, 1, {
+      configurable: true,
+      get() {
+        set(draft => {
+          draft.length = 0;
+        });
+        incoming.length = 1;
+        return 7;
+      }
+    });
+    set(reconcile(incoming, null));
+    flush();
+    expect(rows.length).toBe(1);
+    expect(1 in rows).toBe(false);
+    set(draft => {
+      draft.length = 2;
+    });
+    flush();
+    expect(rows[1]).toBeUndefined();
+  }
+);
+
+test.each([false, true])(
+  "uses the replacement length after reading removed rows (shallow=%s)",
+  shallow => {
+    const incoming = [7];
+    let trimming = false;
+    const seed = [0, 1];
+    Object.defineProperty(seed, 1, {
+      get() {
+        if (trimming) incoming.length = 3;
+        return 1;
+      }
+    });
+    const [rows, set] = createStore(seed, { shallow });
+    trimming = true;
+    set(reconcile(incoming, null));
+    flush();
+
+    expect(rows.length).toBe(3);
+    expect(rows[0]).toBe(7);
+    expect(1 in rows).toBe(false);
+    expect(2 in rows).toBe(false);
+  }
+);
+
 test.each(["array", "record"] as const)("reads each shallow %s replacement value once", shape => {
   const initial = shape === "array" ? [0] : { 0: 0 };
   const incoming = shape === "array" ? [0] : { 0: 0 };
