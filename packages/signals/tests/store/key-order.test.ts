@@ -46,6 +46,51 @@ describe("store key order", () => {
     expect(Object.keys(s)).toEqual(["5", "b", "4294967295"]);
   });
 
+  it("keeps 2^32 - 1 as array metadata when a draft writes it", () => {
+    const items = Object.assign(["row"], { "4294967295": "seed" });
+    const [store, setStore] = createStore({ items });
+    setStore(draft => {
+      draft.items["4294967295"] = "updated";
+    });
+    flush();
+
+    expect(store.items.length).toBe(1);
+    expect(store.items["4294967295"]).toBe("updated");
+    expect(Reflect.ownKeys(store.items)).toEqual(Reflect.ownKeys(items));
+  });
+
+  it("writes 2^32 - 1 through an optimistic array as metadata", async () => {
+    const { store, set, dispose } = createRoot(dispose => {
+      const [store, set] = createOptimisticStore({
+        items: Object.assign(["row"], { "4294967295": "seed" })
+      });
+      return { store, set, dispose };
+    });
+    try {
+      await action(function* () {
+        set(draft => {
+          draft.items["4294967295"] = "updated";
+        });
+        yield Promise.resolve();
+        expect(store.items.length).toBe(1);
+        expect(store.items["4294967295"]).toBe("updated");
+      })();
+    } finally {
+      dispose();
+    }
+  });
+
+  it("lists a new 2^32 - 1 key before a record's symbols", () => {
+    const meta = Symbol("meta");
+    const [store, setStore] = createStore<{ [meta]: number; "4294967295"?: number }>({ [meta]: 1 });
+    setStore(draft => {
+      draft["4294967295"] = 2;
+    });
+    flush();
+
+    expect(Reflect.ownKeys(store)).toEqual(["4294967295", meta]);
+  });
+
   it("lists added index keys in ascending order", () => {
     const write = (d: any) => {
       d.byId[3] = "c";

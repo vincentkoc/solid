@@ -1052,12 +1052,13 @@ const ownOf = (o: object): (string | symbol)[] => {
   return s.length ? k.concat(s) : k;
 };
 const NONE = Object.create(null);
-const isIndex = (k: unknown): k is string => typeof k === "string" && "" + (+k >>> 0) === k;
-/** Keys appended at `at` come from a node record, so its index keys come
- * first; when there are any, they belong among or before the raw's keys,
- * so list the keys as a plain object does (`Reflect.ownKeys` order). */
+const isIndex = (k: unknown): k is string =>
+  typeof k === "string" && k !== "4294967295" && "" + (+k >>> 0) === k;
+/** Avoid rebuilding an enumeration when the appended keys already follow the raw keys. */
 const ordered = (keys: (string | symbol)[], at: number): (string | symbol)[] =>
-  isIndex(keys[at]) ? Reflect.ownKeys(Object.fromEntries(keys.map(k => [k, 0]))) : keys;
+  isIndex(keys[at]) || (typeof keys[at] === "string" && typeof keys[at - 1] === "symbol")
+    ? Reflect.ownKeys(Object.fromEntries(keys.map(k => [k, 0])))
+    : keys;
 /** A record's prototype in the reader's frame: a node once a reader of a
  * class member tracks it or a reconcile swaps it (A29, #3706). */
 const protoNode = (t: Target): Signal<any> =>
@@ -2181,6 +2182,7 @@ export {
   frameRead,
   inDraft,
   inner as thinInner,
+  isIndex,
   keyNode,
   keyOf as thinKeyOf,
   nodeOf as thinNodeOf,

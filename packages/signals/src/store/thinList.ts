@@ -21,6 +21,7 @@ import {
   carries,
   frameRead,
   inDraft,
+  isIndex,
   isThin,
   keyNode,
   noteParent,
@@ -50,13 +51,7 @@ import { isWrappable } from "./types.js";
 const isObj = (v: any): boolean => v !== null && typeof v === "object";
 /** A list key's index: -1 for `length`, -2 for any other key. */
 const ix = (key: PropertyKey): number =>
-  typeof key === "number"
-    ? key
-    : key === "length"
-      ? -1
-      : typeof key === "string" && "" + (+key >>> 0) === key
-        ? +key
-        : -2;
+  typeof key === "number" ? key : key === "length" ? -1 : isIndex(key) ? +key : -2;
 const protoOf = Object.getPrototypeOf;
 
 function same(t: Target, a: any[], b: any[]): boolean {
