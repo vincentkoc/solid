@@ -994,10 +994,13 @@ describe("createDeferred", () => {
     it("a sync-resolving thenable closes the flight in the same flush; derived verdict readers re-derive", async () => {
       const [n, setN] = createSignal(1);
       let sync = false;
-      const thenable = (v: string) => ({
-        then(res: (v: string) => void) {
-          if (sync) res(v);
-          else setTimeout(() => res(v), 0);
+      const thenable = (v: string): PromiseLike<string> => ({
+        then(onfulfilled, onrejected) {
+          if (sync && onfulfilled) return new Promise(resolve => resolve(onfulfilled(v)));
+          return new Promise<string>(resolve => setTimeout(() => resolve(v), 0)).then(
+            onfulfilled,
+            onrejected
+          );
         }
       });
       let upper!: () => string;
