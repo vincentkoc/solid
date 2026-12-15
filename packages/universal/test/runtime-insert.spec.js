@@ -53,6 +53,35 @@ describe("universal insert (static values)", () => {
 // Exercise insertExpression branches that are only reachable with a
 // pre-existing `current` state (i.e. when the effect runs again).
 describe("universal insert transitions", () => {
+  for (const move of [false, true]) {
+    it(`preserves the replacement when its connection ${move ? "moves" : "removes"} the old node`, () => {
+      const parent = document.createElement("div");
+      const other = document.createElement("div");
+      const old = document.createElement("i");
+      const sibling = document.createElement("b");
+      const tag = "solid-universal-replace-" + (move ? "move" : "remove");
+      customElements.define(
+        tag,
+        class extends HTMLElement {
+          connectedCallback() {
+            if (move) other.appendChild(old);
+            else old.remove();
+          }
+        }
+      );
+      const replacement = document.createElement(tag);
+      document.body.appendChild(parent);
+      try {
+        parent.append(old, sibling);
+        r.insert(parent, replacement, undefined, old);
+        expect([...parent.childNodes]).toEqual([replacement, sibling]);
+        expect(old.parentNode).toBe(move ? other : null);
+      } finally {
+        parent.remove();
+      }
+    });
+  }
+
   it("string → node replaces existing text node via cleanChildren", () => {
     const parent = document.createElement("div");
     const [value, setValue] = createSignal("before");

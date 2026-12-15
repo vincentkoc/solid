@@ -350,7 +350,7 @@ export function createRenderer({
 
   function replaceNode(parent, newNode, oldNode) {
     insertNode(parent, newNode, oldNode);
-    removeNode(parent, oldNode);
+    if (getParentNode(oldNode) === parent) removeNode(parent, oldNode);
   }
 
   function collectNodes(value, nodes) {
