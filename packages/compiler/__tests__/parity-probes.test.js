@@ -536,6 +536,9 @@ const a = <div a={1n} b={/re?g/g} c={-1} d={NaN}>{0}{-0}{1n}{true}{undefined}{nu
   "number attribute spellings": `
 const a = <div a={1e21} b={1e19} c={1e-7} d={1.5e-7} e={123456789012345680000} f={0.1 + 0.2} />;
 `,
+  "equidistant shortest decimals in attributes and children": `
+const a = <div title={1000000000000000.25}>{100000000000000.125}</div>;
+`,
   "number child spellings and folding": `
 const a = <div>{1e21}{1e19}{1e-7}{1.5e-7}{123456789012345680000}{-1e21}{1 / 0}{-1 / 0}{2 * 3}{5 - 1}</div>;
 `,

@@ -4,6 +4,7 @@ use oxc_ast::ast::{Expression, JSXChild, JSXElementName, JSXExpression};
 use oxc_span::Span;
 use oxc_syntax::identifier::is_white_space;
 use oxc_syntax::line_terminator::is_line_terminator;
+use oxc_syntax::number::ToJsString;
 use oxc_syntax::xml_entities::XML_ENTITIES;
 
 use crate::shared::constants::void_elements;
@@ -467,53 +468,8 @@ fn can_omit_attribute_quotes(value: &str) -> bool {
         })
 }
 
-/// Port of JS `Number::toString` (ECMA-262 §6.1.6.1.20), i.e. what
-/// `String(number)` gives: the shortest digits that round-trip (Rust's
-/// float formatting finds the same ones), laid out with JS's rules —
-/// plain decimal when the decimal exponent is in `-7 < e < 21`, otherwise
-/// exponent form with an explicit sign (`1e+21`, `1.5e-7`).
 pub(crate) fn format_number(value: f64) -> String {
-    if value.is_nan() {
-        return "NaN".to_string();
-    }
-    if value == 0.0 {
-        // Covers -0, which JS prints as "0".
-        return "0".to_string();
-    }
-    if value < 0.0 {
-        return format!("-{}", format_number(-value));
-    }
-    if value.is_infinite() {
-        return "Infinity".to_string();
-    }
-
-    // `{:e}` gives `d[.ddd]e[-]x` with the shortest round-trip digits.
-    let scientific = format!("{value:e}");
-    let (mantissa, exponent) = scientific
-        .split_once('e')
-        .expect("LowerExp output always has an exponent");
-    let exponent: i32 = exponent.parse().expect("LowerExp exponent is an integer");
-    let digits: String = mantissa.chars().filter(|char| *char != '.').collect();
-    let k = digits.len() as i32;
-    // JS's `n`: the value is `0.<digits> * 10^n`.
-    let n = exponent + 1;
-
-    if k <= n && n <= 21 {
-        format!("{digits}{}", "0".repeat((n - k) as usize))
-    } else if 0 < n && n <= 21 {
-        let (integer, fraction) = digits.split_at(n as usize);
-        format!("{integer}.{fraction}")
-    } else if -6 < n && n <= 0 {
-        format!("0.{}{digits}", "0".repeat((-n) as usize))
-    } else {
-        let sign = if exponent < 0 { '-' } else { '+' };
-        let (first, rest) = digits.split_at(1);
-        if rest.is_empty() {
-            format!("{first}e{sign}{}", exponent.abs())
-        } else {
-            format!("{first}.{rest}e{sign}{}", exponent.abs())
-        }
-    }
+    value.to_js_string()
 }
 
 pub(crate) fn is_void_element(tag_name: &str) -> bool {
@@ -844,6 +800,9 @@ mod tests {
             (-1e-7, "-1e-7"),
             (5e-324, "5e-324"),
             (9007199254740993.0, "9007199254740992"),
+            (2f64.powi(49) + 0.25, "562949953421312.2"),
+            (-(2f64.powi(49) + 0.25), "-562949953421312.2"),
+            (2f64.powi(49) + 0.75, "562949953421312.8"),
             (2f64.powi(63), "9223372036854776000"),
             (1e19, "10000000000000000000"),
             (1e20, "100000000000000000000"),
