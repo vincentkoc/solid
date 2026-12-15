@@ -1,75 +1,53 @@
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { exec, rm } from "shelljs";
-import { cpSync, existsSync, readFileSync, rmSync } from "fs";
-import { join, resolve } from "path";
-
-function pack(packageRoot: string) {
-  const packageJson = join(packageRoot, "package.json");
-  const pkg = JSON.parse(readFileSync(packageJson, "utf8"));
-  const packedPrefix = pkg.name.replace(/^@/, "").replace(/\//g, "-");
-  rm("-rf", join(packageRoot, `${packedPrefix}-${pkg.version}.tgz`));
-  const result = exec("npm pack --json", { cwd: packageRoot, fatal: true, silent: true });
-  const packedPkg = JSON.parse(result.stdout)[0].filename;
-  return join(packageRoot, packedPkg);
-}
+import { afterAll, beforeAll, describe, test } from "vitest";
+import { execFileSync, execSync } from "node:child_process";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 
 describe("Packed package type resolution", () => {
-  const fixtureSource = resolve(
-    join(__dirname, "..", "fixtures", "packaged-types", "nodenext-cjs")
-  );
-  const fixtureRun = resolve(join(__dirname, "..", "fixtures", ".generated", "nodenext-cjs"));
-  const rootPackageJson = JSON.parse(
-    readFileSync(resolve(join(__dirname, "../../..", "package.json")), "utf8")
-  );
-  const typescriptVersion = rootPackageJson.devDependencies.typescript;
-  const packageRoots = [
-    resolve(join(__dirname, "../../signals")),
-    resolve(join(__dirname, "../../solid")),
-    resolve(join(__dirname, "../../web")),
-    resolve(join(__dirname, "../../h")),
-    resolve(join(__dirname, "../../html")),
-    resolve(join(__dirname, "../../universal"))
-  ];
-  const packedPackages: string[] = [];
+  const fixtureSource = resolve(__dirname, "..", "fixtures", "packaged-types", "nodenext-cjs");
+  const repoRoot = resolve(__dirname, "../../..");
+  let fixtureRun: string;
 
-  // Packing six packages plus the fixture installs takes well over the
-  // default 10s hook budget (npm pack alone is ~2s per package).
   beforeAll(() => {
-    for (const packageRoot of packageRoots) {
-      if (!existsSync(resolve(join(packageRoot, "dist")))) {
-        throw new Error(`Package is not built: ${packageRoot}`);
-      }
-    }
-
-    rmSync(fixtureRun, { recursive: true, force: true });
+    fixtureRun = mkdtempSync(join(tmpdir(), "solid-packaged-types-"));
     cpSync(fixtureSource, fixtureRun, { recursive: true });
-
-    for (const packageRoot of packageRoots) {
-      packedPackages.push(pack(packageRoot));
+    const manifestPath = join(fixtureRun, "package.json");
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+    const rootManifest = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8"));
+    manifest.devDependencies = {
+      ...manifest.devDependencies,
+      typescript: rootManifest.devDependencies.typescript
+    };
+    manifest.dependencies = { ...manifest.dependencies };
+    for (const dir of ["signals", "solid", "web", "h", "html", "universal"]) {
+      const packageRoot = join(repoRoot, "packages", dir);
+      if (!existsSync(join(packageRoot, "dist")))
+        throw new Error(`Package is not built: ${packageRoot}`);
+      const packed = execSync("npm pack --json", {
+        cwd: packageRoot,
+        encoding: "utf8",
+        env: { ...process.env, npm_config_pack_destination: fixtureRun }
+      });
+      const [{ name, filename }] = JSON.parse(packed);
+      manifest.dependencies[name] = `file:./${filename}`;
     }
-
-    exec(`npm install --save-dev "typescript@${typescriptVersion}" --ignore-scripts`, {
-      cwd: fixtureRun,
-      fatal: true,
-      silent: true
-    });
-
-    exec(packedPackages.map(dep => `npm install --save "${dep}" --ignore-scripts`).join(" && "), {
-      cwd: fixtureRun,
-      fatal: true,
-      silent: true
-    });
+    writeFileSync(manifestPath, JSON.stringify(manifest));
+    execSync("npm install --ignore-scripts", { cwd: fixtureRun, stdio: "inherit" });
   }, 180_000);
 
   test("CommonJS consumers on Node >= 22.12 (module: NodeNext, require(esm)) resolve packed types", () => {
-    const result = exec("npx tsc -p tsconfig.json", { cwd: fixtureRun, silent: true });
-    expect(result.code).toBe(0);
+    execFileSync(
+      process.execPath,
+      [join(fixtureRun, "node_modules/typescript/bin/tsc"), "-p", "tsconfig.json"],
+      {
+        cwd: fixtureRun,
+        stdio: "inherit"
+      }
+    );
   });
 
   afterAll(() => {
-    rmSync(fixtureRun, { recursive: true, force: true });
-    for (const packedPackage of packedPackages) {
-      rm("-rf", packedPackage);
-    }
+    if (fixtureRun) rmSync(fixtureRun, { recursive: true, force: true });
   });
 });
