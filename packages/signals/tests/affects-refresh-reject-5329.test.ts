@@ -7,7 +7,8 @@ import {
   createRoot,
   flush,
   isPending,
-  refresh
+  refresh,
+  type SourceAccessor
 } from "../src/index.js";
 
 const wait = (ms = 0) => new Promise(r => setTimeout(r, ms));
@@ -19,7 +20,7 @@ test("a rejected declared reload does not strand isPending (#5329)", async () =>
   let runs = 0,
     fail!: (e: any) => void;
   const shown: boolean[] = [];
-  let user!: () => string;
+  let user!: SourceAccessor<string>;
   createRoot(() => {
     user = createMemo(() =>
       ++runs === 1 ? Promise.resolve("v1") : new Promise<string>((_, reject) => (fail = reject))

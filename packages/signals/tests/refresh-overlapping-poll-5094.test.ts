@@ -15,7 +15,8 @@ import {
   createSignal,
   flush,
   isPending,
-  refresh
+  refresh,
+  type SourceAccessor
 } from "../src/index.js";
 
 const tick = () => new Promise<void>(r => setTimeout(r, 0));
@@ -24,7 +25,7 @@ function setup() {
   const answers: ((v: number) => void)[] = [];
   let asked = 0;
   const seen: number[] = [];
-  let stats!: () => number;
+  let stats!: SourceAccessor<number>;
   createRoot(() => {
     stats = createMemo(() => {
       const n = ++asked;
@@ -76,7 +77,7 @@ test.each([
   let answer!: (v: number) => void;
   const first = new Promise<number>(resolve => (answer = resolve));
   let asked = 0;
-  let read!: () => number;
+  let read!: SourceAccessor<number>;
   const stop = createRoot(stop => {
     read = source(() => (++asked === 1 ? first : 24));
     return stop;
@@ -122,7 +123,7 @@ test("the awaited refresh() settles at the answer that lands", async () => {
 test("a write that reads the polled memo is not held behind the poll", async () => {
   const answers: ((v: string) => void)[] = [];
   const seen: string[] = [];
-  let stats!: () => string;
+  let stats!: SourceAccessor<string>;
   let setRange!: (v: number) => void;
   createRoot(() => {
     const [range, set] = createSignal(1);

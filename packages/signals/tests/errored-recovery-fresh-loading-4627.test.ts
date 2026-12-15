@@ -9,7 +9,8 @@ import {
   createSignal,
   flush,
   latest,
-  refresh
+  refresh,
+  type SourceAccessor
 } from "../src/index.js";
 
 // #4627: `<Loading><Errored>[detail]<Loading>[related]</Loading></Errored></Loading>`
@@ -50,7 +51,7 @@ async function run(where: Where) {
     if (typeof err === "string") return err;
     return `[${cells.title}]${inner === "related" ? `[related ${cells.related}]` : inner}`;
   };
-  let detail!: () => any;
+  let detail!: SourceAccessor<{ title: string }>;
   const dispose = createRoot(dispose => {
     detail = createMemo(() => ask("detail"));
     const outer = where === "outside" ? createMemo(() => ask(`search:${detail().title}`)) : null;
@@ -137,7 +138,7 @@ it("content an inner Loading chose behind the error has shown once the error giv
       : typeof shown[0] === "string"
         ? shown[0]
         : `[${cells.title}]${shown[1] === "n" ? `[n ${cells.n}]` : shown[1]}`;
-  let detail!: () => any;
+  let detail!: SourceAccessor<{ title: string }>;
   const dispose = createRoot(dispose => {
     detail = createMemo(() => ask("detail"));
     const n = createMemo(() => ask(`n:${k()}`));
@@ -213,7 +214,7 @@ async function shape(kind: Shape) {
       : typeof shown[0] === "string"
         ? shown[0]
         : `[${cells.title}]${shown[1] === "related" ? `[related ${cells.related}]` : shown[1]}`;
-  let detail!: () => any;
+  let detail!: SourceAccessor<{ title: string }>;
   let go!: () => void;
   const dispose = createRoot(dispose => {
     detail = createMemo(() => ask(`detail:${id()}`));
