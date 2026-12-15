@@ -452,7 +452,7 @@ function matchesSeed(t: Target, key: PropertyKey, value: any): boolean {
   if (value === ABSENT) return !hasOwn.call(t.v, key);
   const d = Object.getOwnPropertyDescriptor(t.v, key);
   if (d === undefined) return false;
-  if ("value" in d) return Object.is(value, t.v[key]);
+  if (hasOwn.call(d, "value")) return Object.is(value, t.v[key]);
   return Box.matchesAccessor(value, d);
 }
 function seed(t: Target, key: PropertyKey): any {
@@ -754,7 +754,7 @@ function write(t: Target, key: PropertyKey, v: any, cur: any = write): void {
     if (node === undefined) {
       const d = Object.getOwnPropertyDescriptor(t.v, key);
       if (d === undefined) return;
-      node = nodeOf(t, key, "value" in d ? d.value : new Box(d));
+      node = nodeOf(t, key, hasOwn.call(d, "value") ? d.value : new Box(d));
     } else if (!t.w && !hasOwn.call(t.v, key)) return;
   } else {
     if ((!t.w || node === undefined) && Object.is(seed(t, key), v)) return;
@@ -1024,7 +1024,7 @@ class Box {
 
   #matches(d: PropertyDescriptor): boolean {
     return (
-      !("value" in this.d) &&
+      !hasOwn.call(this.d, "value") &&
       d.get === this.d.get &&
       d.set === this.d.set &&
       d.enumerable === this.d.enumerable &&
@@ -1312,7 +1312,7 @@ const BASE: ProxyHandler<any> = {
     if (t.r && key === "length") {
       const incompatible = d.configurable || d.enumerable || "get" in d || "set" in d;
       if (incompatible || d.writable !== false) {
-        const length = "value" in d ? arrayLength(d.value) : undefined;
+        const length = hasOwn.call(d, "value") ? arrayLength(d.value) : undefined;
         if (incompatible) return false;
         if (length !== undefined) writeLength(t, length);
         return true;

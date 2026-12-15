@@ -161,6 +161,69 @@ test("disposing a reader after deletion leaves the raw value unread", () => {
   expect("x" in store).toBe(false);
 });
 
+function withInheritedDescriptorValue<T>(run: () => T): T {
+  const original = Object.getOwnPropertyDescriptor(Object.prototype, "value");
+  if (original) Object.setPrototypeOf(original, null);
+  try {
+    Object.defineProperty(Object.prototype, "value", { value: 5, configurable: true });
+    return run();
+  } finally {
+    if (original) Object.defineProperty(Object.prototype, "value", original);
+    else Reflect.deleteProperty(Object.prototype, "value");
+  }
+}
+
+test("an inherited descriptor value does not turn an accessor into a data slot", () => {
+  let reads = 0;
+  const [store] = createStore({
+    get x(): number {
+      if (this !== store) throw new Error("raw getter");
+      return ++reads;
+    }
+  });
+  const stop = createRoot(dispose => {
+    createEffect(
+      () => store.x,
+      () => {}
+    );
+    return dispose;
+  });
+  flush();
+  withInheritedDescriptorValue(stop);
+  expect(reads).toBe(1);
+  expect(targetOf(store).n).toBe(null);
+});
+
+test("staging deletion keeps an accessor when descriptors inherit a value", () => {
+  const [store, setStore] = createStore<{ x?: number }>({
+    get x() {
+      return 7;
+    }
+  });
+  const before = withInheritedDescriptorValue(() => {
+    setStore(draft => {
+      delete draft.x;
+    });
+    return store.x;
+  });
+  flush();
+  expect(before).toBe(7);
+  expect("x" in store).toBe(false);
+});
+
+test("a length descriptor without a value keeps the store length", () => {
+  const [store, setStore] = createStore([1, 2, 3]);
+  const descriptor = Object.assign(Object.create(null), { enumerable: false });
+  withInheritedDescriptorValue(() => {
+    setStore(draft => {
+      Object.defineProperty(draft, "length", descriptor);
+    });
+  });
+  flush();
+  expect(store.length).toBe(3);
+  expect(store[2]).toBe(3);
+});
+
 test("releasing a data override leaves its revoked value opaque", () => {
   const { proxy, revoke } = Proxy.revocable({}, {});
   const [store, setStore] = createStore<{ x: object | number }>({
