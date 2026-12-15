@@ -35,8 +35,8 @@ use crate::shared::constants::{
 use crate::shared::utils::{
     child_slot_allocates_ids, decode_html_entities, decode_jsx_attribute_entities, element_name,
     escape_html_attribute, escape_html_text_expression, expression_can_return_hydratable_child,
-    expression_is_function_shaped, format_number, is_component_name, is_void_element,
-    normalize_static_attribute_value, trim_jsx_text,
+    expression_is_function_shaped, format_number, is_component_name, is_js_whitespace,
+    is_void_element, normalize_static_attribute_value, trim_jsx_text,
 };
 
 use super::template::SsrTemplate;
@@ -4557,7 +4557,9 @@ fn is_link_claim_candidate(plans: &[AttrPlan<'_>]) -> bool {
             }
             "rel" => {
                 if let LinkStatic::Text(text) = &value
-                    && text.split_whitespace().any(|token| token == "external")
+                    && text
+                        .split(is_js_whitespace)
+                        .any(|token| token == "external")
                 {
                     return false;
                 }

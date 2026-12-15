@@ -432,6 +432,14 @@ const a = <p class={["left\uFEFFright", {left: props.active}]} />;
 const b = <p class={["left\u0085right", {left: props.active}]} />;
 const c = <p class={["le\\rft", {left: props.active}]} />;
 `,
+  "link claims use ECMAScript rel separators": `
+const a = <a href="/x" rel="nofollow\u0085external">X</a>;
+const b = <a href="/x" rel="nofollow\uFEFFexternal">X</a>;
+const c = <a href="/x" rel="nofollow external">X</a>;
+const d = <a href="/x" rel="nofollow&#133;external">X</a>;
+const e = <a href="/x" rel="nofollow&#xFEFF;external">X</a>;
+const f = <a href="/x" rel={props.rel}>X</a>;
+`,
   "trailing whitespace after a dynamic child keeps the insert anchor": `
 const a = (
   <div>
