@@ -37,8 +37,9 @@ import {
   REACTIVE_RECOMPUTING_DEPS,
   STATUS_UNINITIALIZED
 } from "./core/constants.js";
+import { isNotReadyError } from "./core/error.js";
 import { handleAsync, isThenable } from "./core/async.js";
-import { cleanup, computed, getOwner, NotReadyError } from "./core/index.js";
+import { cleanup, computed, getOwner } from "./core/index.js";
 import { GlobalQueue, holdNode, schedule, txOf } from "./core/scheduler.js";
 import type { Computed } from "./core/types.js";
 import { mark, repoll, unmark } from "./affects-marks.js";
@@ -186,7 +187,7 @@ export function createDeferred<T>(
       } catch (e) {
         // The wrapping form: an unready source parks the node in the window,
         // and the wait is its flight until the source's settle re-runs it.
-        if (open && e instanceof NotReadyError) ask(e);
+        if (open && isNotReadyError(e)) ask(e);
         else land(flight);
         throw e;
       }

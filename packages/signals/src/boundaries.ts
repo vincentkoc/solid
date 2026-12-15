@@ -55,7 +55,7 @@ import {
 } from "./core/core.js";
 import { emitDiagnostic, forgetThrownRead, reportDiagnostic } from "./core/dev.js";
 import { shadowSeatRestore, shadowSeatSave, shadowSwapSeat } from "./core/seat.js";
-import { NotReadyError, unwrapStatusError } from "./core/error.js";
+import { isNotReadyError, unwrapStatusError } from "./core/error.js";
 import { isThenable } from "./core/async.js";
 import { reportClientError } from "./core/error-hooks.js";
 import { link } from "./core/graph.js";
@@ -768,7 +768,7 @@ function createBoundary<T>(
         } catch (e) {
           // (D-42, dev: this catch is the re-arm's mechanism, not a user's.)
           if (__DEV__) forgetThrownRead();
-          if (!(e instanceof NotReadyError)) {
+          if (!isNotReadyError(e)) {
             if (!globalQueue.notify(getOwner() as Computed<any>, STATUS_ERROR, STATUS_ERROR, e)) {
               if (__DEV__) haltReactivityAt(e, getOwner()!);
               else haltReactivity(e);
@@ -893,7 +893,7 @@ function createBoundary<T>(
         // Left to `handleAsync`'s probe, it is the output's own error.
         if (b._error) untrack(() => isThenable(value));
       } catch (e) {
-        if (e instanceof NotReadyError ? type === STATUS_PENDING : type === STATUS_ERROR) {
+        if (isNotReadyError(e) ? type === STATUS_PENDING : type === STATUS_ERROR) {
           if (isCollecting(b)) {
             // (D-42, dev: the boundary IS the catcher the throw is addressed to.)
             if (__DEV__) forgetThrownRead();

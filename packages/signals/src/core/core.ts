@@ -86,7 +86,7 @@ import {
   type Refreshable,
   NewSet
 } from "./constants.js";
-import { NotReadyError } from "./error.js";
+import { NotReadyError, isNotReadyError } from "./error.js";
 import {
   canAutoRelease,
   clearDeps,
@@ -599,7 +599,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     )
       clearStatus(el, create);
   } catch (e) {
-    const notReady = e instanceof NotReadyError;
+    const notReady = isNotReadyError(e);
     // An error or a loading window's unready read answers: no flight is its own
     // (D-25, `holdWork`). A pending pass keeps the last answer's.
     if (holdWorkHook && (!notReady || el._loading)) el._config &= ~CONFIG_ASYNC;
@@ -2206,7 +2206,7 @@ function shadowRead<T>(el: Signal<T> | Computed<T>): T {
   try {
     return read(el);
   } catch (e) {
-    thrown = e instanceof NotReadyError ? SLOT_NR : SLOT_E;
+    thrown = isNotReadyError(e) ? SLOT_NR : SLOT_E;
     shadowThrown(e);
     throw e;
   } finally {
@@ -2309,8 +2309,7 @@ export function isSame(el: Signal<any>, a: unknown, b: unknown): unknown {
   } catch (e) {
     // A comparator's throw is `el`'s, not a catch in the running pass (D-42).
     if (__DEV__) forgetThrownRead();
-    if (!(e instanceof NotReadyError))
-      return (notifyStatus(el as Computed<any>, STATUS_ERROR, e), true);
+    if (!isNotReadyError(e)) return (notifyStatus(el as Computed<any>, STATUS_ERROR, e), true);
   }
 }
 

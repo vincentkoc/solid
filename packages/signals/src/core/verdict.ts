@@ -72,7 +72,7 @@ import {
   settlePendingSource
 } from "./async.js";
 import { forgetThrownRead, warnStrictReadUntracked } from "./dev.js";
-import { NotReadyError } from "./error.js";
+import { NotReadyError, isNotReadyError } from "./error.js";
 import { link } from "./graph.js";
 import {
   ahead,
@@ -356,7 +356,7 @@ export function isPending(fn: () => any): boolean {
   } catch (e) {
     // A node with no answer suspends when owned and reads false unowned; a
     // real error is swallowed and the probe keeps what it found (D-23, S-51).
-    if (e instanceof NotReadyError && !probeFound && context !== null) throw e;
+    if (isNotReadyError(e) && !probeFound && context !== null) throw e;
     // Dev: the probe's own swallow is not a user catch (D-42).
     if (__DEV__) forgetThrownRead();
     return probeFound;
