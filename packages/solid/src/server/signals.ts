@@ -30,6 +30,17 @@ export {
 
 export { flatten } from "@solidjs/signals";
 
+const sourceScopes = new WeakMap<Disposable[], object>();
+
+function captureSourceScope(owner: SSROwner) {
+  const cleanups = owner._disposal;
+  // A retry detaches this array before cleanup callbacks can open or create a source.
+  const queue = Array.isArray(cleanups) ? cleanups : (owner._disposal = cleanups ? [cleanups] : []);
+  let scope = sourceScopes.get(queue);
+  if (!scope) sourceScopes.set(queue, (scope = {}));
+  return scope;
+}
+
 /**
  * Server `from`: the same stream as the client's, so the per-`ssrSource`
  * machinery decides how much of it the server consumes (`processResult`). A
@@ -41,16 +52,22 @@ export { flatten } from "@solidjs/signals";
  * the render's final dispose, an abandoned render), whichever comes first.
  */
 export function from<T>(source: FromSource<T>): AsyncIterable<T> {
-  if (isLiveSource(source)) return source as AsyncIterable<T>;
-  const inner = signalsFrom(source);
   // The compute's owner: the runtime opens the iterable later, from a seat
   // on its shared multicast, where no owner is current.
   const owner = currentOwner;
+  const scope = owner && !owner._disposed && captureSourceScope(owner);
+  if (isLiveSource(source)) return source as AsyncIterable<T>;
+  const inner = signalsFrom(source);
+  const ended = () =>
+    owner &&
+    (owner._disposed ||
+      !Array.isArray(owner._disposal) ||
+      sourceScopes.get(owner._disposal) !== scope);
   return brandFrom(source, {
     [Symbol.asyncIterator](): AsyncIterator<T> {
       const done = (): Promise<IteratorResult<T>> =>
         Promise.resolve({ value: undefined, done: true });
-      if (owner?._disposed) return { next: done, return: done };
+      if (ended()) return { next: done, return: done };
       const it = inner[Symbol.asyncIterator]();
       let closed = false;
       const close = () => {
@@ -58,7 +75,8 @@ export function from<T>(source: FromSource<T>): AsyncIterable<T> {
         closed = true;
         closeAsyncIterator(it);
       };
-      if (owner) runWithOwner(owner as unknown as Owner, () => onCleanup(close));
+      if (ended()) close();
+      else if (owner) runWithOwner(owner as unknown as Owner, () => onCleanup(close));
       return {
         next: (...args) => (closed ? done() : Promise.resolve(it.next(...args))),
         return: () => (close(), done())

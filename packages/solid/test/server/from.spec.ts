@@ -1,6 +1,13 @@
 /** @vitest-environment node */
 import { afterEach, describe, expect, test } from "vitest";
-import { createMemo, createRoot, from, NotReadyError } from "../../src/server/index.js";
+import {
+  createMemo,
+  createRoot,
+  from,
+  NotReadyError,
+  onCleanup,
+  runWithOwner
+} from "../../src/server/index.js";
 import { sharedConfig } from "../../src/server/shared.js";
 
 const tick = () => new Promise<void>(r => setTimeout(r, 0));
@@ -52,6 +59,173 @@ function streamingContext(async = true) {
 afterEach(() => {
   sharedConfig.context = undefined;
 });
+
+test("closes a source that disposes its server owner while opening", async () => {
+  const log: string[] = [];
+  let stop!: () => void;
+  const iterable = createRoot(dispose => {
+    stop = dispose;
+    return from<number>(next => {
+      log.push("open");
+      stop();
+      next(7);
+      return () => {
+        log.push("close");
+      };
+    });
+  });
+  const iterator = iterable[Symbol.asyncIterator]();
+  expect(log).toEqual(["open", "close"]);
+  expect((await iterator.next()).done).toBe(true);
+  await iterator.return!();
+  expect(log).toEqual(["open", "close"]);
+});
+
+test("a disposed server source stays closed when another root starts", async () => {
+  const log: string[] = [];
+  const [old, dispose] = createRoot(stop => [from<number>(source(log)), stop] as const);
+  dispose();
+  const [iterator, disposeNext] = createRoot(stop => [old[Symbol.asyncIterator](), stop] as const);
+  try {
+    expect(log).toEqual([]);
+    expect((await iterator.next()).done).toBe(true);
+  } finally {
+    await iterator.return!();
+    disposeNext();
+  }
+  expect(log).toEqual([]);
+});
+
+test("a retry cleanup cannot open an iterator from the retiring memo pass", async () => {
+  let opened!: AsyncIterator<number>;
+  const log: string[] = [];
+  let pass = 0;
+  const [read, dispose] = createRoot(
+    stop =>
+      [
+        createMemo(
+          () => {
+            if (++pass > 1) return 7;
+            const old = from<number>(source(log, { value: 1 }));
+            onCleanup(() => {
+              opened = old[Symbol.asyncIterator]();
+            });
+            throw new NotReadyError(Promise.resolve());
+          },
+          { sync: true, lazy: true }
+        ),
+        stop
+      ] as const
+  );
+  try {
+    expect(read).toThrow(NotReadyError);
+    await Promise.resolve();
+    expect(read()).toBe(7);
+    expect((await opened.next()).done).toBe(true);
+    expect(log).toEqual([]);
+  } finally {
+    dispose();
+  }
+});
+
+test.each([false, true])(
+  "a retry cleanup creates a source for the next pass (prior source: %s)",
+  async prior => {
+    const log: string[] = [];
+    let later!: AsyncIterable<number>;
+    let pass = 0;
+    const [read, dispose] = createRoot(
+      stop =>
+        [
+          createMemo(
+            () => {
+              if (++pass > 1) return 7;
+              if (prior) from<number>(source(log));
+              onCleanup(() => {
+                later = from<number>(source(log, { value: 3 }));
+              });
+              throw new NotReadyError(Promise.resolve());
+            },
+            { sync: true, lazy: true }
+          ),
+          stop
+        ] as const
+    );
+    try {
+      expect(read).toThrow(NotReadyError);
+      await Promise.resolve();
+      expect(read()).toBe(7);
+      expect(await later[Symbol.asyncIterator]().next()).toEqual({ done: false, value: 3 });
+    } finally {
+      dispose();
+    }
+    expect(log).toEqual(["open", "close"]);
+  }
+);
+
+test("an unrelated cleanup can open an iterator that still belongs to its live owner", async () => {
+  const log: string[] = [];
+  const [live, dispose] = createRoot(stop => {
+    const iterable = from<number>(source(log, { value: 3 }));
+    onCleanup(() => log.push("owner"));
+    return [iterable, stop] as const;
+  });
+  let opened!: AsyncIterator<number>;
+  try {
+    createRoot(stop => {
+      onCleanup(() => {
+        opened = live[Symbol.asyncIterator]();
+      });
+      stop();
+    });
+    expect(await opened.next()).toEqual({ done: false, value: 3 });
+  } finally {
+    dispose();
+  }
+  expect(log).toEqual(["open", "close", "owner"]);
+});
+
+test.each(["brand", "subscribe"] as const)(
+  "disposal during %s lookup cannot adopt a replacement root",
+  async lookup => {
+    let replacement: (() => void) | undefined;
+    const log: string[] = [];
+    const stream = createRoot(stop => {
+      function recycle() {
+        if (replacement) return;
+        stop();
+        replacement = runWithOwner(null, () => createRoot(dispose => dispose));
+      }
+      const observable = {
+        get [LIVE_SOURCE]() {
+          if (lookup === "brand") recycle();
+          return false;
+        },
+        get subscribe() {
+          if (lookup === "subscribe") recycle();
+          return (observer: { next(v: number): void }) => {
+            log.push("open");
+            observer.next(7);
+            return {
+              unsubscribe() {
+                log.push("close");
+              }
+            };
+          };
+        }
+      };
+      return from<number>(observable);
+    });
+    try {
+      const iterator = stream[Symbol.asyncIterator]();
+      expect((await iterator.next()).done).toBe(true);
+      expect(log).toEqual([]);
+      await iterator.return!();
+    } finally {
+      replacement?.();
+    }
+  }
+);
 
 test("forwards omitted, undefined, and supplied next arguments to an async iterable", async () => {
   const calls: unknown[][] = [];
