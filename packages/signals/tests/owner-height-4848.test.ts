@@ -10,12 +10,40 @@
 import { test, expect } from "vitest";
 import {
   createMemo,
+  createOwner,
   createRenderEffect,
   createRoot,
   createSignal,
   flush,
-  mapArray
+  getOwner,
+  mapArray,
+  runWithOwner
 } from "../src/index.js";
+
+test("raises descendants across deeply nested owner roots", () => {
+  const [source] = createSignal(1);
+  const [value, setValue] = createSignal(0);
+  const seen: number[] = [];
+  const { read, dispose } = createRoot(dispose => {
+    const deep = createMemo(createMemo(source));
+    const read = createMemo(() => {
+      let leaf = getOwner()!;
+      for (let i = 0; i < 32_768; i++) leaf = runWithOwner(leaf, createOwner);
+      runWithOwner(leaf, () => createRenderEffect(value, v => void seen.push(v)));
+      return deep();
+    });
+    return { read, dispose };
+  });
+  try {
+    expect(read()).toBe(1);
+    flush();
+    setValue(1);
+    flush();
+    expect(seen).toEqual([0, 1]);
+  } finally {
+    dispose();
+  }
+});
 
 test("#4848 a row binding under a ternary branch does not run before the branch closes", () => {
   const log: string[] = [];

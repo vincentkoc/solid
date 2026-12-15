@@ -132,6 +132,7 @@ import {
   inheritId,
   linkChild,
   markDisposal,
+  SKIP_SUBTREE,
   walkDescendants,
   setAncestorEntry
 } from "./owner.js";
@@ -326,7 +327,7 @@ export function markSnapshotScope(owner: Owner, served?: unknown): void {
 export function releaseSnapshotScope(owner: Owner): void {
   owner._snapshotScope = false;
   walkDescendants(owner, child => {
-    if (child._snapshotScope) return null;
+    if (child._snapshotScope) return SKIP_SUBTREE;
     if ((child as any)._fn) {
       const comp = child as Computed<any>;
       comp._config &= ~CONFIG_IN_SNAPSHOT_SCOPE;
@@ -336,7 +337,7 @@ export function releaseSnapshotScope(owner: Owner): void {
         enqueueSub(comp);
       }
     }
-    return child._firstChild;
+    return 0;
   });
   schedule();
 }

@@ -7,6 +7,7 @@ import {
   REACTIVE_IN_HEAP_HEIGHT,
   REACTIVE_RECOMPUTING_DEPS
 } from "./constants.js";
+import { SKIP_SUBTREE, walkDescendants } from "./owner.js";
 import type { Computed, Link, Owner, Root } from "./types.js";
 
 export const heapBuckets = new Array<Computed<unknown> | undefined>(2000).fill(undefined);
@@ -164,16 +165,21 @@ function adjustHeight(el: Computed<unknown>) {
  * per insert. A child waiting in the heap keeps its seat this pass (its next
  * insert lifts it above its owner); what it owns moves either way.
  */
-export function liftOwned(o: Owner, h: number) {
-  for (let c = o._firstChild as Computed<any> | null; c; c = c._nextSibling as Computed<any> | null)
-    if ((c as unknown as Root)._root) liftOwned(c, h);
-    else if (c._height <= h) {
-      // A child waiting in the heap moves with it: left at its seat it runs
-      // before the owner whose run disposes it.
-      const f = c._flags & (REACTIVE_IN_HEAP | REACTIVE_IN_HEAP_HEIGHT);
-      deleteFromHeap(c);
-      c._height = h + 1;
-      if (f) (f & REACTIVE_IN_HEAP ? insertIntoHeap : insertIntoHeapHeight)(c);
-      liftOwned(c, h + 1);
-    }
+export function liftOwned(o: Owner, height: number) {
+  walkDescendants(
+    o,
+    (child, h) => {
+      if ((child as Root)._root) return h;
+      const c = child as Computed<unknown>;
+      if (c._height <= h) {
+        const f = c._flags & (REACTIVE_IN_HEAP | REACTIVE_IN_HEAP_HEIGHT);
+        deleteFromHeap(c);
+        c._height = h + 1;
+        if (f) (f & REACTIVE_IN_HEAP ? insertIntoHeap : insertIntoHeapHeight)(c);
+        return h + 1;
+      }
+      return SKIP_SUBTREE;
+    },
+    height
+  );
 }
