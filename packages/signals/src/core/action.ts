@@ -70,11 +70,14 @@ function inTransaction<T>(t: Transaction, q: number, fn: () => T): T {
   // the guesses it writes and the flights it starts are stamped with it.
   const prevQ = question;
   setQuestion(q);
-  joinFuture(t);
-  const result = fn();
-  if (actionDepth === 0) flush();
-  setQuestion(prevQ);
-  return result;
+  try {
+    joinFuture(t);
+    const result = fn();
+    if (actionDepth === 0) flush();
+    return result;
+  } finally {
+    setQuestion(prevQ);
+  }
 }
 
 /**
@@ -253,8 +256,11 @@ export function action<Args extends any[], Y, R>(
       joinFuture(t);
       const prevQ = question;
       setQuestion(q);
-      step();
-      setQuestion(prevQ);
+      try {
+        step();
+      } finally {
+        setQuestion(prevQ);
+      }
     });
   };
 }
