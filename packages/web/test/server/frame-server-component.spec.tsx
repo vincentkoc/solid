@@ -60,6 +60,27 @@ describe("server components authored with Solid JSX", () => {
     expect(html).toContain("<!--slot:comment#1:start--><!--slot:comment#1:end-->");
   });
 
+  it.each(["__proto__", "constructor", "toString"])(
+    "serializes the own slot argument %s across value tiers",
+    async key => {
+      const ServerComp = (props: any) => (
+        <section>
+          {props.row({ [key]: "literal" })}
+          {props.row({ [key]: { count: 3 } })}
+          {props.row({ [key]: <b>region</b> })}
+        </section>
+      );
+      const chunks = await collect(renderServerComponent(ServerComp, { frame: { id: "f" } }));
+      const [literal, data, region] = slots(chunks);
+      for (const slot of [literal, data, region]) expect(Object.keys(slot.args)).toEqual([key]);
+      expect(literal.args[key]).toBe("literal");
+      const table = createJSONDataTable();
+      for (const record of chunks.filter(chunk => chunk.type === "data")) table.apply(record);
+      expect(table.resolve(data.args[key])).toEqual({ count: 3 });
+      expect(region.args[key]).toEqual({ $frame: `f.row#2.${key}` });
+    }
+  );
+
   it("resolves slot ranges through merge() — props win, defaults never mask positions", async () => {
     const ServerComp = (_props: any) => {
       const props = merge({ header: () => "default" }, _props);

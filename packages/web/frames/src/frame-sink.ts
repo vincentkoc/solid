@@ -2763,8 +2763,8 @@ export function createSlotProps(sink, frame) {
           // Only a call inside a hole can run again: elsewhere the values
           // are not kept to compare (a later compare finds them changed).
           const digest = live && live.scope ? argDigest : noDigest;
-          const args = {};
-          const vals = {};
+          const args = Object.create(null);
+          const vals = Object.create(null);
           // Watched-arg bindings to open AFTER the record emits (the ledger
           // must never re-emit a record ahead of its first emission).
           const opened = [];
