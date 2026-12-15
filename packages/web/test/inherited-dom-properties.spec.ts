@@ -2,7 +2,7 @@
  * @vitest-environment jsdom
  */
 import { describe, expect, test, vi } from "vitest";
-import { createRoot, flush } from "solid-js";
+import { createRoot, createSignal, flush, merge } from "solid-js";
 import { assign, spread, style } from "../src/client.js";
 import { ssrElement, ssrStyle } from "../src/server.js";
 
@@ -52,6 +52,54 @@ describe("inherited DOM properties", () => {
 
     expect(element.style.display).toBe("block");
     expect(element.style.color).toBe("");
+  });
+
+  test.each(["single", "layered", "merged"])("keeps selected keys in a %s spread", mode => {
+    const element = document.createElement("div");
+    const remove = vi.spyOn(element, "removeAttribute");
+    const [source, set] = createSignal<Record<string, unknown>>({
+      ["__proto__"]: "first",
+      constructor: Object
+    });
+    const props =
+      mode === "single" ? source : mode === "layered" ? [{}, source] : merge({}, source);
+    let previous: unknown;
+    const dispose = createRoot(dispose => {
+      previous = spread(element, props, true);
+      return dispose;
+    });
+    try {
+      flush();
+      expect(element.getAttribute("__proto__")).toBe("first");
+      expect(element.getAttribute("constructor")).toBe(String(Object));
+      expect(Object.getPrototypeOf(previous)).toBe(Object.prototype);
+      const value = { title: "unrelated" };
+      set({ ["__proto__"]: value });
+      flush();
+      expect(element.getAttribute("__proto__")).toBe(String(value));
+      expect(element.hasAttribute("title")).toBe(false);
+      expect(element.hasAttribute("constructor")).toBe(false);
+      expect(Object.getPrototypeOf(previous)).toBe(Object.prototype);
+      set({});
+      flush();
+      expect(element.hasAttribute("__proto__")).toBe(false);
+      set({ id: "next" });
+      flush();
+      expect(remove.mock.calls.filter(([name]) => name === "__proto__")).toHaveLength(1);
+    } finally {
+      dispose();
+    }
+  });
+
+  test("direct assign preserves inherited enumerable and nonenumerable shadowing", () => {
+    const element = document.createElement("div");
+    const previous = {};
+    assign(element, Object.create({ title: "inherited" }), true, previous);
+    expect(element.title).toBe("inherited");
+    assign(element, Object.defineProperty({}, "title", { value: "hidden" }), true, previous);
+    expect(element.title).toBe("inherited");
+    assign(element, {}, true, previous);
+    expect(element.hasAttribute("title")).toBe(false);
   });
 
   test("spread props ignore inherited enumerable attributes consistently with SSR", () => {

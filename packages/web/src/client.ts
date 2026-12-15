@@ -1315,9 +1315,13 @@ export function spread(node, props, skipChildren, skip, name, loc) {
   let held = 0;
   const apply = newProps => {
     const r = newProps.ref;
-    if (r !== prevProps.ref && (isFunction(r) || Array.isArray(r))) ref(() => r, node);
+    if (
+      (isFunction(r) || Array.isArray(r)) &&
+      (!Object.hasOwn(prevProps, "ref") || r !== prevProps.ref)
+    )
+      ref(() => r, node);
     spreadHeld = held;
-    assign(node, newProps, true, prevProps, true);
+    applyProps(node, newProps, true, prevProps, true, true);
     spreadHeld = 0;
     if (owner !== undefined) claimElement(node, owner);
   };
@@ -1328,7 +1332,7 @@ export function spread(node, props, skipChildren, skip, name, loc) {
   };
   if (Array.isArray(props)) {
     effect(
-      read(() => collectSources({}, props, undefined, skip)),
+      read(() => collectSources(Object.create(null), props, undefined, skip)),
       apply
     );
     if ("_SOLID_DEV_") unscopedByDesign = node;
@@ -1344,7 +1348,7 @@ export function spread(node, props, skipChildren, skip, name, loc) {
   }
   const collect = () => {
     const source = resolveSource(props);
-    const newProps = {};
+    const newProps = Object.create(null);
     // A merge() proxy is read through its SOURCES, not through the proxy: a
     // spread mixed with other attributes compiles to
     // `spread(el, merge(statics, () => rest))`, and going through the proxy
@@ -1862,11 +1866,15 @@ export function assign(
 ): void;
 
 export function assign(node, props, skipChildren, prevProps = {}, skipRef = false) {
+  applyProps(node, props, skipChildren, prevProps, skipRef, false);
+}
+
+function applyProps(node, props, skipChildren, prevProps, skipRef, ownPrevious) {
   if ("_SOLID_DEV_") tagElement(node);
   const nodeName = node.nodeName;
   props || (props = {});
   for (const prop in prevProps) {
-    if (!(prop in props)) {
+    if (!(prop in props) && (!ownPrevious || Object.hasOwn(prevProps, prop))) {
       // A removed key is released once: its null stays in prevProps, so a
       // later run of the spread doesn't write it again (#5268). A stateful
       // prop would otherwise clear the user's input on every spread change.
@@ -1879,7 +1887,17 @@ export function assign(node, props, skipChildren, prevProps = {}, skipRef = fals
       if (!skipChildren) insertExpression(node, normalize(props.children, undefined, false));
       continue;
     }
-    prevProps[prop] = assignProp(node, prop, props[prop], prevProps[prop], skipRef, nodeName);
+    if (ownPrevious && prop in prevProps && !Object.hasOwn(prevProps, prop)) {
+      const value = assignProp(node, prop, props[prop], undefined, skipRef, nodeName);
+      Object.defineProperty(prevProps, prop, {
+        __proto__: null,
+        value,
+        configurable: true,
+        enumerable: true,
+        writable: true
+      });
+    } else
+      prevProps[prop] = assignProp(node, prop, props[prop], prevProps[prop], skipRef, nodeName);
   }
 }
 
