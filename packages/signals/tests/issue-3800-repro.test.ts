@@ -37,7 +37,6 @@ function setup() {
     createRenderEffect(
       () => [count(), slow()] as const,
       ([c, s]) => void log.push(`parent ${c} ${s}`),
-      undefined,
       { schedule: true }
     );
   });
@@ -45,12 +44,12 @@ function setup() {
   return { count, setCount, gates, log };
 }
 
-function mountChild(s: ReturnType<typeof setup>, async: boolean) {
+function mountChild(s: ReturnType<typeof setup>, async: boolean, schedule = true) {
   createRoot(() => {
     const child = createMemo<number>(
       (async ? () => Promise.resolve(s.count()) : () => s.count()) as () => number
     );
-    createRenderEffect(child, v => void s.log.push(`child ${v}`), undefined, { schedule: true });
+    createRenderEffect(child, v => void s.log.push(`child ${v}`), { schedule });
   });
 }
 
@@ -89,18 +88,19 @@ describe("#3800", () => {
     expect(s.log).toEqual(["parent 1 1", "parent 2 2", "child 2"]);
   });
 
-  it("control: sync child, no flush() before the mount, reads committed 1 (A28)", async () => {
+  it.each([false, true])("sync child before flush with schedule=%s (F-10)", async schedule => {
     const s = setup();
     s.gates.shift()!();
     await tick();
     s.setCount(2);
-    mountChild(s, false);
+    mountChild(s, false, schedule);
     flush();
     await tick();
-    expect(s.log).toEqual(["parent 1 1", "child 1"]);
+    const initial = schedule ? ["parent 1 1"] : ["parent 1 1", "child 1"];
+    expect(s.log).toEqual(initial);
     s.gates.shift()!();
     await tick();
-    expect(s.log).toEqual(["parent 1 1", "child 1", "parent 2 2", "child 2"]);
+    expect(s.log).toEqual([...initial, "parent 2 2", "child 2"]);
   });
 });
 
@@ -121,7 +121,6 @@ describe("#3800: a node created over a hold waits for it, and the hold waits for
         ([c, s]) => {
           log.push(`parent ${c} ${s}`);
         },
-        undefined,
         { schedule: true }
       );
     });
@@ -147,7 +146,6 @@ describe("#3800: a node created over a hold waits for it, and the hold waits for
         v => {
           s.log.push(`child ${v}`);
         },
-        undefined,
         { schedule: true }
       );
     });
@@ -174,7 +172,6 @@ describe("#3800: a node created over a hold waits for it, and the hold waits for
         v => {
           s.log.push(`view ${v}`);
         },
-        undefined,
         { schedule: true }
       );
     });
@@ -203,7 +200,7 @@ describe("#3800: a node created over a hold waits for it, and the hold waits for
         },
         () => "fallback"
       );
-      createRenderEffect(view, v => void s.log.push(`view ${v}`), undefined, { schedule: true });
+      createRenderEffect(view, v => void s.log.push(`view ${v}`), { schedule: true });
     });
     flush();
     await tick();
@@ -234,7 +231,7 @@ describe("#3800: a node created over a hold waits for it, and the hold waits for
         },
         () => "fallback"
       );
-      createRenderEffect(view, v => void s.log.push(`view ${v}`), undefined, { schedule: true });
+      createRenderEffect(view, v => void s.log.push(`view ${v}`), { schedule: true });
     });
     flush();
     await tick();
@@ -264,7 +261,6 @@ describe("#3800: a node created over a hold waits for it, and the hold waits for
         v => {
           s.log.push(`child ${v}`);
         },
-        undefined,
         { schedule: true }
       );
     });
