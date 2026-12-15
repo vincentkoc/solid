@@ -43,6 +43,7 @@ import {
   type Transaction
 } from "./core/scheduler.js";
 import {
+  isFunction,
   REACTIVE_CHECK,
   REACTIVE_DIRTY,
   REACTIVE_JOINED,
@@ -417,7 +418,7 @@ export function createSignal<T>(
   first?: T | ComputeFunction<T>,
   second?: SignalOptions<T> & MemoOptions<T>
 ): Signal<T | undefined> {
-  if (typeof first === "function") {
+  if (isFunction(first)) {
     const node = computed<T>(first as any, second as any);
     node._config &= ~CONFIG_AUTO_DISPOSE;
     return [
@@ -462,7 +463,7 @@ export function createOptimistic<T>(
   first?: T | ComputeFunction<T>,
   second?: SignalOptions<T> & MemoOptions<T>
 ): Signal<T | undefined> {
-  if (typeof first === "function") {
+  if (isFunction(first)) {
     const node = computed<T>(first as any, second as any);
     node._config &= ~CONFIG_AUTO_DISPOSE;
     return [
@@ -973,7 +974,7 @@ export function refresh<T>(
     own === null &&
     node._statusFlags & STATUS_PENDING &&
     !(node._flags & (REACTIVE_CHECK | REACTIVE_DIRTY)) &&
-    typeof (flight as any)?.then === "function"
+    isFunction((flight as any)?.then)
   );
   markRefresh(node, later);
   const promise = new Promise<any>((res, rej) => {
@@ -1002,7 +1003,7 @@ export function refresh<T>(
             return v;
           },
           value => {
-            res(typeof target === "function" ? value : target);
+            res(isFunction(target) ? value : target);
             dispose(waiter!);
           },
           err => {

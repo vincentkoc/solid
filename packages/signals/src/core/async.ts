@@ -1,4 +1,5 @@
 import {
+  isFunction,
   CONFIG_ASYNC,
   CONFIG_AUTO_DISPOSE,
   CONFIG_FRAME,
@@ -347,9 +348,7 @@ export function settlePendingSource(el: Computed<any>, source: Computed<any> = e
 
 export function isThenable<T>(value: T | PromiseLike<T>): value is PromiseLike<T> {
   return (
-    value != null &&
-    typeof value === "object" &&
-    typeof (value as { then?: unknown }).then === "function"
+    value != null && typeof value === "object" && isFunction((value as { then?: unknown }).then)
   );
 }
 

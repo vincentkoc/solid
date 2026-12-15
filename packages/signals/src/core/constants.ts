@@ -282,6 +282,10 @@ export const EFFECT_TRACKED = 3;
 export const NOT_PENDING = {};
 export const NO_SNAPSHOT = {};
 
+export function isFunction(value: unknown) {
+  return typeof value === "function";
+}
+
 export const SUPPORTS_PROXY = typeof Proxy === "function";
 
 export const defaultContext = {};
