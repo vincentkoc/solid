@@ -1423,6 +1423,71 @@ describe("Proxy invariant correctness", () => {
     expect(Object.keys(list).filter(k => k !== "length")).not.toContain("2");
   });
 
+  test.each(["truncate", "delete"] as const)("can %s a sparse accessor without reading it", op => {
+    const source: number[] = [];
+    const getter = vi.fn(() => {
+      throw new Error("removed getter");
+    });
+    Object.defineProperty(source, 2, { configurable: true, enumerable: true, get: getter });
+    const [rows, setRows] = createStore(source);
+    const seen: boolean[] = [];
+    const dispose = createRoot(dispose => {
+      createRenderEffect(
+        () => 2 in rows,
+        present => {
+          seen.push(present);
+        }
+      );
+      return dispose;
+    });
+    try {
+      flush();
+      setRows(draft => {
+        if (op === "truncate") draft.length = 1;
+        else delete draft[2];
+      });
+      flush();
+      expect(seen).toEqual([true, false]);
+      expect(Reflect.ownKeys(rows)).toEqual(["length"]);
+      expect(rows.length).toBe(op === "truncate" ? 1 : 3);
+      expect(rows[2]).toBeUndefined();
+      expect(getter).not.toHaveBeenCalled();
+    } finally {
+      dispose();
+    }
+  });
+
+  test("a tracked accessor is released without reading it again after deletion", () => {
+    let allowed = true;
+    const getter = vi.fn(() => {
+      if (!allowed) throw new Error("retired getter");
+      return 7;
+    });
+    const source: { value?: number } = {};
+    Object.defineProperty(source, "value", { configurable: true, get: getter });
+    const [store, setStore] = createStore(source);
+    const values: (number | undefined)[] = [];
+    const stop = createRoot(dispose => {
+      createRenderEffect(
+        () => store.value,
+        value => {
+          values.push(value);
+        }
+      );
+      return dispose;
+    });
+    flush();
+    expect(values).toEqual([7]);
+    allowed = false;
+    setStore(draft => {
+      delete draft.value;
+    });
+    flush();
+    stop();
+    expect(values).toEqual([7, undefined]);
+    expect(getter).toHaveBeenCalledTimes(1);
+  });
+
   test("getOwnPropertyDescriptor reports the written value, not the stale base value", () => {
     const [state, setState] = createStore({ count: 1 });
     setState(s => {

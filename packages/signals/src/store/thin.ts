@@ -138,7 +138,9 @@ function release(node: any, settled?: boolean): void {
     if (t.dv !== node) return;
     t.dv = null;
   } else if (t.n?.[key] === node) {
-    if (!Object.is(node._value, seed(t, key))) return;
+    if (node._value === ABSENT && t.c === null) {
+      if (hasOwn.call(t.v, key)) return;
+    } else if (!Object.is(node._value, seed(t, key))) return;
     delete t.n![key];
     t.q!--;
   } else if (t.h?.[key] === node) {
@@ -731,10 +733,23 @@ function write(t: Target, key: PropertyKey, v: any, cur: any = write): void {
     if (i !== -2) return L!.write(t, i, v);
   }
   // No write has moved this target off its raw: every node holds the seed.
-  const n0 = t.n?.[key];
-  if ((!t.w || n0 === undefined) && Object.is(seed(t, key), v)) return;
+  let node = t.n?.[key];
+  if (
+    v === ABSENT &&
+    t.c === null &&
+    !(__DEV__ && DEV.hooks.onStoreNodeUpdate) &&
+    !(__OBSERVE__ && attrHooks !== null)
+  ) {
+    if (node === undefined) {
+      const d = Object.getOwnPropertyDescriptor(t.v, key);
+      if (d === undefined) return;
+      node = nodeOf(t, key, "value" in d ? d.value : new Box(d));
+    } else if (!t.w && !hasOwn.call(t.v, key)) return;
+  } else {
+    if ((!t.w || node === undefined) && Object.is(seed(t, key), v)) return;
+    node ??= nodeOf(t, key);
+  }
   if (v === ABSENT) t.gone = true;
-  const node = n0 ?? nodeOf(t, key);
   let prev = cur !== write ? cur : peek(node, t);
   if (prev === DELEGATE) prev = innerValue(t, key);
   // A guess of an object the truth beneath echoes is that object (#3672):
