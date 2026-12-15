@@ -254,8 +254,9 @@ export function createRenderer({
     // parent. Prefix/suffix must not treat those as still-live common ends
     // — same drop as the DOM reconcile (#574).
     const isLive = n => n && getParentNode(n) === parentNode;
-    const tail = a[aEnd - 1];
-    const after = isLive(tail) ? getNextSibling(tail) : marker;
+    let tail = aEnd;
+    while (tail && !isLive(a[tail - 1])) tail--;
+    const after = tail ? getNextSibling(a[tail - 1]) : marker;
 
     while (aStart < aEnd || bStart < bEnd) {
       // common prefix

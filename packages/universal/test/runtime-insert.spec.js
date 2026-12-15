@@ -190,6 +190,31 @@ describe("universal insert transitions", () => {
     }
   });
 
+  it("keeps a null-marker list before its sibling after its tail moves", () => {
+    const parent = document.createElement("div");
+    const other = document.createElement("div");
+    const a = document.createElement("a");
+    const b = document.createElement("b");
+    const c = document.createElement("strong");
+    const sibling = document.createElement("i");
+    const [nodes, setNodes] = createSignal([a, b]);
+    const stop = createRoot(dispose => {
+      r.insert(parent, nodes, null);
+      r.insert(parent, () => sibling, null);
+      return dispose;
+    });
+    try {
+      flush();
+      other.appendChild(b);
+      setNodes([a, c]);
+      flush();
+      expect([...parent.childNodes]).toEqual([a, c, sibling]);
+      expect(other.firstChild).toBe(b);
+    } finally {
+      stop();
+    }
+  });
+
   it("reconcileArrays: reverses elements", () => {
     const parent = document.createElement("div");
     const n1 = document.createElement("span");
