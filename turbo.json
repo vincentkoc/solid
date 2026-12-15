@@ -108,6 +108,10 @@
     "@solidjs/compiler#test": {
       "cache": false
     },
+    "chat-client-example#test": {
+      "dependsOn": ["^build"],
+      "outputs": []
+    },
     "test-integration#test": {
       "dependsOn": [
         "@solidjs/signals#build",
