@@ -86,6 +86,43 @@ describe("heap marking stays incremental across mid-tick pulls", () => {
     // ratio is what is asserted; the clock is only a hang guard.
   }, 30_000);
 
+  it("propagates a mid-tick write down a deep memo chain", () => {
+    const depth = 32768;
+    const [active, setActive] = createSignal(false);
+    const seen: number[] = [];
+    const stop = createRoot(dispose => {
+      const [source, write] = createSignal(1, { ownedWrite: true });
+      let read = source;
+      for (let i = 0; i < depth; i++) {
+        const previous = read;
+        read = createMemo(() => previous() + 1);
+        read();
+      }
+      createEffect(read, value => void seen.push(value));
+      const [base] = createSignal(1);
+      const gate = createMemo(() => base() + 1);
+      createRenderEffect(
+        () => {
+          if (active()) {
+            createRenderEffect(gate, () => {}, { sync: true } as any);
+            write(7);
+          }
+        },
+        () => {}
+      );
+      return dispose;
+    });
+    try {
+      flush();
+      expect(seen).toEqual([depth + 1]);
+      setActive(true);
+      flush();
+      expect(seen).toEqual([depth + 1, depth + 7]);
+    } finally {
+      stop();
+    }
+  });
+
   it("a write landing between two mid-tick pulls is visible through a memo chain in the same pass", () => {
     // The first sync render effect's read marks the heap; the row's write
     // then inserts an UNMARKED subscriber (doubled) into the marked heap.

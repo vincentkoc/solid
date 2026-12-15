@@ -7,7 +7,7 @@ import {
   REACTIVE_RECOMPUTING_DEPS
 } from "./constants.js";
 import { dirtyQueue } from "./scheduler.js";
-import type { Computed, Owner, Root } from "./types.js";
+import type { Computed, Link, Owner, Root } from "./types.js";
 
 /**
  * Schedule one subscriber to re-run on the next flush: inserted into the
@@ -109,11 +109,19 @@ export function markHeap(heap: Heap) {
 }
 
 export function markNode(el: Computed<unknown>, newState = REACTIVE_DIRTY) {
-  const flags = el._flags;
-  if ((flags & (REACTIVE_CHECK | REACTIVE_DIRTY)) >= newState) return;
-  el._flags = (flags & ~(REACTIVE_CHECK | REACTIVE_DIRTY)) | newState;
-  for (let link = el._subs; link !== null; link = link._nextSub) {
-    markNode(link._sub, REACTIVE_CHECK);
+  let siblings: Link[] | undefined;
+  for (;;) {
+    const flags = el._flags;
+    let link: Link | null | undefined;
+    if ((flags & (REACTIVE_CHECK | REACTIVE_DIRTY)) < newState) {
+      el._flags = (flags & ~(REACTIVE_CHECK | REACTIVE_DIRTY)) | newState;
+      link = el._subs;
+    }
+    link ??= siblings?.pop();
+    if (!link) return;
+    if (link._nextSub) (siblings ??= []).push(link._nextSub);
+    el = link._sub;
+    newState = REACTIVE_CHECK;
   }
 }
 
