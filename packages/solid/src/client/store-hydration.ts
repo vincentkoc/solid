@@ -39,6 +39,14 @@ import {
 } from "@solidjs/signals";
 import * as h from "./hydration.js";
 
+export function applyArraySnapshot(draft: any[], snapshot: any[]) {
+  for (let i = 0; i < snapshot.length; i++) {
+    if (Object.hasOwn(snapshot, i)) draft[i] = snapshot[i];
+    else delete draft[i];
+  }
+  draft.length = snapshot.length;
+}
+
 function createShadowDraft(realDraft: any, shallow?: boolean) {
   // A shallow store's leaves are raw by contract: copy the root only (#3498).
   const shadow = shallow
@@ -163,17 +171,17 @@ function hydrateStoreFromAsyncIterable(
           // and fail to match the server-rendered DOM.
           setSnapshotCapture(false);
           try {
-            if (Array.isArray(res.value)) {
-              for (let i = 0; i < res.value.length; i++) draft[i] = res.value[i];
-              draft.length = res.value.length;
+            const snapshot = res.value;
+            if (Array.isArray(snapshot)) {
+              applyArraySnapshot(draft, snapshot);
             } else {
               // Replace, not merge: the snapshot is the full authoritative
               // state, so seed keys absent from it were removed on the server
               // and must not survive on the client either (#2948).
               for (const key of Object.keys(draft)) {
-                if (!(key in res.value)) delete draft[key];
+                if (!(key in snapshot)) delete draft[key];
               }
-              Object.assign(draft, res.value);
+              Object.assign(draft, snapshot);
             }
           } finally {
             setSnapshotCapture(true);

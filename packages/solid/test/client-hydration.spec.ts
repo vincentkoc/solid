@@ -2268,6 +2268,46 @@ describe("Async Iterable Hydration — buffered multi-yield replay", () => {
     expect(store.value).toBe(3);
   });
 
+  test("store hydration reads the snapshot result value once", () => {
+    const value = vi.fn().mockReturnValueOnce([7]).mockReturnValue([8]);
+    const next = vi.fn().mockReturnValue({ done: true }).mockReturnValueOnce({
+      done: false,
+      get value() {
+        return value();
+      }
+    });
+    startHydration({ t0: { [Symbol.asyncIterator]: () => ({ next }) } });
+    const [store, dispose] = createRoot(
+      dispose => [createProjection<number[]>(() => {}, [0]), dispose] as const,
+      { id: "t" }
+    );
+    try {
+      flush();
+      expect(store[0]).toBe(7);
+      expect(value).toHaveBeenCalledTimes(1);
+    } finally {
+      dispose();
+    }
+  });
+
+  test("the first array snapshot preserves holes and own undefined elements", () => {
+    const snapshot = new Array<number | undefined>(3);
+    snapshot[1] = undefined;
+    startHydration({ t0: createCompletableBufferedIterable([snapshot], true) });
+    const [store, dispose] = createRoot(
+      dispose => [createProjection<(number | undefined)[]>(() => {}, [7, 8, 9, 10]), dispose] as const,
+      { id: "t" }
+    );
+    try {
+      flush();
+      expect(store.length).toBe(3);
+      expect(Object.keys(store)).toEqual(["1"]);
+      expect(store[1]).toBeUndefined();
+    } finally {
+      dispose();
+    }
+  });
+
   test("store buffered backlog: hydration pass sees first-yield state, then ONE conflated update", async () => {
     // Array-shaped projection stream, the Repeat-over-createProjection wire
     // shape: first yield is the full snapshot (one row — what the SSR DOM

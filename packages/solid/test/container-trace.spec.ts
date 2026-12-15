@@ -5,7 +5,7 @@
 // PatchOp batches — and materializes into a live local projection: reads
 // are not-ready until the snapshot lands, then a read-only store the
 // batches keep updating, latched when the trace ends.
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { createOwner } from "@solidjs/signals";
 import { createRoot, createRenderEffect, flush, Loading } from "../src/index.js";
 import { enableHydration, sharedConfig } from "../src/index.js";
@@ -176,6 +176,43 @@ describe("materializeContainerTrace", () => {
     expect(reads).toEqual(["Ada"]);
     stream.return(undefined);
   });
+
+  test("an iterable trace reads the snapshot result value once", async () => {
+    const value = vi.fn().mockReturnValueOnce([7]).mockReturnValue([8]);
+    const next = vi.fn().mockResolvedValue({ done: true }).mockResolvedValueOnce({
+      done: false,
+      get value() {
+        return value();
+      }
+    });
+    const iterable = { [Symbol.asyncIterator]: () => ({ next }) };
+    const store: any = materializeContainerTrace({ $tr: iterable, $ta: 1 });
+    await tick();
+    flush();
+    expect(store[0]).toBe(7);
+    expect(value).toHaveBeenCalledTimes(1);
+  });
+
+  test.each(["stream", "iterable"])(
+    "%s preserves holes in the first array snapshot",
+    async kind => {
+      const snapshot = new Array<number | undefined>(3);
+      snapshot[1] = undefined;
+      const stream = makeStream();
+      const { iterable, push } = makeTrace();
+      const source = kind === "stream" ? stream : iterable;
+      if (kind === "stream") stream.next(snapshot);
+      else push(snapshot);
+      const store: any = materializeContainerTrace({ $tr: source, $ta: 1 } as any);
+      if (kind === "iterable") await tick();
+      flush();
+      expect(store.length).toBe(3);
+      expect(Object.keys(store)).toEqual(["1"]);
+      expect(store[1]).toBeUndefined();
+      if (kind === "stream") stream.return();
+      else push(undefined, true);
+    }
+  );
 
   test("stream-shaped trace: array-rooted snapshot seeds an array synchronously", () => {
     const stream = makeStream();

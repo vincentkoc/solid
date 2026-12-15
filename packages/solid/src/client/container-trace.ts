@@ -43,7 +43,7 @@ import * as core from "solid-js";
 // read of that slot from here is an import of the flat main module's binding,
 // and the app bundler keeps the adapter eager for it — on a page that never
 // creates a client store, 2.5 KB minified it has no use for.
-import { hydrateStoreLike } from "./store-hydration.js";
+import { applyArraySnapshot, hydrateStoreLike } from "./store-hydration.js";
 
 // The seams, typed here because the main entry marks them `@internal`
 // and strips them from its declarations — `sharedConfig` is public, listed
@@ -217,8 +217,7 @@ export function materializeContainerTrace(
               // Full authoritative snapshot into a fresh {}/[] seed — pure
               // writes, no draft reads (see the iterable branch below).
               if (Array.isArray(value)) {
-                for (let i = 0; i < value.length; i++) draft[i] = value[i];
-                draft.length = value.length;
+                applyArraySnapshot(draft, value);
               } else {
                 Object.assign(draft, value);
               }
@@ -260,11 +259,11 @@ export function materializeContainerTrace(
                   // writes — no reads of the draft, which is still PENDING
                   // (reading a pending proxy throws NotReadyError, which
                   // would reject this step and error the projection).
-                  if (Array.isArray(res.value)) {
-                    for (let i = 0; i < res.value.length; i++) draft[i] = res.value[i];
-                    draft.length = res.value.length;
+                  const snapshot = res.value;
+                  if (Array.isArray(snapshot)) {
+                    applyArraySnapshot(draft, snapshot);
                   } else {
-                    Object.assign(draft, res.value);
+                    Object.assign(draft, snapshot);
                   }
                 } else {
                   applyPatches(draft, res.value);
