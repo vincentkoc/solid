@@ -40,10 +40,13 @@ export class NotReadyError extends Error {
     // super(). Dev keeps the stack for debuggability; non-V8 engines (no
     // stackTraceLimit) take the plain path.
     const ErrorCtor = Error as unknown as { stackTraceLimit?: number };
-    const limit = ErrorCtor.stackTraceLimit;
-    if (!__DEV__ && limit) ErrorCtor.stackTraceLimit = 0;
+    const descriptor = __DEV__
+      ? undefined
+      : Object.getOwnPropertyDescriptor(ErrorCtor, "stackTraceLimit");
+    const limit = descriptor?.writable && descriptor.value;
+    if (limit) ErrorCtor.stackTraceLimit = 0;
     super();
-    if (!__DEV__ && limit) ErrorCtor.stackTraceLimit = limit;
+    if (limit) ErrorCtor.stackTraceLimit = limit;
     this.source = source;
   }
 }

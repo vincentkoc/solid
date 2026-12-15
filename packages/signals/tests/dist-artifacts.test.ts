@@ -181,6 +181,43 @@ describe("@solidjs/signals artifacts", () => {
     expectDevLive(dev);
   });
 
+  test("a pending memo suspends when the host stack trace limit is read-only", async () => {
+    const { createMemo, createRoot, flush, NotReadyError } = await import("../dist/prod/index.js");
+    const original = Object.getOwnPropertyDescriptor(Error, "stackTraceLimit");
+    let resolve!: (value: number) => void;
+    const pending = new Promise<number>(done => (resolve = done));
+    let read!: () => number;
+    let suspended: unknown;
+    const stop = createRoot((dispose: () => void) => {
+      try {
+        Object.defineProperty(Error, "stackTraceLimit", {
+          value: 10,
+          writable: false,
+          configurable: true
+        });
+        read = createMemo(() => pending);
+        try {
+          read();
+        } catch (error) {
+          suspended = error;
+        }
+      } finally {
+        if (original) Object.defineProperty(Error, "stackTraceLimit", original);
+        else Reflect.deleteProperty(Error, "stackTraceLimit");
+      }
+      return dispose;
+    });
+    try {
+      expect(suspended).toBeInstanceOf(NotReadyError);
+      resolve(7);
+      await Promise.resolve();
+      flush();
+      expect(read()).toBe(7);
+    } finally {
+      stop();
+    }
+  });
+
   test("the three tiers export the same surface", async () => {
     const prod = await import("../dist/prod/index.js");
     const observe = await import("../dist/observe/index.js");
