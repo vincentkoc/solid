@@ -39,6 +39,7 @@ function createHtml() {
   const rawTextElements = new Set(RawTextElements);
   rawTextElements.delete("template");
 
+  const HTML_NS = "http://www.w3.org/1999/xhtml";
   const SVG_NS = "http://www.w3.org/2000/svg";
   const MATHML_NS = "http://www.w3.org/1998/Math/MathML";
   // `ns` is the namespace a static parent puts its children in, as the HTML
@@ -51,8 +52,13 @@ function createHtml() {
         : name === "math"
           ? MATHML_NS
           : ns || (SVGElements.has(name) ? SVG_NS : MathMLElements.has(name) ? MATHML_NS : ns);
-    return ns ? document.createElementNS(ns, name) : document.createElement(name);
+    return ns && ns !== HTML_NS ? document.createElementNS(ns, name) : document.createElement(name);
   };
+
+  const templateContent = (name: string, element: Element) =>
+    name === "template" && element.namespaceURI === HTML_NS
+      ? (element as HTMLTemplateElement).content
+      : undefined;
 
   // Internal: build a tagged JSX tag bound to a component registry.
   const createTaggedJSX = <T extends ComponentRegistry>(components: T): TaggedJSXInstance<T> => {
@@ -152,24 +158,25 @@ function createHtml() {
           }
           return true;
         });
-        const childRoot = node.name === "template" ? (elem as HTMLTemplateElement).content : elem;
-        // An HTML parent, or <foreignObject>, hands its children back to HTML.
+        const html = elem.namespaceURI === HTML_NS;
+        const childRoot = templateContent(node.name, elem) ?? elem;
+        const encoding =
+          node.name === "annotation-xml" && elem.getAttribute("encoding")?.toLowerCase();
         const childNs =
           elem.namespaceURI === SVG_NS
             ? node.name === "foreignObject"
-              ? undefined
+              ? HTML_NS
               : SVG_NS
             : elem.namespaceURI === MATHML_NS
-              ? MATHML_NS
-              : undefined;
-        const childRawText =
-          elem.namespaceURI !== SVG_NS &&
-          elem.namespaceURI !== MATHML_NS &&
-          (node.name === "script" || node.name === "style");
-        const textarea = childNs === undefined && node.name === "textarea";
+              ? encoding === "text/html" || encoding === "application/xhtml+xml"
+                ? HTML_NS
+                : MATHML_NS
+              : ns;
+        const childRawText = html && (node.name === "script" || node.name === "style");
+        const textarea = html && node.name === "textarea";
         const firstText = textarea
           ? "<textarea>"
-          : childNs === undefined && node.name === "pre" && !node.leadingComment
+          : html && node.name === "pre" && !node.leadingComment
             ? "<pre>"
             : "";
         // Title uses textarea's character decoding without dropping an initial LF.
@@ -220,7 +227,7 @@ function createHtml() {
     }
 
     const element = node.template.content.firstChild!.cloneNode(true) as Element;
-    const walker = document.createTreeWalker(element, 129);
+    const walker = document.createTreeWalker(templateContent(node.name, element) ?? element, 129);
 
     const walkNodes = (nodes: ChildNode[], walker: TreeWalker) => {
       const parent = walker.currentNode;
@@ -241,23 +248,14 @@ function createHtml() {
               spread(domNode as Element, props, node.children.length > 0);
             }
             if (node.claim) claimElement(domNode as Element);
-            walkNodes(
-              node.children,
-              node.name === "template"
-                ? document.createTreeWalker((domNode as HTMLTemplateElement).content, 129)
-                : walker
-            );
+            const content = templateContent(node.name, domNode as Element);
+            walkNodes(node.children, content ? document.createTreeWalker(content, 129) : walker);
           }
           walker.currentNode = domNode;
         }
       }
     };
-    walkNodes(
-      node.children,
-      node.name === "template"
-        ? document.createTreeWalker((element as HTMLTemplateElement).content, 129)
-        : walker
-    );
+    walkNodes(node.children, walker);
     return element;
   };
 
