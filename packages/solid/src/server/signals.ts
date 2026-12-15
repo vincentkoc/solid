@@ -2559,13 +2559,26 @@ function pumpIterator<T>(
 // escape: a rejection is swallowed, and so is a synchronous throw — the
 // callers run from `.then` continuations and the tapped iterator's
 // `next`/`return`, where an uncaught throw becomes an unhandled rejection.
-function closeAsyncIterator(iter: any, value?: any) {
+function closeAsyncIterator(
+  iter: any,
+  value?: any,
+  discard?: (returned: PromiseLike<any>) => void
+) {
   try {
     const returned = iter.return?.(value);
-    if (returned && typeof returned.then === "function") {
-      returned.then(undefined, () => {});
-    }
+    if (discard && returned) discard(returned);
+    else if (returned && typeof returned.then === "function") returned.then(undefined, () => {});
   } catch {}
+}
+
+const promiseThen = Promise.prototype.then;
+
+function discardCloseResult(returned: PromiseLike<unknown>): void {
+  const ignore = () => {};
+  const then = returned.then;
+  if (typeof then !== "function") return;
+  const child = Reflect.apply(then, returned, [ignore, ignore]);
+  if (child && then !== promiseThen) Reflect.apply(promiseThen, child, [ignore, ignore]);
 }
 
 function closeIteratorOnce<T>(iter: () => AsyncIterator<T>) {
@@ -3348,18 +3361,26 @@ export function createProjection<T extends object = {}>(
           patches.length = 0;
           const resolved = firstResult;
           firstResult = undefined;
-          firstDone = !!resolved?.done;
-          if (resolved && !firstDone) {
-            const value = resolved.value;
-            if (value !== undefined && value !== draft) replaceState(state, value as T);
+          try {
+            firstDone = !!resolved?.done;
+            if (resolved && !firstDone) {
+              const value = resolved.value;
+              if (value !== undefined && value !== draft) replaceState(state, value as T);
+            }
+            // Lock SSR-visible state at V1: subsequent generator mutations update
+            // `state` (for draft/patch correctness) but reads go through the frozen
+            // copy. With seedLoadingValue the lock already sits at commit #0 — the
+            // seed — so V1 must NOT retarget it (undefined keeps the read target).
+            // Under the frame pump there is no hydration claim to lock for:
+            // reads follow the LIVE state, which every pumped yield advances.
+            markReady(
+              pumps ? state : seedLoading ? undefined : cloneState(state, options?.shallow)
+            );
+          } catch (error) {
+            if (!firstDone)
+              queueMicrotask(() => closeAsyncIterator(iter, undefined, discardCloseResult));
+            throw error;
           }
-          // Lock SSR-visible state at V1: subsequent generator mutations update
-          // `state` (for draft/patch correctness) but reads go through the frozen
-          // copy. With seedLoadingValue the lock already sits at commit #0 — the
-          // seed — so V1 must NOT retarget it (undefined keeps the read target).
-          // Under the frame pump there is no hydration claim to lock for:
-          // reads follow the LIVE state, which every pumped yield advances.
-          markReady(pumps ? state : seedLoading ? undefined : cloneState(state, options?.shallow));
           return undefined;
         },
         markError,
@@ -3384,11 +3405,11 @@ export function createProjection<T extends object = {}>(
       let failure: { reason: unknown } | undefined;
       let pumping: Promise<void> | null = null;
       let consumers = 0;
-      const close = closeIteratorOnce(() => iter);
       const fail = (reason: unknown) => {
         failure = { reason };
         logDone = true;
       };
+      const close = closeIteratorOnce(() => iter);
       const pump = (): Promise<void> => {
         if (pumping) return pumping;
         let wake!: () => void;

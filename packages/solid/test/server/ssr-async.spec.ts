@@ -4221,44 +4221,139 @@ describe("Async Iterable — createProjection", () => {
     }
   });
 
-  test("a rejected replacement closes its source and preserves its original error", async () => {
-    const { getProjectionTrace } = await import("../../src/server/signals.js");
+  test.each(["initial", "continuation"])(
+    "a rejected %s replacement closes its source and preserves its original error",
+    async phase => {
+      const { getProjectionTrace } = await import("../../src/server/signals.js");
+      const { context, serializeLog } = createStreamTrackingContext();
+      sharedConfig.context = context;
+      const failure = new Error("replacement getter");
+      const closed = vi.fn();
+      const [dispose, trace] = createRoot(
+        stop => {
+          const state = createProjection(
+            async function* () {
+              try {
+                if (phase === "continuation") yield { count: 0 };
+                yield {
+                  get count(): number {
+                    throw failure;
+                  }
+                };
+              } finally {
+                closed();
+                throw new Error("cleanup");
+              }
+            },
+            { count: 0 }
+          );
+          return [stop, getProjectionTrace(state)!] as const;
+        },
+        { id: "t" }
+      );
+      try {
+        const first = serializeLog[0].value[Symbol.asyncIterator]();
+        const second = trace.subscribe()[Symbol.asyncIterator]();
+        if (phase === "continuation")
+          for (const reader of [first, second])
+            expect((await reader.next()).value).toEqual({ count: 0 });
+        for (const reader of [first, second]) await expect(reader.next()).rejects.toBe(failure);
+      } finally {
+        dispose();
+      }
+      expect(closed).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  test("initial projection cleanup reads the published failure and discards its return value", async () => {
     const { context, serializeLog } = createStreamTrackingContext();
     sharedConfig.context = context;
-    const failure = new Error("replacement getter");
-    const closed = vi.fn();
-    const [dispose, trace] = createRoot(
-      stop => {
-        const state = createProjection(
-          async function* () {
-            try {
-              yield { count: 0 };
-              yield {
-                get count(): number {
-                  throw failure;
-                }
-              };
-            } finally {
-              closed();
-              throw new Error("cleanup");
-            }
-          },
+    const reason = new Error("first value");
+    const unused = { done: true as const, value: undefined };
+    const returned = Promise.resolve(unused);
+    const then = returned.then.bind(returned);
+    Object.defineProperty(returned, "then", {
+      value(onValue: () => void, onError: (reason: unknown) => void) {
+        return then(onValue, onError).finally(() => {
+          throw new Error("cleanup registration");
+        });
+      }
+    });
+    const inspectReturn = vi.fn();
+    Object.defineProperty(unused, "then", { get: inspectReturn });
+    let seen: unknown;
+    let state!: { count: number };
+    let closes = 0;
+    const close = () => {
+      closes++;
+      try {
+        void state.count;
+      } catch (error) {
+        seen = error;
+      }
+      return returned;
+    };
+    const next = vi.fn().mockResolvedValue({
+      done: false,
+      get value() {
+        throw reason;
+      }
+    });
+    const stop = createRoot(
+      dispose => {
+        state = createProjection(
+          (): AsyncIterable<{ count: number }> => ({
+            [Symbol.asyncIterator]: () => ({ next, return: close })
+          }),
           { count: 0 }
         );
-        return [stop, getProjectionTrace(state)!] as const;
+        return dispose;
       },
       { id: "t" }
     );
     try {
-      const first = serializeLog[0].value[Symbol.asyncIterator]();
-      const second = trace.subscribe()[Symbol.asyncIterator]();
-      for (const reader of [first, second])
-        expect((await reader.next()).value).toEqual({ count: 0 });
-      for (const reader of [first, second]) await expect(reader.next()).rejects.toBe(failure);
+      const reader = serializeLog[0].value[Symbol.asyncIterator]();
+      await expect(reader.next()).rejects.toBe(reason);
+      expect(seen).toBe(reason);
+      expect(closes).toBe(1);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(inspectReturn).not.toHaveBeenCalled();
     } finally {
-      dispose();
+      stop();
     }
-    expect(closed).toHaveBeenCalledTimes(1);
+  });
+
+  test("cancelling a projection reader leaves the cleanup registration child untouched", async () => {
+    const { context, serializeLog } = createStreamTrackingContext();
+    sharedConfig.context = context;
+    class Registration extends Promise<void> {}
+    const child = Registration.resolve();
+    const inspect = vi.spyOn(child, "then");
+    const close = vi.fn().mockReturnValue({ then: () => child });
+    const stop = createRoot(
+      dispose => {
+        createProjection(
+          (): AsyncIterable<{ count: number }> => ({
+            [Symbol.asyncIterator]: () => ({
+              next: async () => ({ done: false, value: { count: 1 } }),
+              return: close
+            })
+          }),
+          { count: 0 }
+        );
+        return dispose;
+      },
+      { id: "t" }
+    );
+    try {
+      const reader = serializeLog[0].value[Symbol.asyncIterator]();
+      expect((await reader.next()).value).toEqual({ count: 1 });
+      await reader.return();
+      expect(close).toHaveBeenCalledTimes(1);
+      expect(inspect).not.toHaveBeenCalled();
+    } finally {
+      stop();
+    }
   });
 
   test("disposing a frame during a failed replacement closes its source once", async () => {
