@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { createEffect, createMemo, createRoot, createSignal, flush } from "../src/index.js";
+import {
+  createEffect,
+  createErrorBoundary,
+  createMemo,
+  createRenderEffect,
+  createRoot,
+  createSignal,
+  flush
+} from "../src/index.js";
 
 /**
  * Two disposal lifecycles (#3024):
@@ -133,6 +141,50 @@ describe("disposed reads: dormant vs dead (#3024)", () => {
     flush();
     expect(doubled()).toBe(2); // frozen at last committed value
     expect(evals).toBe(evalsBefore); // never re-ran in the torn-down tree
+  });
+
+  it("a live boundary cannot retry an errored memo after its owner disposes", () => {
+    const [version, setVersion] = createSignal(0);
+    let runs = 0;
+    const { memo, stop } = createRoot(stop => ({
+      stop,
+      memo: createMemo(() => {
+        runs++;
+        if (version() === 1) throw new Error("failed");
+        return "content";
+      })
+    }));
+    let reset!: () => void;
+    let screen: string | undefined;
+    const dispose = createRoot(dispose => {
+      const view = createErrorBoundary(memo, (_, retry) => {
+        reset = retry;
+        return "fallback";
+      });
+      createRenderEffect(view, value => {
+        screen = value;
+      });
+      return dispose;
+    });
+
+    try {
+      flush();
+      expect(screen).toBe("content");
+      setVersion(1);
+      flush();
+      expect(screen).toBe("fallback");
+      expect(runs).toBe(2);
+      stop();
+      setVersion(2);
+      flush();
+      reset();
+      flush();
+      expect(runs).toBe(2);
+      expect(screen).toBe("fallback");
+    } finally {
+      dispose();
+      stop();
+    }
   });
 
   it("unowned memo stays dormant-reawakenable: reads after release recompute fresh", () => {
