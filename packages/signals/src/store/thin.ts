@@ -60,7 +60,6 @@ import { link, setSlotUnobserved } from "../core/graph.js";
 import { getObserver, getOwner } from "../core/owner.js";
 import { insertIntoHeap } from "../core/heap.js";
 import {
-  dirtyQueue,
   flushTransaction,
   GlobalQueue,
   holdNode,
@@ -1809,7 +1808,7 @@ export function thinSetter<T>(proxy: T, fn: (draft: T) => T | void, guard = true
     heldHit = null;
     if (!(fw._flags & REACTIVE_DIRTY)) {
       fw._flags = (fw._flags & ~REACTIVE_CHECK) | REACTIVE_DIRTY;
-      insertIntoHeap(fw, dirtyQueue);
+      insertIntoHeap(fw);
       schedule();
     }
   }

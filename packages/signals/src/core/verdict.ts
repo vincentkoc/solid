@@ -88,7 +88,6 @@ import { landed, latestOf } from "./truth.js";
 import { deleteFromHeap, enqueueSub } from "./heap.js";
 import {
   blocked,
-  dirtyQueue,
   clock,
   dropFlushTx,
   flushTransaction,
@@ -650,7 +649,7 @@ function keepReaders(el: Computed<any>): void {
     if (d !== null) continue;
     // A mount a probing pass opened attaches at the landing, not now (D-25, S-46).
     if (heldMountUnder(r, null)) continue;
-    deleteFromHeap(r, dirtyQueue);
+    deleteFromHeap(r);
     r._flags &= ~(REACTIVE_DIRTY | REACTIVE_CHECK);
     r._config &= ~CONFIG_HELD;
     queuePendingNode(r);
@@ -802,7 +801,7 @@ const adoptParked = (r: Computed<any>, visit?: number): boolean => {
     if (i < 0) return false;
     armed.splice(i, 1);
     const parked = r._x!._parked!;
-    deleteFromHeap(r, dirtyQueue);
+    deleteFromHeap(r);
     r._flags &= ~(REACTIVE_DIRTY | REACTIVE_CHECK);
     r._x!._parked = undefined;
     releaseFlightTeardown(r);
@@ -905,7 +904,7 @@ function unwake(n: Signal<any>): void {
           isSame(dep, tickBase(dep), dep._pendingValue));
     }
     if (same) {
-      deleteFromHeap(sub, dirtyQueue);
+      deleteFromHeap(sub);
       sub._flags &= ~(REACTIVE_DIRTY | REACTIVE_CHECK);
     }
   }

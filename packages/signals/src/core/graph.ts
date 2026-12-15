@@ -9,7 +9,7 @@ import {
 } from "./constants.js";
 import { deleteFromHeap } from "./heap.js";
 import { disposeChildren, runCleanup } from "./owner.js";
-import { bumpNotifyEpoch, dirtyQueue } from "./scheduler.js";
+import { bumpNotifyEpoch } from "./scheduler.js";
 import type { Computed, Link, Signal } from "./types.js";
 
 /** The store's shared slot-node release handler (store/store.ts installs it
@@ -97,7 +97,7 @@ export let deferredReleases: Computed<any>[] | null = null;
 export const deferReleases = (list: Computed<any>[] | null) => (deferredReleases = list);
 
 export function unobserved(el: Computed<unknown>) {
-  deleteFromHeap(el, dirtyQueue);
+  deleteFromHeap(el);
   clearDeps(el);
   disposeChildren(el, true);
 }
