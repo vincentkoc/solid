@@ -25,6 +25,30 @@ describe("setState with reconcile", () => {
     expect(state.missing).toBeUndefined();
   });
 
+  test.each([
+    [0, -0],
+    [-0, 0]
+  ])("reconciling signed zero updates record fields and array slots", (before, after) => {
+    const [record, setRecord] = createStore({ n: before });
+    const [slots, setSlots] = createStore([before]);
+    const { reciprocal, stop } = createRoot(stop => ({
+      reciprocal: createMemo(() => [1 / record.n, 1 / slots[0]]),
+      stop
+    }));
+    try {
+      flush();
+      expect(reciprocal()).toEqual([1 / before, 1 / before]);
+      setRecord(reconcile({ n: after }, null));
+      setSlots(reconcile([after], null));
+      expect([record.n, slots[0]]).toEqual([before, before]);
+      flush();
+      expect([record.n, slots[0]]).toEqual([after, after]);
+      expect(reciprocal()).toEqual([1 / after, 1 / after]);
+    } finally {
+      stop();
+    }
+  });
+
   test("Reconcile array with nulls", () => {
     const [state, setState] = createStore<Array<string | null>>([null, "a"]);
     expect(state[0]).toBe(null);

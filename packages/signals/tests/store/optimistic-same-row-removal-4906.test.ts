@@ -1,5 +1,6 @@
 import {
   action,
+  reconcile,
   createOptimisticStore,
   createRenderEffect,
   createRoot,
@@ -84,3 +85,44 @@ for (const form of ["seeded list", "derived list", "record", "leaf"] as const)
     await settle();
     expect(screen).toBe(start);
   });
+
+it("reconciling a guessed NaN keeps both actions on its hold (D-33)", async () => {
+  const { store, guess, stop } = createRoot(stop => {
+    const [store, guess] = createOptimisticStore({ n: 0 });
+    createRenderEffect(
+      () => store.n,
+      () => {}
+    );
+    return { store, guess, stop };
+  });
+  const first = Promise.withResolvers<void>();
+  const second = Promise.withResolvers<void>();
+  try {
+    flush();
+    const a = action(function* () {
+      guess(d => {
+        d.n = NaN;
+      });
+      yield first.promise;
+    })();
+    await settle();
+    expect(store.n).toBeNaN();
+    const b = action(function* () {
+      guess(reconcile({ n: NaN }, null));
+      yield second.promise;
+    })();
+    await settle();
+    first.resolve();
+    await a;
+    await settle();
+    expect(store.n).toBeNaN();
+    second.resolve();
+    await b;
+    await settle();
+    expect(store.n).toBe(0);
+  } finally {
+    first.resolve();
+    second.resolve();
+    stop();
+  }
+});

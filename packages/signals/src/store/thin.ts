@@ -2027,7 +2027,7 @@ function reconcileTarget(
       let pv = i < len ? cur : undefined;
       // The same raw at the same slot, its row unmoved by a write: the
       // write would be a no-op and there is nothing below to diff.
-      if (cur === nv && (!isObject(nv) || !map.get(nv)?.w)) continue;
+      if (cur === nv && Object.is(cur, nv) && (!isObject(nv) || !map.get(nv)?.w)) continue;
       // The source last merged into the row at this slot, re-sent and
       // nothing written since: no pairing or diff (`merge`'s identity skip,
       // and the slot keeps its row, so the write is a no-op).
@@ -2109,7 +2109,7 @@ function reconcileTarget(
           new Box({ value: nv, writable: true, enumerable: false, configurable: true })
         );
     } else if (!isObject(nv)) {
-      if (pv !== nv) write(t, key, nv, t._fam === null ? pv : write);
+      if (pv !== nv || !Object.is(pv, nv)) write(t, key, nv, t._fam === null ? pv : write);
     } else if (pv !== nv || map.get(nv)?.w) {
       const m = merge(t, next, map, keyFn, pv === ABSENT ? undefined : pv, nv);
       if (t._fam !== null) write(t, key, m);
