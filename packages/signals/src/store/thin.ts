@@ -194,7 +194,7 @@ interface Target {
   pl: boolean | undefined;
   /** asked once: an array raw's non-index own keys (symbols, named), a
    * record raw's own keys */
-  mk: PropertyKey[] | null;
+  mk: (string | symbol)[] | null;
   /** a plain store's deep() node: bumped by every write to this target */
   dv: Signal<number> | null;
   s: boolean;
@@ -587,25 +587,26 @@ function keysOf(t: Target): (string | symbol)[] {
     // Unwritten, no node off the raw: the raw's keys are the keys.
     if (!t.w && !t.x && t.c === null && t.k === null) return ownOf(t.v);
     const len = valueOf(t, "length");
-    const keys: string[] = [];
+    const keys: (string | symbol)[] = [];
     for (let i = 0; i < len; i++) if (valueOf(t, i) !== ABSENT) keys.push("" + i);
     keys.push("length");
     // Non-index metadata (symbols, named keys) of the array.
     const meta = (k: PropertyKey) => k !== "length" && !isIndex(k);
     for (const k of (t.mk ??= Reflect.ownKeys(t.v).filter(meta)))
-      if (valueOf(t, k) !== ABSENT) keys.push(k as any);
+      if (valueOf(t, k) !== ABSENT) keys.push(k);
+    const at = keys.length;
     if (n !== null)
       for (const k of Reflect.ownKeys(n))
-        if (meta(k) && !hasOwn.call(t.v, k) && peek(n[k as any], t, 2) !== ABSENT)
-          keys.push(k as any);
-    return keys;
+        if (meta(k) && !hasOwn.call(t.v, k) && peek(n[k as any], t, 2) !== ABSENT) keys.push(k);
+    return ordered(keys, at);
   }
   if (t.c !== null) {
     const out = keysOf(t.c[$THIN]).filter(key => valueOf(t, key) !== ABSENT);
+    const at = out.length;
     if (n !== null)
       for (const key of Reflect.ownKeys(n))
-        if (!out.includes(key as any) && valueOf(t, key) !== ABSENT) out.push(key as any);
-    return out;
+        if (!out.includes(key) && valueOf(t, key) !== ABSENT) out.push(key);
+    return ordered(out, at);
   }
   const keys = ownOf(t.v);
   if (n === null || !(t.gone || t.x)) return keys;

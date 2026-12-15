@@ -91,6 +91,39 @@ describe("store key order", () => {
     expect(Reflect.ownKeys(store)).toEqual(["4294967295", meta]);
   });
 
+  it("lists new array metadata before existing symbols", () => {
+    const meta = Symbol("meta");
+    const items = Object.assign(["row"] as string[] & { tag?: number }, { [meta]: true });
+    const [store, set] = createStore({ items });
+    set(draft => {
+      draft.items.tag = 2;
+    });
+    flush();
+
+    expect(Reflect.ownKeys(store.items)).toEqual(["0", "length", "tag", meta]);
+  });
+
+  it("orders keys added by an optimistic view over another store", async () => {
+    const meta = Symbol("meta");
+    const { view, set, dispose } = createRoot(dispose => {
+      const [base] = createStore<{ [meta]: number; tag?: string; 0?: boolean }>({ [meta]: 1 });
+      const [view, set] = createOptimisticStore(base);
+      return { view, set, dispose };
+    });
+    try {
+      await action(function* () {
+        set(draft => {
+          draft.tag = "new";
+          draft[0] = true;
+        });
+        yield Promise.resolve();
+        expect(Reflect.ownKeys(view)).toEqual(["0", "tag", meta]);
+      })();
+    } finally {
+      dispose();
+    }
+  });
+
   it("lists added index keys in ascending order", () => {
     const write = (d: any) => {
       d.byId[3] = "c";
