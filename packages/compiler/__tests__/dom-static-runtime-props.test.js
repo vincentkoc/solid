@@ -161,6 +161,15 @@ describe.each(["babel", "oxc"])("%s", compiler => {
       return { root, dispose };
     }
 
+    test("retains form feeds inside static attributes", async () => {
+      const source = `export const view = () => <main><span title={"left\\fright"} data-end="ok" /></main>`;
+      const runtime = await loadModule(compile(compiler, hydratable, source));
+      const span = runtime.view().querySelector("span");
+      expect(span.getAttribute("title")).toBe("left\fright");
+      expect(span.hasAttribute("right")).toBe(false);
+      expect(span.getAttribute("data-end")).toBe("ok");
+    });
+
     test("a static select value after a sibling selects its option", () => {
       const { root, dispose } = mount("selectValue");
       try {

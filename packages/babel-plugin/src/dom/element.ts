@@ -991,6 +991,7 @@ function transformAttributes(
         char === " " ||
         char === "\t" ||
         char === "\n" ||
+        char === "\f" ||
         char === "\r" ||
         char === "`" ||
         char === "=" ||

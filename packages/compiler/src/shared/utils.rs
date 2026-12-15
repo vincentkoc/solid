@@ -462,7 +462,7 @@ fn can_omit_attribute_quotes(value: &str) -> bool {
         && value.chars().all(|char| {
             !matches!(
                 char,
-                ' ' | '\t' | '\n' | '\r' | '"' | '\'' | '`' | '=' | '<' | '>'
+                ' ' | '\t' | '\n' | '\x0c' | '\r' | '"' | '\'' | '`' | '=' | '<' | '>'
             )
         })
 }
