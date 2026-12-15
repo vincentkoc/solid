@@ -2968,6 +2968,21 @@ export function renderToStream(code, options = {}) {
   let tmp = "";
   let tasks = "";
   let firstFlushed = false;
+  let hasHeldFragments = false;
+  function startStreaming() {
+    firstFlushed = true;
+    if (hasHeldFragments && !dead) {
+      try {
+        for (const entry of registry.values()) {
+          if (dead) break;
+          entry.beforeReveal?.();
+        }
+      } catch (error) {
+        failRootRender(error);
+      }
+    }
+    return !dead;
+  }
   let completed = false;
   let shellCompleted = false;
   let scriptFlushed = false;
@@ -3248,8 +3263,10 @@ export function renderToStream(code, options = {}) {
         if (canBatchStubs && !shellCompleted && !dead)
           (stubBatch ||= new Map()).set(key + "_fr", p);
         else write(key + "_fr", p);
+      } else if (hasHeldFragments) {
+        registry.get(key).beforeReveal = undefined;
       }
-      return (value, error, escaped, failed = !!error) => {
+      const settle = (value, error, escaped, failed = !!error) => {
         if (registry.has(key)) {
           const item = registry.get(key);
           registry.delete(key);
@@ -3349,12 +3366,41 @@ export function renderToStream(code, options = {}) {
         }
         return firstFlushed;
       };
+      if (!revealGroup) return settle;
+      let parked;
+      onCleanup(() => {
+        const entry = registry.get(key);
+        if (!parked || entry?.beforeReveal !== parked) return;
+        parked = undefined;
+        const retire = () => {
+          if (registry.get(key) !== entry || entry.beforeReveal !== retire) return;
+          registry.delete(key);
+          entry.resolve();
+        };
+        entry.beforeReveal = retire;
+        queue(retire);
+      });
+      return (value, error, escaped, failed = !!error) => {
+        const entry = registry.get(key);
+        if (entry && !firstFlushed && value !== undefined && !failed) {
+          hasHeldFragments = true;
+          entry.beforeReveal = parked = () => {
+            parked = undefined;
+            return settle(value, error, escaped, false);
+          };
+          return false;
+        }
+        return settle(value, error, escaped, failed);
+      };
     },
     revealFragments(groupOrKeys) {
       // Group reveal follows fragment registration order so visibility order
       // cannot be changed by resolve timing.
       const keys = resolveRevealKeys(groupOrKeys, true, true);
       if (!keys) return;
+      if (!firstFlushed && hasHeldFragments) {
+        for (const key of keys) registry.get(key)?.beforeReveal?.();
+      }
       sink.reveal(keys, { fallback: false });
     },
     revealFallbacks(groupOrKeys) {
@@ -3772,7 +3818,7 @@ export function renderToStream(code, options = {}) {
           buffer.write(tmp);
           // Shell TTFB is never deferred — flush the handoff synchronously.
           buffer.flush();
-          firstFlushed = true;
+          if (!startStreaming()) return;
           if (completed) {
             dispose();
             writable.end();
@@ -3926,7 +3972,7 @@ export function renderToStream(code, options = {}) {
             buffer.write(tmp);
             // Shell TTFB is never deferred — flush the handoff synchronously.
             buffer.flush();
-            firstFlushed = true;
+            if (!startStreaming()) return;
             if (completed) {
               dispose();
               writable.end();
