@@ -60,7 +60,7 @@ export function from<T>(source: FromSource<T>): AsyncIterable<T> {
       };
       if (owner) runWithOwner(owner as unknown as Owner, () => onCleanup(close));
       return {
-        next: () => (closed ? done() : Promise.resolve(it.next())),
+        next: (...args) => (closed ? done() : Promise.resolve(it.next(...args))),
         return: () => (close(), done())
       };
     }

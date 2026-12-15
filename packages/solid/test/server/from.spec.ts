@@ -53,6 +53,30 @@ afterEach(() => {
   sharedConfig.context = undefined;
 });
 
+test("forwards omitted, undefined, and supplied next arguments to an async iterable", async () => {
+  const calls: unknown[][] = [];
+  const input = { value: 7 };
+  const iterator = from({
+    [Symbol.asyncIterator]() {
+      return {
+        async next(...args: [] | [unknown]) {
+          calls.push(args);
+          return { done: false as const, value: args.length };
+        }
+      };
+    }
+  })[Symbol.asyncIterator]();
+  try {
+    expect((await iterator.next()).value).toBe(0);
+    expect((await iterator.next(undefined)).value).toBe(1);
+    expect((await iterator.next(input)).value).toBe(1);
+    expect(calls).toEqual([[], [undefined], [input]]);
+    expect(calls[2][0]).toBe(input);
+  } finally {
+    await iterator.return?.();
+  }
+});
+
 // The server `from` is the client's stream; the per-ssrSource machinery
 // decides how much of it the server consumes. A subscription is branded live
 // (a standing answer), so the server takes its first value and closes it
