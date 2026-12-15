@@ -768,6 +768,16 @@ function updateRepeat<MappedItem>(this: RepeatData<MappedItem>): any[] {
   return this._mappings;
 }
 
+function repeatIndexSlots(from: number, count: number): Map<number, number> | undefined {
+  const slots = new Map<number, number>();
+  for (let slot = 0; slot < count; slot++) {
+    const index = from + slot;
+    if (slots.has(index)) return undefined;
+    slots.set(index, slot);
+  }
+  return slots;
+}
+
 // Not a per-call closure: V8 drops a dead closure's optimized code at each major GC.
 function updateRepeatRows<MappedItem>(
   this: RepeatData<MappedItem>,
@@ -794,23 +804,37 @@ function updateRepeatRows<MappedItem>(
     }
     return;
   }
+  const mappings: MappedItem[] = new Array(newLen);
+  const nodes: Root[] = new Array(newLen);
   const to = from + newLen;
   const prevTo = this._offset + this._len;
   // Retained overlap [keepStart, keepEnd) in global indexes; empty when the
   // windows are disjoint or when coming from empty/fallback.
   const keepStart = Math.max(from, this._offset);
   const keepEnd = Math.min(to, prevTo);
+  // Fractional windows can share some rounded indexes even when their offsets differ by less than a slot.
+  const compareSlots =
+    this._len > 0 && (!Number.isInteger(from) || !Number.isInteger(this._offset));
+  const oldSlots = compareSlots ? repeatIndexSlots(this._offset, this._len) : undefined;
+  const nextSlots = oldSlots && repeatIndexSlots(from, newLen);
 
-  const mappings: MappedItem[] = new Array(newLen);
-  const nodes: Root[] = new Array(newLen);
-  for (let i = keepStart; i < keepEnd; i++) {
-    nodes[i - from] = this._nodes[i - this._offset];
-    mappings[i - from] = this._mappings[i - this._offset];
+  if (nextSlots) {
+    for (const [index, slot] of nextSlots) {
+      const old = oldSlots!.get(index);
+      if (old === undefined) continue;
+      nodes[slot] = this._nodes[old];
+      mappings[slot] = this._mappings[old];
+    }
+  } else {
+    for (let i = keepStart; i < keepEnd; i++) {
+      nodes[i - from] = this._nodes[i - this._offset];
+      mappings[i - from] = this._mappings[i - this._offset];
+    }
   }
   try {
     for (let slot = 0; slot < newLen; slot++) {
       const index = from + slot;
-      if (index >= keepStart && index < keepEnd) continue;
+      if (nextSlots ? oldSlots!.has(index) : index >= keepStart && index < keepEnd) continue;
       mappings[slot] = runWithOwner<MappedItem>((nodes[slot] = createOwner()), () =>
         this._map(index)
       )!;
@@ -818,7 +842,8 @@ function updateRepeatRows<MappedItem>(
   } catch (err) {
     for (let slot = 0; slot < newLen; slot++) {
       const index = from + slot;
-      if (index < keepStart || index >= keepEnd) nodes[slot]?.dispose();
+      if (nextSlots ? !oldSlots!.has(index) : index < keepStart || index >= keepEnd)
+        nodes[slot]?.dispose();
     }
     throw err;
   }
@@ -828,7 +853,8 @@ function updateRepeatRows<MappedItem>(
   else
     for (let slot = 0; slot < this._len; slot++) {
       const index = this._offset + slot;
-      if (index < from || index >= to) this._nodes[slot].dispose();
+      if (nextSlots ? !nextSlots.has(index) : index < from || index >= to)
+        this._nodes[slot].dispose();
     }
   this._mappings = mappings;
   this._nodes = nodes;

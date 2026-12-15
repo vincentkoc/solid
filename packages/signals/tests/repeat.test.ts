@@ -221,6 +221,61 @@ it("maps each slot once when consecutive large indexes round to the same number"
   expect([...retired].sort()).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
 });
 
+it("reuses only shared indexes when fractional windows intersect", () => {
+  const [from, setFrom] = createSignal(0);
+  const cleaned: number[] = [];
+  const { view, dispose } = createRoot(dispose => ({
+    dispose,
+    view: repeat(
+      () => 2,
+      index => {
+        onCleanup(() => cleaned.push(index));
+        return { index };
+      },
+      { from }
+    )
+  }));
+
+  expect(view().map(row => row.index)).toEqual([0, 1]);
+  setFrom(0.5);
+  flush();
+  const half = view();
+  expect(half.map(row => row.index)).toEqual([0.5, 1.5]);
+  expect(cleaned).toEqual([0, 1]);
+  setFrom(1.5);
+  flush();
+  expect(view()[0]).toBe(half[1]);
+  expect(view().map(row => row.index)).toEqual([1.5, 2.5]);
+  expect(cleaned).toEqual([0, 1, 0.5]);
+  dispose();
+  expect([...cleaned].sort((a, b) => a - b)).toEqual([0, 0.5, 1, 1.5, 2.5]);
+});
+
+it("retains an equal numeric index when adjacent fractional offsets round differently", () => {
+  const [from, setFrom] = createSignal(0.3);
+  const retired: number[] = [];
+  const { view, dispose } = createRoot(dispose => ({
+    dispose,
+    view: repeat(
+      () => 2,
+      index => {
+        onCleanup(() => retired.push(index));
+        return { index };
+      },
+      { from }
+    )
+  }));
+  const [first, second] = view();
+  setFrom(0.1 + 0.2);
+  flush();
+  expect(view()[0]).not.toBe(first);
+  expect(view()[0].index).toBe(0.1 + 0.2);
+  expect(view()[1]).toBe(second);
+  expect(retired).toEqual([0.3]);
+  dispose();
+  expect([...retired].sort((a, b) => a - b)).toEqual([0.3, 0.1 + 0.2, 1.3]);
+});
+
 it("disposes the rows that leave the window when `from` advances from a non-zero offset", () => {
   const cleanups: number[] = [];
   const [from, setFrom] = createSignal(1);
