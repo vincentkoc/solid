@@ -9,7 +9,7 @@
  * to the host's insertNode and crashed.
  */
 import { describe, expect, it } from "vitest";
-import { createMemo, createRoot, flatten } from "../src/index.js";
+import { createMemo, createRoot, flatten, NotReadyError } from "../src/index.js";
 
 const OPTS = { skipNonRendered: true, doNotUnwrap: true };
 
@@ -37,6 +37,70 @@ describe("#3133: flatten needsUnwrap under doNotUnwrap", () => {
     expect(Array.isArray(out)).toBe(true);
     expect(out).toEqual(["a", "b", "c"]);
   });
+});
+
+it("resolves deeply nested fragments without exhausting the call stack", () => {
+  let tree: any[] = [() => "leaf"];
+  for (let i = 0; i < 100000; i++) tree = [tree];
+  expect(flatten(tree)).toEqual(["leaf"]);
+  expect(flatten(tree, OPTS)()).toEqual(["leaf"]);
+});
+
+it("propagates an exception from the root array's length unchanged", () => {
+  const { proxy, revoke } = Proxy.revocable({}, {});
+  revoke();
+  const tree = new Proxy([], {
+    get() {
+      throw proxy;
+    }
+  });
+  let caught;
+  try {
+    flatten(tree);
+  } catch (e) {
+    caught = e;
+  }
+  expect(caught === proxy).toBe(true);
+});
+
+it("visits siblings after a nested array's length suspends", () => {
+  const first = new NotReadyError({});
+  const last = new NotReadyError({});
+  const touched: string[] = [];
+  const nested = new Proxy([], {
+    get(target, key, receiver) {
+      if (key === "length") throw first;
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  const sibling = () => {
+    touched.push("sibling");
+    throw last;
+  };
+  let caught;
+  let tree: any[] = [nested, [sibling]];
+  for (let i = 0; i < 100; i++) tree = [tree];
+  try {
+    flatten(tree);
+  } catch (e) {
+    caught = e;
+  }
+  expect(caught).toBe(last);
+  expect(touched).toEqual(["sibling"]);
+});
+
+it("revisits a shared fragment and an ancestor returned once by a getter", () => {
+  let reads = 0;
+  const child: any[] = [];
+  Object.defineProperty(child, 0, {
+    get() {
+      return ++reads === 1 ? child : reads;
+    }
+  });
+  expect(flatten([child, child])).toEqual([2, 3]);
+  const cycle: any[] = [];
+  cycle.push(cycle);
+  expect(() => flatten(cycle)).toThrow(RangeError);
 });
 
 it("uses the same child rules at the root and in nested arrays", () => {

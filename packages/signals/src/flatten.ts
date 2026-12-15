@@ -43,38 +43,81 @@ export function flatten(
   return children;
 }
 
+type FlattenOptions = { skipNonRendered?: boolean; doNotUnwrap?: boolean };
+
+function appendChild(child: any, results: any[], options?: FlattenOptions): any[] | boolean {
+  if (isChildAccessor(child)) {
+    if (options?.doNotUnwrap) {
+      results.push(child);
+      return true;
+    }
+    do {
+      child = child();
+    } while (isChildAccessor(child));
+  }
+  if (Array.isArray(child)) return child;
+  if (!options?.skipNonRendered || !isNonRendered(child)) results.push(child);
+  return false;
+}
+
 function flattenArray(
-  children: Array<any>,
-  results: any[] = [],
-  options?: { skipNonRendered?: boolean; doNotUnwrap?: boolean }
+  children: any[],
+  results: any[],
+  options?: FlattenOptions,
+  depth = 0
 ): boolean {
+  if (depth === 16) return flattenDeep(children, results, options);
   let notReady: NotReadyError | null = null;
   let needsUnwrap = false;
   for (let i = 0; i < children.length; i++) {
     try {
-      let child = children[i];
-      if (isChildAccessor(child)) {
-        if (options?.doNotUnwrap) {
-          results.push(child);
-          needsUnwrap = true;
-          continue;
-        }
-        do {
-          child = child();
-        } while (isChildAccessor(child));
+      const part = appendChild(children[i], results, options);
+      if (part) {
+        needsUnwrap =
+          part === true || flattenArray(part, results, options, depth + 1) || needsUnwrap;
       }
-      if (Array.isArray(child)) {
-        // OR, don't overwrite: an accessor already pushed under doNotUnwrap
-        // still needs the resolving wrapper even when a later sibling
-        // fragment contains no functions (#3133).
-        needsUnwrap = flattenArray(child, results, options) || needsUnwrap;
-      } else if (options?.skipNonRendered && isNonRendered(child)) {
-        // skip
-      } else results.push(child);
     } catch (e) {
       if (!isNotReadyError(e)) throw e;
       notReady = e;
     }
+  }
+  if (notReady) throw notReady;
+  return needsUnwrap;
+}
+
+function flattenDeep(children: any[], results: any[], options?: FlattenOptions): boolean {
+  const parents: [any[], number][] = [];
+  let i = 0;
+  let notReady: NotReadyError | null = null;
+  let needsUnwrap = false;
+  for (;;) {
+    let readingLength = true;
+    try {
+      if (i < children.length) {
+        readingLength = false;
+        const part = appendChild(children[i++], results, options);
+        if (part === true) needsUnwrap = true;
+        else if (part !== false) {
+          // Bound heap frames so endlessly generated arrays still exhaust the native stack.
+          if (part === children || parents.length === 64) {
+            const deferred = flattenDeep(part, results, options);
+            needsUnwrap ||= deferred;
+          } else {
+            parents.push([children, i]);
+            children = part;
+            i = 0;
+          }
+        }
+        continue;
+      }
+    } catch (e) {
+      if ((readingLength && !parents.length) || !isNotReadyError(e)) throw e;
+      notReady = e;
+      if (!readingLength) continue;
+    }
+    const parent = parents.pop();
+    if (!parent) break;
+    [children, i] = parent;
   }
   if (notReady) throw notReady;
   return needsUnwrap;
