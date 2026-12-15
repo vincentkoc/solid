@@ -275,6 +275,23 @@ describe("callback prop wrap", () => {
     expect(node.textContent).toBe(text);
   });
 
+  test.each([a => h("span", a), (a, b) => h("span", a + b), (a, b, c) => h("span", a + b + c)])(
+    "invokes a render callback with its own apply property (%#)",
+    callback => {
+      Object.defineProperty(callback, "apply", {
+        get() {
+          throw new Error("unexpected apply lookup");
+        }
+      });
+      const Label = props => {
+        const node = props.callback("a", "b", "c");
+        expect(node).toBeInstanceOf(HTMLSpanElement);
+        return node;
+      };
+      expect(mount(() => h(Label, { callback })).textContent).toBe("abc".slice(0, callback.length));
+    }
+  );
+
   test("is idempotent across nested components (passing through doesn't re-wrap)", () => {
     // The wrap exists only to materialize tagged thunks at the
     // boundary; threading a wrapped callback through more layers must
