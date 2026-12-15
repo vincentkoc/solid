@@ -29,8 +29,7 @@ import {
   disposalDepth,
   resetDisposalDepth,
   runWithOwner,
-  setSignal as writeSignal,
-  untrack
+  setSignal as writeSignal
 } from "./core.js";
 import {
   CONFIG_OVERRIDE,
@@ -1538,29 +1537,15 @@ export function clearThrownRead(el: Computed<any>): void {
   thrownReads.delete(el);
 }
 
-/** Flight shape, as `handleAsync` probes it (untracked: a store proxy's
- * `then` is a read). */
-function isFlight(result: unknown): result is object {
-  if (typeof result !== "object" || result === null) return false;
-  return untrack(
-    () => !!(result as any)[Symbol.asyncIterator] || typeof (result as any).then === "function"
-  );
-}
-
-/** `el`'s `_fn` returned `result`. A throw still recorded against the pass
- * was caught inside the body — unless `result` is the flight the body
- * became (an `async` function's rejected promise where a sync body would
- * have thrown): then the flight's settle judges it (`caughtReadFlightSettled`).
- * Called before `handleAsync` sees the result: a pending flight throws
- * NotReady out of it, and the verdict must already be pinned to the flight. */
-export function checkCaughtRead(el: Computed<any>, result: unknown): void {
+/** A pending flight can suspend before returning here. Its settlement judges
+ * the unpinned record (D-42). */
+export function checkCaughtRead(el: Computed<any>, flight: object | null | undefined): void {
   const thrown = thrownReads.get(el);
-  if (thrown === undefined) return;
-  if (thrown.flight === undefined && isFlight(result)) {
-    thrown.flight = result;
+  if (thrown === undefined || thrown.flight !== undefined) return;
+  if (flight != null) {
+    thrown.flight = flight;
     return;
   }
-  if (thrown.flight !== undefined) return;
   thrownReads.delete(el);
   reportCaughtRead(el, thrown);
 }

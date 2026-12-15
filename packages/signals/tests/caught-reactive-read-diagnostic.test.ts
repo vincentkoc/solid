@@ -391,6 +391,43 @@ describe("CAUGHT_REACTIVE_READ (dev): a caught reactive read that completed", ()
   });
 
   describe("(g) a body that became a flight is judged at the flight's settle", () => {
+    it("judges a caught read when the stream yields without probing its method again", async () => {
+      const stop = captureWarnings();
+      const screens: number[] = [];
+      let gets = 0;
+      const stream = {
+        get [Symbol.asyncIterator]() {
+          if (++gets > 1) throw new Error("iterator method read again");
+          return async function* () {
+            yield 17;
+          };
+        }
+      };
+      const dispose = createRoot(d => {
+        const pendingData = createMemo(() => pending<number>());
+        const guarded = createMemo(
+          () => {
+            try {
+              return pendingData();
+            } catch {
+              return stream;
+            }
+          },
+          { name: "guarded" }
+        );
+        createRenderEffect(guarded, value => void screens.push(value));
+        return d;
+      });
+      try {
+        await settle();
+        expect(screens).toEqual([17]);
+        expect(gets).toBe(1);
+        expect(stop().map(event => event.ownerName)).toEqual(["guarded"]);
+      } finally {
+        dispose();
+      }
+    });
+
     it("an async memo reading a pending source before its first await does not warn: the rejection is the throw continuing", async () => {
       const stop = captureWarnings();
       let dispose!: () => void;

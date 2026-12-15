@@ -577,9 +577,6 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       const fnResult = el._fn(value);
       const isAsyncResult = typeof fnResult === "object" && fnResult !== null;
       const selfRegistered = el._x?._inFlight !== prevInFlight;
-      // Dev: a body that returned after a read threw into it caught the throw,
-      // unless it returned the flight the throw became (D-42).
-      if (__DEV__) checkCaughtRead(el, selfRegistered ? el._x!._inFlight : fnResult);
       value = selfRegistered || !isAsyncResult ? fnResult : handleAsync(el, fnResult);
       if (!selfRegistered && !isAsyncResult) {
         if (el._x !== null) {
@@ -589,6 +586,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
         // A sync return is the first real answer.
         el._loading = false;
       }
+      if (__DEV__) checkCaughtRead(el, el._x?._inFlight);
     }
     // No `_x` means no status to clear. Lane work served the committed value of a
     // flight in the air keeps its pending, so a boundary keeps its fallback
