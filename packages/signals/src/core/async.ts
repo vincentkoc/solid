@@ -532,12 +532,23 @@ export function handleAsync<T>(
     return false;
   };
 
+  // Whether a live drain landed synchronously; null when none ran.
+  let liveLanded: boolean | null = null;
+
   // Consume an AsyncIterable as this flight's values. Live (called inside the
   // read): a sync first yield is stashed for the caller. Deferred (a thenable
   // resolved to an iterable later): every step writes through `asyncWrite`
-  // and close registers on `owner`. Returns whether a sync answer landed.
-  const consumeIterator = (source: AsyncIterable<T>, owner?: Owner): boolean => {
-    const it = source[Symbol.asyncIterator]();
+  // and close registers on `owner`. Returns whether the value is a stream.
+  const flattenIfIterable = (
+    source: any,
+    owner?: Owner,
+    method = typeof source === "object" &&
+      source !== null &&
+      untrack(() => source[Symbol.asyncIterator])
+  ): boolean => {
+    if (!method) return false;
+    syncValue = undefined as T;
+    const it: AsyncIterator<T> = Reflect.apply(method, source, []);
     let hadValue = false;
     let completed = false;
     let initialRead = !owner;
@@ -629,25 +640,7 @@ export function handleAsync<T>(
     const immediatelyDone = iterate();
     // Later calls run from `asyncWrite`, where a rethrow would be unhandled.
     initialRead = false;
-    return hadValue || immediatelyDone;
-  };
-
-  // Whether a live drain landed synchronously; null when none ran.
-  let liveLanded: boolean | null = null;
-
-  // A thenable that resolves to an AsyncIterable is consumed as the stream.
-  // One level: A+ `then` already collapses nested thenables.
-  const flattenIfIterable = (value: any, owner?: Owner): boolean => {
-    let innerIterator: any = false;
-    if (typeof value === "object" && value !== null) {
-      untrack(() => {
-        innerIterator = value[Symbol.asyncIterator];
-      });
-    }
-    if (!innerIterator) return false;
-    syncValue = undefined as T;
-    const landed = consumeIterator(value as AsyncIterable<T>, owner);
-    if (!owner) liveLanded = landed;
+    if (!owner) liveLanded = hadValue || immediatelyDone;
     return true;
   };
 
@@ -702,7 +695,7 @@ export function handleAsync<T>(
     }
   }
 
-  if (iterator) flattenIfIterable(result);
+  if (iterator) flattenIfIterable(result, undefined, iterator);
 
   if (liveLanded !== null) {
     if (!liveLanded) {

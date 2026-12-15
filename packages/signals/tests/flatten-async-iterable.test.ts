@@ -457,3 +457,41 @@ describe("refresh over an iterable-backed memo (supersession)", () => {
     dispose();
   });
 });
+
+it.each(["direct", "sync thenable", "promise"] as const)(
+  "acquires the %s stream method once and calls it on the iterable",
+  async path => {
+    const stream = controlledIterable<number>();
+    let gets = 0;
+    const iterable: AsyncIterable<number> = {
+      get [Symbol.asyncIterator]() {
+        if (++gets !== 1) throw new Error("iterator method read again");
+        return function (this: AsyncIterable<number>) {
+          expect(this).toBe(iterable);
+          return stream.iterable[Symbol.asyncIterator]();
+        };
+      }
+    };
+    const values: number[] = [];
+    const dispose = createRoot(stop => {
+      const memo = createMemo<number>(() => {
+        if (path === "direct") return iterable;
+        const nested = path === "promise" ? Promise.resolve(iterable) : syncThenable(iterable);
+        return nested as unknown as PromiseLike<number>;
+      });
+      createRenderEffect(memo, value => void values.push(value));
+      return stop;
+    });
+    try {
+      flush();
+      stream.yield(17);
+      await tick();
+      flush();
+      expect(values).toEqual([17]);
+      expect(gets).toBe(1);
+    } finally {
+      dispose();
+    }
+    expect(stream.returnCalls).toBe(1);
+  }
+);
