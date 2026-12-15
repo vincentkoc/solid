@@ -808,23 +808,28 @@ function updateRepeatRows<MappedItem>(
     mappings[i - from] = this._mappings[i - this._offset];
   }
   try {
-    for (let i = from; i < to; i++) {
-      if (i >= keepStart && i < keepEnd) continue;
-      mappings[i - from] = runWithOwner<MappedItem>((nodes[i - from] = createOwner()), () =>
-        this._map(i)
+    for (let slot = 0; slot < newLen; slot++) {
+      const index = from + slot;
+      if (index >= keepStart && index < keepEnd) continue;
+      mappings[slot] = runWithOwner<MappedItem>((nodes[slot] = createOwner()), () =>
+        this._map(index)
       )!;
     }
   } catch (err) {
-    for (let i = from; i < to; i++)
-      if ((i < keepStart || i >= keepEnd) && nodes[i - from]) nodes[i - from].dispose();
+    for (let slot = 0; slot < newLen; slot++) {
+      const index = from + slot;
+      if (index < keepStart || index >= keepEnd) nodes[slot]?.dispose();
+    }
     throw err;
   }
 
   // commit: dispose the previous fallback or the rows leaving the window
   if (this._len === 0) this._nodes[0]?.dispose();
   else
-    for (let i = this._offset; i < prevTo; i++)
-      if (i < from || i >= to) this._nodes[i - this._offset].dispose();
+    for (let slot = 0; slot < this._len; slot++) {
+      const index = this._offset + slot;
+      if (index < from || index >= to) this._nodes[slot].dispose();
+    }
   this._mappings = mappings;
   this._nodes = nodes;
   this._offset = from;

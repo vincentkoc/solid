@@ -184,6 +184,43 @@ it("should compute map when key by index", () => {
   expect(computed).toHaveBeenCalledTimes(4);
 });
 
+it("maps each slot once when consecutive large indexes round to the same number", () => {
+  const start = Number.MAX_SAFE_INTEGER;
+  const [from, setFrom] = createSignal(start);
+  const [count, setCount] = createSignal(2);
+  const calls: number[] = [];
+  const retired: number[] = [];
+  const { view, dispose } = createRoot(dispose => ({
+    dispose,
+    view: repeat(
+      count,
+      index => {
+        const id = calls.length;
+        calls.push(index);
+        onCleanup(() => retired.push(id));
+        return id;
+      },
+      { from }
+    )
+  }));
+
+  expect(view()).toEqual([0, 1]);
+  expect(calls).toEqual([start, start + 1]);
+  setCount(0);
+  flush();
+  expect(view()).toEqual([]);
+  setCount(3);
+  flush();
+  expect(view()).toEqual([2, 3, 4]);
+  expect(calls.slice(2)).toEqual([start, start + 1, start + 2]);
+  setFrom(0);
+  flush();
+  expect(view()).toEqual([5, 6, 7]);
+  expect(retired).toEqual([1, 0, 2, 3, 4]);
+  dispose();
+  expect([...retired].sort()).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+});
+
 it("disposes the rows that leave the window when `from` advances from a non-zero offset", () => {
   const cleanups: number[] = [];
   const [from, setFrom] = createSignal(1);
