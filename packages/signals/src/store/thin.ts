@@ -1893,8 +1893,8 @@ function merge(
 }
 function nextArraySlot(next: any[], i: number, shallow = false): any {
   const present = i in next;
-  if (shallow) rawThin(next[i]);
   const value = next[i];
+  if (shallow) rawThin(value);
   return present || value !== undefined ? value : ABSENT;
 }
 
@@ -1928,7 +1928,11 @@ function reconcileTarget(
       write(t, "length", next.length);
     } else {
       for (const key of keysOf(t)) if (!hasOwn.call(next, key)) write(t, key, ABSENT);
-      for (const key of ownOf(next)) (rawThin(next[key]), write(t, key, next[key]));
+      for (const key of ownOf(next)) {
+        const value = next[key];
+        rawThin(value);
+        write(t, key, value);
+      }
     }
     return;
   }

@@ -1037,6 +1037,25 @@ describe("adoption after a draft write in the same batch (#3296)", () => {
   });
 });
 
+test.each(["array", "record"] as const)("reads each shallow %s replacement value once", shape => {
+  const initial = shape === "array" ? [0] : { 0: 0 };
+  const incoming = shape === "array" ? [0] : { 0: 0 };
+  const [store, setStore] = createStore(initial, { shallow: true });
+  let reads = 0;
+  Object.defineProperty(incoming, 0, {
+    enumerable: true,
+    get() {
+      if (++reads > 1) throw new Error("read the replacement twice");
+      return 1;
+    }
+  });
+
+  setStore(reconcile(incoming, null));
+  flush();
+  expect(store[0]).toBe(1);
+  expect(reads).toBe(1);
+});
+
 test.each([false, true])("checks slot presence before reading a getter (shallow=%s)", shallow => {
   const [rows, setRows] = createStore<(number | undefined)[]>([1, 2, 3], { shallow });
   const next = new Array<number | undefined>(3);
