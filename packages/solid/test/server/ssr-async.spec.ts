@@ -6242,6 +6242,40 @@ describe("Promise-of-AsyncIterable flattening", () => {
       expect(stream.openCalls).toBe(1);
     });
 
+    test.each([false, true])(
+      "handles a seat leaving during iterator acquisition (other seat: %s)",
+      async other => {
+        let seat: AsyncIterator<string>;
+        let closes = 0;
+        let pulls = 0;
+        const source: AsyncIterable<string> = {
+          [Symbol.asyncIterator]() {
+            void seat.return!();
+            return {
+              async next() {
+                pulls++;
+                return { done: false, value: "value" };
+              },
+              async return() {
+                closes++;
+                return { done: true, value: undefined };
+              }
+            };
+          }
+        };
+        seat = shareAsyncIterable(source)[Symbol.asyncIterator]();
+        const second = other ? shareAsyncIterable(source)[Symbol.asyncIterator]() : undefined;
+        expect((await seat.next()).done).toBe(true);
+        if (second) {
+          expect(await second.next()).toEqual({ done: false, value: "value" });
+          expect(closes).toBe(0);
+          await second.return!();
+        }
+        expect(pulls).toBe(other ? 1 : 0);
+        expect(closes).toBe(1);
+      }
+    );
+
     test("a seat is reserved when handed out, before it is pulled", async () => {
       const stream = controlledStream<string>();
       const reader = shareAsyncIterable(stream.iterable)[Symbol.asyncIterator]();

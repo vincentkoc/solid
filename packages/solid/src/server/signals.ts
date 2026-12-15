@@ -934,7 +934,13 @@ function createSharedSource(source: AsyncIterable<any>): SharedSource {
   const pull = () => {
     if (!step) {
       try {
-        if (!iter) iter = source[Symbol.asyncIterator]();
+        if (!iter) {
+          iter = source[Symbol.asyncIterator]();
+          if (done) {
+            closeAsyncIterator(iter);
+            return Promise.resolve();
+          }
+        }
         step = Promise.resolve(iter.next()).then(
           r => settle(r),
           error => settle(undefined, { error })
