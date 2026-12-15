@@ -124,6 +124,69 @@ describe("store key order", () => {
     }
   });
 
+  it("enumerates a chained array's current metadata alongside its own keys", async () => {
+    const meta = Symbol("meta");
+    const items = Object.assign(["row"] as string[] & { tag?: string }, { [meta]: 1 });
+    const [base, setBase] = createStore({ items });
+    const { view, set, dispose } = createRoot(dispose => {
+      const [view, set] = createOptimisticStore(base);
+      return { view, set, dispose };
+    });
+    try {
+      expect(Reflect.ownKeys(view.items)).toEqual(["0", "length", meta]);
+      setBase(draft => {
+        draft.items.tag = "base";
+      });
+      flush();
+      expect(Reflect.ownKeys(view.items)).toEqual(["0", "length", "tag", meta]);
+      await action(function* () {
+        set(draft => {
+          draft.items.tag = "guess";
+        });
+        yield Promise.resolve();
+        expect(Reflect.ownKeys(view.items)).toEqual(["0", "length", "tag", meta]);
+        expect(view.items.tag).toBe("guess");
+      })();
+    } finally {
+      dispose();
+    }
+  });
+
+  it("enumerates a chained array's metadata without reading covered base rows", async () => {
+    let reads = 0;
+    const items = Object.assign(["row"], { tag: "base" });
+    Object.defineProperty(items, "0", {
+      configurable: true,
+      enumerable: true,
+      get() {
+        reads++;
+        return "row";
+      }
+    });
+    const [base, setBase] = createStore({ items });
+    const { view, set, dispose } = createRoot(dispose => {
+      const [view, set] = createOptimisticStore(base);
+      return { view, set, dispose };
+    });
+    try {
+      setBase(draft => {
+        draft.items.tag = "changed";
+      });
+      flush();
+      await action(function* () {
+        set(draft => {
+          draft.items[0] = "guess";
+        });
+        yield Promise.resolve();
+        reads = 0;
+        expect(Reflect.ownKeys(view.items)).toEqual(["0", "length", "tag"]);
+        expect(reads).toBe(0);
+      })();
+    } finally {
+      dispose();
+    }
+  });
+
   it("lists added index keys in ascending order", () => {
     const write = (d: any) => {
       d.byId[3] = "c";

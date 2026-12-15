@@ -581,24 +581,38 @@ function valueOf(t: Target, key: PropertyKey, mode = 0): any {
   const v = node !== undefined ? peek(node, t, mode) : seed(t, key);
   return v === DELEGATE ? innerValue(t, key) : v;
 }
-function keysOf(t: Target): (string | symbol)[] {
+type OwnKey = string | symbol;
+
+function arrayMetadata(t: Target): OwnKey[] {
+  const meta = (k: OwnKey) => k !== "length" && !isIndex(k);
+  const base: OwnKey[] =
+    t.c === null ? (t.mk ??= Reflect.ownKeys(t.v).filter(meta)) : arrayMetadata(t.c[$THIN]);
+  const n = t.n;
+  if (n === null) return base;
+  const keys = base.filter(k => n[k] === undefined || peek(n[k], t, 2) !== ABSENT);
+  const at = keys.length;
+  const inherited = t.c !== null && new Set(base);
+  for (const k of Reflect.ownKeys(n))
+    if (
+      meta(k) &&
+      !(inherited ? inherited.has(k) : hasOwn.call(t.v, k)) &&
+      valueOf(t, k, 2) !== ABSENT
+    )
+      keys.push(k);
+  return ordered(keys, at);
+}
+
+function keysOf(t: Target): OwnKey[] {
   const n = t.n;
   if (t.r) {
     // Unwritten, no node off the raw: the raw's keys are the keys.
     if (!t.w && !t.x && t.c === null && t.k === null) return ownOf(t.v);
     const len = valueOf(t, "length");
-    const keys: (string | symbol)[] = [];
+    const keys: OwnKey[] = [];
     for (let i = 0; i < len; i++) if (valueOf(t, i) !== ABSENT) keys.push("" + i);
     keys.push("length");
-    // Non-index metadata (symbols, named keys) of the array.
-    const meta = (k: PropertyKey) => k !== "length" && !isIndex(k);
-    for (const k of (t.mk ??= Reflect.ownKeys(t.v).filter(meta)))
-      if (valueOf(t, k) !== ABSENT) keys.push(k);
-    const at = keys.length;
-    if (n !== null)
-      for (const k of Reflect.ownKeys(n))
-        if (meta(k) && !hasOwn.call(t.v, k) && peek(n[k as any], t, 2) !== ABSENT) keys.push(k);
-    return ordered(keys, at);
+    for (const k of arrayMetadata(t)) keys.push(k);
+    return keys;
   }
   if (t.c !== null) {
     const out = keysOf(t.c[$THIN]).filter(key => valueOf(t, key) !== ABSENT);
