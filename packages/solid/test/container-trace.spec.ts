@@ -5,7 +5,10 @@
 // PatchOp batches — and materializes into a live local projection: reads
 // are not-ready until the snapshot lands, then a read-only store the
 // batches keep updating, latched when the trace ends.
+import { Session } from "node:inspector/promises";
+import { setImmediate } from "node:timers/promises";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { createStream } from "seroval";
 import { createOwner } from "@solidjs/signals";
 import { createRoot, createRenderEffect, flush, Loading } from "../src/index.js";
 import { enableHydration, sharedConfig } from "../src/index.js";
@@ -59,6 +62,18 @@ function makeTrace() {
 }
 
 const tick = () => new Promise(r => setTimeout(r, 0));
+
+async function collectGarbage() {
+  await setImmediate();
+  const inspector = new Session();
+  inspector.connect();
+  try {
+    await inspector.post("HeapProfiler.collectGarbage");
+    await inspector.post("HeapProfiler.collectGarbage");
+  } finally {
+    inspector.disconnect();
+  }
+}
 
 describe("materializeContainerTrace", () => {
   test("suspends until the snapshot, then live through patch batches", async () => {
@@ -196,6 +211,27 @@ describe("materializeContainerTrace", () => {
     expect(store.name).toBe("Grace");
   });
 
+  test("a live materialized store releases each applied stream batch", async () => {
+    const { store, refs } = (() => {
+      const stream = createStream();
+      const snapshot = { count: 0 };
+      stream.next(snapshot);
+      const store = materializeContainerTrace({ $tr: stream } as any) as { count: number };
+      const refs: WeakRef<object>[] = [new WeakRef(snapshot)];
+      for (let i = 1; i <= 4; i++) {
+        const batch = [[["count"], i]];
+        refs.push(new WeakRef(batch));
+        stream.next(batch);
+        flush();
+      }
+      return { store, refs };
+    })();
+
+    await collectGarbage();
+    expect(store.count).toBe(4);
+    expect(refs.map(ref => ref.deref())).toEqual(Array(5).fill(undefined));
+  });
+
   test("stream-shaped trace: nothing buffered suspends until the snapshot lands", async () => {
     const stream = makeStream();
     const store: any = materializeContainerTrace({ $tr: stream, $ta: 0 } as any);
@@ -218,12 +254,15 @@ describe("materializeContainerTrace", () => {
 
   test("an iterable trace reads the snapshot result value once", async () => {
     const value = vi.fn().mockReturnValueOnce([7]).mockReturnValue([8]);
-    const next = vi.fn().mockResolvedValue({ done: true }).mockResolvedValueOnce({
-      done: false,
-      get value() {
-        return value();
-      }
-    });
+    const next = vi
+      .fn()
+      .mockResolvedValue({ done: true })
+      .mockResolvedValueOnce({
+        done: false,
+        get value() {
+          return value();
+        }
+      });
     const iterable = { [Symbol.asyncIterator]: () => ({ next }) };
     const store: any = materializeContainerTrace({ $tr: iterable, $ta: 1 });
     await tick();
@@ -428,6 +467,32 @@ describe("materializeContainerTrace — the parked backlog", () => {
     stream.next([[["name"], "Grace"]]);
     flush();
     expect(store.name).toBe("Grace");
+  });
+
+  test("a claim retains only the batches still waiting for hydration", async () => {
+    enableHydration();
+    (globalThis as any)._$HY = { events: [], completed: new WeakSet(), r: {} };
+    sharedConfig.hydrating = true;
+    const { store, snapshotRef, batchRef } = (() => {
+      const stream = createStream();
+      const snapshot = { count: 0 };
+      const batch = [[["count"], 1]];
+      stream.next(snapshot);
+      stream.next(batch);
+      const store = materializeContainerTrace({ $tr: stream } as any, true) as { count: number };
+      return { store, snapshotRef: new WeakRef(snapshot), batchRef: new WeakRef(batch) };
+    })();
+
+    expect(store.count).toBe(0);
+    await collectGarbage();
+    expect(snapshotRef.deref()).toBeUndefined();
+    expect(batchRef.deref()).toBeDefined();
+    sharedConfig.hydrating = false;
+    flush();
+    expect(store.count).toBe(1);
+    await collectGarbage();
+    expect(batchRef.deref()).toBeUndefined();
+    expect(store.count).toBe(1);
   });
 
   test("a failure in the backlog applies in order, after the parked patches", async () => {

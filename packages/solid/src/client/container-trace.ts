@@ -161,81 +161,11 @@ export function materializeContainerTrace(
     (src.__SEROVAL_STREAM__ === true ||
       (typeof src.on === "function" && typeof src[Symbol.asyncIterator] !== "function"))
   ) {
-    const queue: any[] = [];
-    let failed: { error: any } | undefined;
-    let cursor = 0;
-    let first = true;
-    // How far into the queue a compute may apply: everything, except a
-    // claim's replayed backlog beyond the snapshot, parked until hydration
-    // ends (see above).
-    let limit = Infinity;
     // Everything lives under the root (see the block comment below):
     // materialization runs at arg-read inside a reader's render scope, and
     // a version signal owned by that reader would be disposed by its
     // re-render while the memoized store lives on.
-    return detachedRoot(() => {
-      // A boundary's cleanup can end hydration, and bump this (dev: `ownedWrite`).
-      const [version, setVersion] = coreSignal(0, { ownedWrite: true });
-      // Subscribe before creating the projection: the buffered replay runs
-      // synchronously inside on(), filling the queue the first compute
-      // drains. Replayed values must NOT bump the version — the replay can
-      // run inside an owned render scope where reactive writes are illegal,
-      // and the projection doesn't exist yet to need waking. Only live
-      // emissions (stream callbacks on later tasks) bump.
-      let live = false;
-      const bump = () => live && setVersion(n => n + 1);
-      src.on({
-        next(value: any) {
-          queue.push(value);
-          bump();
-        },
-        // The trace ended: the last applied state latches (same contract as
-        // the iterable path's `done`).
-        return() {},
-        throw(error: any) {
-          failed = { error };
-          bump();
-        }
-      });
-      live = true;
-      // The park (see above): decided here, because the projection's first
-      // compute runs at creation. Released at hydration end with a version
-      // bump, so the compute drains the backlog as one ordinary update.
-      if (claiming && queue.length > 1) {
-        limit = 1;
-        afterHydration(() => {
-          limit = Infinity;
-          bump();
-        });
-      }
-      return createProjection(
-        (draft: any) => {
-          version();
-          while (cursor < queue.length && cursor < limit) {
-            const value = queue[cursor++];
-            if (first) {
-              first = false;
-              // Full authoritative snapshot into a fresh {}/[] seed — pure
-              // writes, no draft reads (see the iterable branch below).
-              if (Array.isArray(value)) {
-                applyArraySnapshot(draft, value);
-              } else {
-                Object.assign(draft, value);
-              }
-            } else {
-              applyPatches(draft, value);
-            }
-          }
-          // In order: after everything queued before it has applied.
-          if (failed && cursor === queue.length) throw failed.error;
-          // Nothing buffered yet (revival raced ahead of the record's data
-          // script): pending until the snapshot lands, marked on the
-          // projection's own node — the version bump reruns this compute.
-          if (first) throw new NotReadyError(getOwner());
-        },
-        (marker.$ta ? [] : {}) as any
-      );
-    })!;
+    return detachedRoot(() => materializeStream(src, marker, claiming));
   }
   // A root, not a bare null owner: the projection's async machinery routes
   // its pending/error states through the owner's queue, and with no owner
@@ -278,4 +208,81 @@ export function materializeContainerTrace(
       (marker.$ta ? [] : {}) as any
     )
   )!;
+}
+
+function materializeStream(src: any, marker: { $ta?: number }, claiming?: boolean): Store<any> {
+  const queue: any[] = [];
+  let failed: { error: any } | undefined;
+  let cursor = 0;
+  let first = true;
+  // How far into the queue a compute may apply: everything, except a
+  // claim's replayed backlog beyond the snapshot, parked until hydration
+  // ends (see above).
+  let limit = Infinity;
+  // A boundary's cleanup can end hydration, and bump this (dev: `ownedWrite`).
+  const [version, setVersion] = coreSignal(0, { ownedWrite: true });
+  // Subscribe before creating the projection: the buffered replay runs
+  // synchronously inside on(), filling the queue the first compute
+  // drains. Replayed values must NOT bump the version — the replay can
+  // run inside an owned render scope where reactive writes are illegal,
+  // and the projection doesn't exist yet to need waking. Only live
+  // emissions (stream callbacks on later tasks) bump.
+  let live = false;
+  const bump = () => live && setVersion(n => n + 1);
+  src.on({
+    next(value: any) {
+      queue.push(value);
+      bump();
+    },
+    // The trace ended: the last applied state latches (same contract as
+    // the iterable path's `done`).
+    return() {},
+    throw(error: any) {
+      failed = { error };
+      bump();
+    }
+  });
+  live = true;
+  // The park (see above): decided here, because the projection's first
+  // compute runs at creation. Released at hydration end with a version
+  // bump, so the compute drains the backlog as one ordinary update.
+  if (claiming && queue.length > 1) {
+    limit = 1;
+    afterHydration(() => {
+      limit = Infinity;
+      bump();
+    });
+  }
+  return createProjection(
+    (draft: any) => {
+      version();
+      while (cursor < queue.length && cursor < limit) {
+        const value = queue[cursor];
+        queue[cursor++] = undefined;
+        if (cursor === queue.length) {
+          queue.length = 0;
+          cursor = 0;
+        }
+        if (first) {
+          first = false;
+          // Full authoritative snapshot into a fresh {}/[] seed — pure
+          // writes, no draft reads (see the iterable branch below).
+          if (Array.isArray(value)) {
+            applyArraySnapshot(draft, value);
+          } else {
+            Object.assign(draft, value);
+          }
+        } else {
+          applyPatches(draft, value);
+        }
+      }
+      // In order: after everything queued before it has applied.
+      if (failed && cursor === queue.length) throw failed.error;
+      // Nothing buffered yet (revival raced ahead of the record's data
+      // script): pending until the snapshot lands, marked on the
+      // projection's own node — the version bump reruns this compute.
+      if (first) throw new NotReadyError(getOwner());
+    },
+    (marker.$ta ? [] : {}) as any
+  );
 }
