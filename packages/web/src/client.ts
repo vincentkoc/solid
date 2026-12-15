@@ -3224,10 +3224,23 @@ function eventHandler(e, container, state) {
       configurable: true,
       value
     });
-  const handleNode = () => {
+  let path,
+    index = 0;
+  if (resumeNode) {
+    // If the inner root handled its own node, resume above it.
+    if (resumeNode === e.target) node = parentOf(resumeNode);
+    if (node === owner) node = undefined;
+  } else if (e.composedPath) {
+    path = e.composedPath();
+    if (path.length) define("target", path[0]);
+    else path = undefined;
+  }
+
+  while (path ? index < path.length : node) {
+    if (path) node = path[index++];
     const handler = node[key];
     if (handler && !node.disabled) {
-      // currentTarget as data: V8 can retain a per-event getter in the event type's shape
+      // A per-event getter can be retained in the event type's shape.
       define("currentTarget", node);
       const data = node[`${key}Data`];
       data !== undefined
@@ -3235,42 +3248,20 @@ function eventHandler(e, container, state) {
         : typeof handler === "function"
           ? handler.call(node, e)
           : handler.handleEvent(e);
-      if (e.cancelBubble) return;
+      if (e.cancelBubble) break;
     }
     const host = shadowHost(node);
     host && !host._$host && node.contains(e.target) && define("target", host);
-    return true;
-  };
-  // The walk ends at the owner, the boundary of event delegation.
-  const atOwner = () => node === owner || node.parentNode === owner;
-  const walkUpTree = () => {
-    while (node && handleNode() && !atOwner()) node = parentOf(node);
-  };
 
-  if (resumeNode) {
-    // If the boundary was the target, the inner walk already fired it.
-    // Resume above it so boundary handlers do not run twice.
-    if (resumeNode === e.target) node = parentOf(resumeNode);
-    if (node && node !== owner) walkUpTree();
-  } else if (e.composedPath) {
-    const path = e.composedPath();
-    if (path.length) {
-      define("target", path[0]);
-      for (let i = 0; i < path.length; i++) {
-        node = path[i];
-        if (!handleNode()) break;
-        if (node._$host) {
-          node = node._$host;
-          // bubble up from portal mount instead of composedPath
-          walkUpTree();
-          break;
-        }
-        if (atOwner()) break; // don't bubble above root of event delegation
-      }
-    } else walkUpTree();
+    if (path && node._$host) {
+      // A portal bubbles through its mount host even at the physical root.
+      node = node._$host;
+      path = undefined;
+    } else {
+      if (node === owner || node.parentNode === owner) break;
+      if (!path) node = parentOf(node);
+    }
   }
-  // fallback for browsers that don't support composedPath
-  else walkUpTree();
   // Later native listeners (document, window, outer roots) see the real getters.
   delete e.target;
   delete e.currentTarget;

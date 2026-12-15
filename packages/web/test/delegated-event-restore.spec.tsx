@@ -103,6 +103,38 @@ describe("delegated dispatch restores the native Event", () => {
     root.remove();
   });
 
+  test("dispatch uses the remaining composed path after a handler shortens it", () => {
+    const root = document.body.appendChild(document.createElement("div"));
+    const path: EventTarget[] = [];
+    const calls: EventTarget[] = [];
+    let button!: HTMLButtonElement;
+    const dispose = render(
+      () => (
+        <div onClick={e => calls.push(e.currentTarget)}>
+          <button
+            ref={button}
+            onClick={e => {
+              calls.push(e.currentTarget);
+              path.length = 1;
+            }}
+          />
+        </div>
+      ),
+      root
+    );
+    try {
+      path.push(button, button.parentNode!, root);
+      const event = new MouseEvent("click", { bubbles: true });
+      event.composedPath = () => path;
+      button.dispatchEvent(event);
+      expect(calls).toEqual([button]);
+      expect(Object.hasOwn(event, "currentTarget")).toBe(false);
+    } finally {
+      dispose();
+      root.remove();
+    }
+  });
+
   test("nested roots each run once per dispatch of the same Event object", () => {
     const outerRoot = document.createElement("div");
     document.body.appendChild(outerRoot);
