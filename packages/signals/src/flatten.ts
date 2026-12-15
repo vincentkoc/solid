@@ -5,6 +5,14 @@ import { isNotReadyError, type NotReadyError } from "./core/error.js";
 // through — not a boundary feature. Moved verbatim so the boundary carve
 // measures boundaries alone.
 
+function isChildAccessor(value: unknown): value is () => any {
+  return typeof value === "function" && !value.length;
+}
+
+function isNonRendered(value: unknown): boolean {
+  return value == null || typeof value === "boolean" || value === "";
+}
+
 /**
  * Resolves nested accessors and arrays in a children tree to their rendered
  * values. See the `children()` helper in solid-js for the memoized form.
@@ -13,17 +21,13 @@ export function flatten(
   children: any,
   options?: { skipNonRendered?: boolean; doNotUnwrap?: boolean }
 ): any {
-  if (typeof children === "function" && !children.length) {
+  if (isChildAccessor(children)) {
     if (options?.doNotUnwrap) return children;
     do {
       children = children();
-    } while (typeof children === "function" && !children.length);
+    } while (isChildAccessor(children));
   }
-  if (
-    options?.skipNonRendered &&
-    (children == null || children === true || children === false || children === "")
-  )
-    return;
+  if (options?.skipNonRendered && isNonRendered(children)) return;
 
   if (Array.isArray(children)) {
     let results: any[] = [];
@@ -49,7 +53,7 @@ function flattenArray(
   for (let i = 0; i < children.length; i++) {
     try {
       let child = children[i];
-      if (typeof child === "function" && !child.length) {
+      if (isChildAccessor(child)) {
         if (options?.doNotUnwrap) {
           results.push(child);
           needsUnwrap = true;
@@ -57,17 +61,14 @@ function flattenArray(
         }
         do {
           child = child();
-        } while (typeof child === "function" && !child.length);
+        } while (isChildAccessor(child));
       }
       if (Array.isArray(child)) {
         // OR, don't overwrite: an accessor already pushed under doNotUnwrap
         // still needs the resolving wrapper even when a later sibling
         // fragment contains no functions (#3133).
         needsUnwrap = flattenArray(child, results, options) || needsUnwrap;
-      } else if (
-        options?.skipNonRendered &&
-        (child == null || child === true || child === false || child === "")
-      ) {
+      } else if (options?.skipNonRendered && isNonRendered(child)) {
         // skip
       } else results.push(child);
     } catch (e) {
