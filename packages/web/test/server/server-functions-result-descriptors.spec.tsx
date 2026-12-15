@@ -60,6 +60,92 @@ async function decode(response: Response) {
   return deserializeStream(response);
 }
 
+test.each(["scalar", "nested"] as const)(
+  "materializes a result array's %s getter once",
+  async kind => {
+    let reads = 0;
+    const id = "descriptors-array-" + kind;
+    const result = Object.defineProperty([], 0, {
+      enumerable: true,
+      get() {
+        const n = ++reads;
+        return kind === "scalar" ? n : { n };
+      }
+    });
+    registerServerFunction(id, () => result);
+    const response = await handleServerFunctionRequest(scriptedPost(id));
+    expect(response.status).toBe(200);
+    expect(await decode(response)).toEqual([kind === "scalar" ? 1 : { n: 1 }]);
+    expect(reads).toBe(1);
+  }
+);
+
+test.each(["freeze", "seal", "preventExtensions"] as const)(
+  "a materialized array retains its holes, aliases, cycle and %s flag",
+  async lock => {
+    const shared = { value: 1 };
+    const array = new Array(4);
+    Object.defineProperty(array, 0, { get: () => shared });
+    array[2] = shared;
+    array[3] = array;
+    Object[lock](array);
+    const id = "descriptors-array-cycle-" + lock;
+    registerServerFunction(id, () => array);
+    const response = await handleServerFunctionRequest(scriptedPost(id));
+    expect(response.status).toBe(200);
+    const result = (await decode(response)) as unknown[];
+    expect(1 in result).toBe(false);
+    expect(result[0]).toBe(result[2]);
+    expect(result[3]).toBe(result);
+    expect(Object.isFrozen(result)).toBe(Object.isFrozen(array));
+    expect(Object.isSealed(result)).toBe(Object.isSealed(array));
+    expect(Object.isExtensible(result)).toBe(false);
+  }
+);
+
+test.each(["get", "has", "getOwnPropertyDescriptor", "length", "isExtensible"] as const)(
+  "sanitizes a deferred array's %s failure",
+  async trap => {
+    const failure = Object.assign(new Error("array fixture detail"), { extra: 7 });
+    const raw = Object.defineProperty([], 0, {
+      get() {
+        if (trap === "get") throw failure;
+        return 1;
+      }
+    });
+    const array = new Proxy(raw, {
+      get(target, key, receiver) {
+        if (trap === "length" && key === "length") throw failure;
+        return Reflect.get(target, key, receiver);
+      },
+      has(target, key) {
+        if (trap === "has" && key === "0") throw failure;
+        return Reflect.has(target, key);
+      },
+      getOwnPropertyDescriptor(target, key) {
+        if (trap === "getOwnPropertyDescriptor" && key === "0") throw failure;
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      },
+      isExtensible(target) {
+        if (trap === "isExtensible") throw failure;
+        return Reflect.isExtensible(target);
+      }
+    });
+    const id = "descriptors-deferred-array-" + trap;
+    registerServerFunction(id, () => ({ later: Promise.resolve(array) }));
+    const response = await handleServerFunctionRequest(scriptedPost(id));
+    expect(response.status).toBe(200);
+    const { later } = (await decode(response)) as { later: Promise<unknown> };
+    const error = await later.then(
+      () => undefined,
+      reason => reason
+    );
+    expect(error).toBeInstanceOf(Error);
+    expect(error.message).toBe("Internal Server Error");
+    expect(error).not.toHaveProperty("extra");
+  }
+);
+
 describe("a frozen result is not a failed call (#3196)", () => {
   // Every row is a container whose walk REWRITES at least one slot — a
   // channel the guard wraps, or an accessor it materializes — on the codec

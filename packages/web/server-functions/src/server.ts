@@ -2801,7 +2801,23 @@ export function guardFailures(value, state) {
     while (top.i < items.length) {
       const i = top.i;
       let original;
-      if (top.kind === OBJECT) {
+      if (top.kind === ARRAY) {
+        if (top.accessorRead !== i) {
+          try {
+            if (!(i in top.value)) {
+              top.i++;
+              continue;
+            }
+            const d = Object.getOwnPropertyDescriptor(top.value, i);
+            if (!d || !Object.hasOwn(d, "value")) top.changed = true;
+            top.accessorValue = top.value[i];
+          } catch (error) {
+            throw wireServerFunctionError(error, "channel");
+          }
+          top.accessorRead = i;
+        }
+        original = top.accessorValue;
+      } else if (top.kind === OBJECT) {
         const descriptor = top.descriptors[items[i]];
         if ("value" in descriptor) {
           original = descriptor.value;
@@ -2852,10 +2868,13 @@ export function guardFailures(value, state) {
         }
       }
       if (top.kind === ARRAY) {
-        if (guarded !== original) {
-          top.next[i] = guarded;
-          top.changed = true;
-        }
+        Object.defineProperty(top.next, i, {
+          value: guarded,
+          writable: true,
+          enumerable: true,
+          configurable: true
+        });
+        if (guarded !== original) top.changed = true;
       } else if (top.kind === MAP) {
         if ((i & 1) === 0) top.pendingKey = guarded;
         else top.next.set(top.pendingKey, guarded);
@@ -2884,6 +2903,17 @@ export function guardFailures(value, state) {
     }
     stack.pop();
     const out = keepGuarded(top.value, top.next, top.changed, state);
+    if (top.kind === ARRAY && out === top.next) {
+      try {
+        if (!Object.isExtensible(top.value)) {
+          if (Object.isFrozen(top.value)) Object.freeze(out);
+          else if (Object.isSealed(top.value)) Object.seal(out);
+          else Object.preventExtensions(out);
+        }
+      } catch (error) {
+        throw wireServerFunctionError(error, "channel");
+      }
+    }
     if (stack.length === 0) return out;
     delivered = out;
   }
@@ -3074,9 +3104,13 @@ function enterGuard(value, state) {
   }
 
   if (Array.isArray(value)) {
-    const next = value.slice();
-    state.seen.set(value, next);
-    return new Frame(ARRAY, value, next, value, null);
+    try {
+      const next = new Array(value.length);
+      state.seen.set(value, next);
+      return new Frame(ARRAY, value, next, next, null);
+    } catch (error) {
+      throw wireServerFunctionError(error, "channel");
+    }
   }
 
   if (value instanceof Map) {
