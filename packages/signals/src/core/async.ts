@@ -1,5 +1,6 @@
 import {
   isFunction,
+  isObject,
   CONFIG_ASYNC,
   CONFIG_AUTO_DISPOSE,
   CONFIG_FRAME,
@@ -351,9 +352,7 @@ export function settlePendingSource(el: Computed<any>, source: Computed<any> = e
 }
 
 export function isThenable<T>(value: T | PromiseLike<T>): value is PromiseLike<T> {
-  return (
-    value != null && typeof value === "object" && isFunction((value as { then?: unknown }).then)
-  );
+  return isObject(value) && isFunction((value as { then?: unknown }).then);
 }
 
 export function releaseFlightTeardown(el: Computed<any>): void {
@@ -435,7 +434,7 @@ export function handleAsync<T>(
 ): T {
   let iterator: any = false;
   let thenable = false;
-  if (typeof result === "object" && result !== null) {
+  if (isObject(result)) {
     untrack(() => {
       iterator = (result as any)[Symbol.asyncIterator];
       thenable = !iterator && isThenable(result as T | PromiseLike<T>);
@@ -580,9 +579,7 @@ export function handleAsync<T>(
   const flattenIfIterable = (
     source: any,
     owner?: Owner,
-    method = typeof source === "object" &&
-      source !== null &&
-      untrack(() => source[Symbol.asyncIterator])
+    method = isObject(source) && untrack(() => source[Symbol.asyncIterator])
   ): boolean => {
     if (!method) return false;
     syncValue = undefined as T;
