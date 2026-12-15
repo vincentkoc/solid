@@ -18,6 +18,7 @@ import { afterEach, describe, expect, test } from "vitest";
 import {
   action,
   createEffect,
+  createErrorBoundary,
   createMemo,
   createRenderEffect,
   createRoot,
@@ -38,7 +39,7 @@ const tick = async () => {
 };
 
 describe("isPending whose thunk throws, in the pass a second write re-runs", () => {
-  async function run(throws: boolean) {
+  async function run(throws: boolean, rejectCurrent = false) {
     const log: string[] = [];
     const asks: string[] = [];
     const gates: Record<string, (v: string) => void> = {};
@@ -53,13 +54,15 @@ describe("isPending whose thunk throws, in the pass a second write re-runs", () 
         const k = `${v}|${p}`;
         if (!v.startsWith("/slow")) return k;
         asks.push(k);
-        return new Promise<string>(r => (gates[k] = r));
+        return new Promise<string>((resolve, reject) => {
+          gates[k] = value =>
+            rejectCurrent && v === "/slow2" ? reject(new Error("query")) : resolve(value);
+        });
       });
-      createRenderEffect(
-        data,
-        v => void log.push(`data: ${v}`),
-        e => void log.push(`error: ${(e as Error).message}`)
-      );
+      createErrorBoundary(
+        () => createRenderEffect(data, v => void log.push(`data: ${v}`)),
+        error => void log.push(`error: ${(error() as Error).message}`)
+      )();
       createRenderEffect(source, v => void log.push(`src: ${v}`));
       return dispose;
     });
@@ -76,6 +79,11 @@ describe("isPending whose thunk throws, in the pass a second write re-runs", () 
     dispose();
     return { log, asks };
   }
+
+  test("the current query's rejection reaches the error observer", async () => {
+    const { log } = await run(false, true);
+    expect(log).toContain("error: query");
+  });
 
   test("the thunk's error is swallowed: the same screens and requests as without it", async () => {
     const plain = await run(false);
