@@ -161,6 +161,16 @@ describe("S-ref — the pending read is the table's", () => {
     await expect(late).rejects.toBe(reason);
   });
 
+  test.each([false, 0, "", null])(
+    "closing with %j preserves the rejection reason",
+    async reason => {
+      const table = createJSONDataTable();
+      const read = table.resolve<Promise<unknown>>({ $ref: "missing" });
+      table.close(reason);
+      await expect(read).rejects.toBe(reason);
+    }
+  );
+
   // Arm (b): L1 through the production shared host. The record names a key
   // the response never delivers; the html mounts the occurrence, which
   // WAITS (a fresh mount pends on `record.pending`, not into its covering

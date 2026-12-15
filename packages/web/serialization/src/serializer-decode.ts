@@ -584,7 +584,13 @@ export function createJSONDataTable(options) {
     },
     close(error) {
       for (const [key, w] of waits)
-        settle(w, 2, error || new Error(`Stream ended without delivering {$ref: "${key}"}`));
+        settle(
+          w,
+          2,
+          error === undefined
+            ? new Error(`Stream ended without delivering {$ref: "${key}"}`)
+            : error
+        );
       waits.clear();
     }
   };
