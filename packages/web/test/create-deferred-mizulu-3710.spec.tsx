@@ -2,7 +2,7 @@
  * @jsxImportSource @solidjs/web
  * @vitest-environment jsdom
  */
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { createDeferred, createMemo, createSignal, flush, Loading } from "solid-js";
 import { render } from "@solidjs/web";
 
@@ -58,19 +58,27 @@ const text = (root: HTMLElement) =>
     .map(id => root.querySelector("#" + id)?.textContent ?? "-")
     .join(" | ")}] ${root.querySelector("button")!.textContent}`;
 
-test("the button never waits on m1's flight; the holes of the flight hold as stale readers; m1 lands with the input it was asked with", async () => {
+test("the button never waits on m1's flight; the holes of the flight hold as stale readers; m1 lands with the input it was asked with", async ({
+  onTestFinished
+}) => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
   const log: string[] = [];
   const App = makeApp(log);
   const root = document.createElement("div");
   document.body.appendChild(root);
+  onTestFinished(() => root.remove());
   const dispose = render(() => <App />, root);
+  onTestFinished(dispose);
   flush();
   const click = () => {
     root.querySelector("button")!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     flush();
   };
   expect(text(root)).toBe("loading [- | - | -] Count: 0");
-  await sleep(150); // d1(0), then m1(0), land
+  await vi.advanceTimersByTimeAsync(150); // d1(0), then m1(0), land
   flush();
   expect(text(root)).toBe("[signal 0 | deferred 0 | m1 0] Count: 0");
 
@@ -79,7 +87,7 @@ test("the button never waits on m1's flight; the holes of the flight hold as sta
   expect(text(root)).toBe("[signal 1 | deferred 0 | m1 0] Count: 1");
 
   // d1(1) lands -> m1 re-runs and holds the frame; the landing is staged with it.
-  await sleep(80);
+  await vi.advanceTimersByTimeAsync(80);
   flush();
   expect(text(root)).toBe("[signal 1 | deferred 0 | m1 0] Count: 1");
   expect(log.at(-1)).toBe("m1:exec");
@@ -93,13 +101,13 @@ test("the button never waits on m1's flight; the holes of the flight hold as sta
 
   // m1(2) lands: the hold reveals the landing it staged; the stale readers
   // catch up on it.
-  await sleep(80);
+  await vi.advanceTimersByTimeAsync(80);
   flush();
   expect(text(root)).toBe("[signal 3 | deferred 2 | m1 2] Count: 3");
 
   // d1(3)=6 lands -> m1 asks 6 -> lands. m1 ran for 0, 2 and 6: once per
   // landed input, nothing against a stale one, no landing dropped.
-  await sleep(300);
+  await vi.advanceTimersByTimeAsync(300);
   flush();
   expect(text(root)).toBe("[signal 3 | deferred 6 | m1 6] Count: 3");
   expect(log.filter(l => l === "m1:exec").length).toBe(4); // mount + 3 landings (0, 2, 6)
@@ -108,5 +116,4 @@ test("the button never waits on m1's flight; the holes of the flight hold as sta
     "m1:done(2)",
     "m1:done(6)"
   ]);
-  dispose();
 });
