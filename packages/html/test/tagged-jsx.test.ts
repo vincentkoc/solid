@@ -923,6 +923,34 @@ describe("Tagged JSX Integration Tests", () => {
         dispose();
       }));
 
+    it("uses HTML children at MathML text integration points except for glyphs and alignment marks", () =>
+      createRoot(dispose => {
+        const view = () =>
+          html`<math>
+            <mi><button>i</button></mi><mo><button>o</button></mo> <mn><button>n</button></mn
+            ><ms><button>s</button></ms>
+            <mtext
+              ><button>t</button><mglyph></mglyph><malignmark></malignmark>
+              <section><mglyph></mglyph></section>
+              <svg><g></g></svg> </mtext
+            ><mrow><button>foreign</button></mrow>
+          </math>` as Element;
+        for (const math of [view(), view()]) {
+          const buttons = [...math.querySelectorAll("button")];
+          expect(buttons.slice(0, 5).every(button => button instanceof HTMLButtonElement)).toBe(
+            true
+          );
+          expect(buttons[5].namespaceURI).toBe(math.namespaceURI);
+          for (const name of ["mglyph", "malignmark"])
+            expect(math.querySelector(`mtext > ${name}`)!.namespaceURI).toBe(math.namespaceURI);
+          expect(math.querySelector("section mglyph")!.namespaceURI).toBe(
+            "http://www.w3.org/1999/xhtml"
+          );
+          expect(math.querySelector("svg g")!.namespaceURI).toBe("http://www.w3.org/2000/svg");
+        }
+        dispose();
+      }));
+
     it("handles mathml elements", () =>
       createRoot(dispose => {
         const Frac = () =>

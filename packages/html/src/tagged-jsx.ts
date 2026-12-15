@@ -39,6 +39,7 @@ function createHtml() {
   const rawTextElements = new Set(RawTextElements);
   rawTextElements.delete("template");
 
+  const mathTextElements = new Set(["mi", "mo", "mn", "ms", "mtext"]);
   const HTML_NS = "http://www.w3.org/1999/xhtml";
   const SVG_NS = "http://www.w3.org/2000/svg";
   const MATHML_NS = "http://www.w3.org/1998/Math/MathML";
@@ -160,6 +161,7 @@ function createHtml() {
         });
         const html = elem.namespaceURI === HTML_NS;
         const childRoot = templateContent(elem) ?? elem;
+        const mathText = elem.namespaceURI === MATHML_NS && mathTextElements.has(node.name);
         const encoding =
           node.name === "annotation-xml" && elem.getAttribute("encoding")?.toLowerCase();
         const childNs =
@@ -168,7 +170,7 @@ function createHtml() {
               ? HTML_NS
               : SVG_NS
             : elem.namespaceURI === MATHML_NS
-              ? encoding === "text/html" || encoding === "application/xhtml+xml"
+              ? mathText || encoding === "text/html" || encoding === "application/xhtml+xml"
                 ? HTML_NS
                 : MATHML_NS
               : ns;
@@ -182,9 +184,18 @@ function createHtml() {
         // Title uses textarea's character decoding without dropping an initial LF.
         const laterText = textarea ? "<title>" : "";
         childRoot.append(
-          ...node.children.map((child, index) =>
-            buildNodes(child, childNs, childRawText, index === 0 ? firstText : laterText)
-          )
+          ...node.children.map((child, index) => {
+            const mathChild =
+              mathText &&
+              child.type === ELEMENT_NODE &&
+              (child.name === "mglyph" || child.name === "malignmark");
+            return buildNodes(
+              child,
+              mathChild ? MATHML_NS : childNs,
+              childRawText,
+              index === 0 ? firstText : laterText
+            );
+          })
         );
 
         return elem;
