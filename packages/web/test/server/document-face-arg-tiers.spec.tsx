@@ -54,6 +54,44 @@ function visible(html: string): string {
 }
 
 describe("document face × arg tiers (t=0)", () => {
+  test.each(["__proto__", "constructor", "toString"])(
+    "passes own %s arguments to inline fills without changing their prototype",
+    async key => {
+      const ServerComp = (props: any) => (
+        <section>
+          {props.row({ [key]: "text" })}
+          {props.row({ [key]: { value: "data" } })}
+          {props.row({ [key]: <i>region</i> })}
+        </section>
+      );
+      const Inline = frameTransformDirectResult(ServerComp, { id: "own-slot" }) as any;
+      const seen: boolean[][] = [];
+      const html = await collect(
+        () =>
+          Inline({
+            row: (props: any) => {
+              seen.push([
+                Object.hasOwn(props, key),
+                Object.getPrototypeOf(props) === Object.prototype
+              ]);
+              if (!Object.hasOwn(props, key)) return <b>missing</b>;
+              const value = props[key];
+              return <b>{value?.value ?? value}</b>;
+            }
+          }),
+        [ServerComponentPlugin]
+      );
+      expect(seen).toEqual([
+        [true, true],
+        [true, true],
+        [true, true]
+      ]);
+      expect(visible(html)).toMatch(/<b[^>]*>text<\/b>/);
+      expect(visible(html)).toMatch(/<b[^>]*>data<\/b>/);
+      expect(visible(html)).toMatch(/<i[^>]*>region<\/i>/);
+    }
+  );
+
   // DR-2 value tier, document half: the inline fill reads the settled value
   // — suspending into the covering boundary until the async arg settles —
   // the way the client's slot-props proxy reads it after adoption. Mode

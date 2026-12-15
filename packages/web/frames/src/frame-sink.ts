@@ -211,6 +211,7 @@ import { renderToStream, createLiveHoles, RequestContext } from "../../src/serve
 import { devCheck } from "../../src/diagnostics.js";
 import { createJSONSerializer } from "../../serialization/src/serializer.js";
 import { isContainerTraced, toBorderForm } from "./frame-container-plugin.js";
+import { setSlotProp } from "./slot-props.js";
 import { DESCEND, rewriteTree } from "./tree-rewrite.js";
 import {
   ChunkReader,
@@ -1770,18 +1771,18 @@ export function createDocumentSlotProps(clientProps, frameId) {
             // binding opens unsettled, re-armed by the retry's onSettle.
             const liveArgs =
               sharedConfig.context && sharedConfig.context.live && sharedConfig.context.live.args;
-            const vals = {};
-            const evals = {};
+            const vals = Object.create(null);
+            const evals = Object.create(null);
             // Per-key ledger state: `settled` + the equality baseline. Kept
             // as the PRE-TAP value — `vals` entries get replaced for tapped
             // iterables (the rest-wrapper below), and comparing a
             // re-evaluation against the wrapper would re-emit spuriously.
-            const states = {};
+            const states = Object.create(null);
             // Keys whose evaluation minted reactive scopes (scopeStamp moved):
             // not re-runnable, so no watched binding opens for them below.
-            const minted = {};
+            const minted = Object.create(null);
             // Per arg, the fills its evaluation parked (see `park`).
-            const nestedOf = {};
+            const nestedOf = Object.create(null);
             for (const key of Object.keys(raw)) {
               if (key === "$key") continue;
               const desc = Object.getOwnPropertyDescriptor(raw, key);
@@ -1843,7 +1844,7 @@ export function createDocumentSlotProps(clientProps, frameId) {
                 // the serializer's trace plugin carries as snapshot + patches
                 // — the `trace` tier, announced.
                 documentNeeds("trace");
-                resolved[key] = value;
+                setSlotProp(resolved, key, value);
               } else if (isServerContent(value)) {
                 const childId = `${frameId}.${occurrence}.${key}`;
                 const region = {
@@ -1858,7 +1859,7 @@ export function createDocumentSlotProps(clientProps, frameId) {
                 // Used or occluded, the record names it `{$frame}`: the
                 // `regions` tier, announced.
                 documentNeeds("regions");
-                resolved[key] = () => {
+                setSlotProp(resolved, key, () => {
                   // Streaming occlusion lock: the usage flip below runs at the
                   // wrapper's SYNCHRONOUS return, but a wrapper that places this
                   // region behind an async boundary (a Suspense that resolves
@@ -1881,7 +1882,7 @@ export function createDocumentSlotProps(clientProps, frameId) {
                       : value,
                     markup(FRAME_ELEMENT_CLOSE)
                   ];
-                };
+                });
               } else if (ssrAsyncValue && isAsyncValue(value)) {
                 // DR-2 value tier, document face: the inline fill's read of an
                 // async arg must SUSPEND (throw not-ready into the engine's
@@ -1914,7 +1915,8 @@ export function createDocumentSlotProps(clientProps, frameId) {
                   configurable: true
                 });
               } else {
-                resolved[key] = vals[key] = noteTraces(value, documentNeeds);
+                vals[key] = noteTraces(value, documentNeeds);
+                setSlotProp(resolved, key, vals[key]);
               }
             }
             // Parked fills of args that are not regions have no placement.
@@ -1976,7 +1978,7 @@ export function createDocumentSlotProps(clientProps, frameId) {
                   // single-copy concern (value-from-page recovery is a
                   // template-mode question, never a substring guess: the old
                   // heuristic dropped correct args on any markup coincidence).
-                  const args = {};
+                  const args = Object.create(null);
                   for (const key of Object.keys(vals)) {
                     const value = vals[key];
                     const region = regions.find(r => r.key === key);
