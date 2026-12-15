@@ -10,7 +10,7 @@
 
 import { isThenable, onSupersede } from "./core/async.js";
 import { CONFIG_CHILDREN_FORBIDDEN } from "./core/constants.js";
-import { cleanup, getOwner } from "./core/owner.js";
+import { cleanup, getOwner, isDisposed } from "./core/owner.js";
 
 /** The observer a `subscribe` call receives. */
 type FromObserver<T> = {
@@ -66,6 +66,7 @@ const DONE: IteratorResult<any> = { value: undefined, done: true };
 function bindToOwner(finish: () => void): void {
   const owner = getOwner();
   if (!owner) return;
+  if (isDisposed(owner)) return finish();
   onSupersede(finish);
   if (!(owner._config & CONFIG_CHILDREN_FORBIDDEN)) cleanup(finish);
 }

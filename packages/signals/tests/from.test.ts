@@ -277,6 +277,50 @@ describe("from: basics", () => {
   });
 });
 
+describe("from: disposal while opening the source", () => {
+  it.each(["iterable", "subscription"] as const)(
+    "closes the %s if its owner disposes during acquisition",
+    async kind => {
+      const log: string[] = [];
+      const iterator = createRoot(dispose => {
+        const open = () => {
+          log.push("open");
+          dispose();
+        };
+        return from<number>(
+          kind === "iterable"
+            ? {
+                [Symbol.asyncIterator]() {
+                  open();
+                  return {
+                    async next() {
+                      log.push("pull");
+                      return { done: false as const, value: 7 };
+                    },
+                    async return() {
+                      log.push("close");
+                      return { done: true as const, value: undefined };
+                    }
+                  };
+                }
+              }
+            : next => {
+                open();
+                next(7);
+                return () => {
+                  log.push("close");
+                };
+              }
+        )[Symbol.asyncIterator]();
+      });
+      expect(log).toEqual(["open", "close"]);
+      expect((await iterator.next()).done).toBe(true);
+      await iterator.return!();
+      expect(log).toEqual(["open", "close"]);
+    }
+  );
+});
+
 describe("from: no owner and forbidden scopes", () => {
   it("emits no NO_OWNER_CLEANUP when created with no owner (after an await)", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
