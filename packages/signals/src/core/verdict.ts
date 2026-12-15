@@ -18,7 +18,6 @@ import {
   CONFIG_STAGED_ERROR,
   CONFIG_VERDICT,
   EFFECT_RENDER,
-  EFFECT_TRACKED,
   NOT_PENDING,
   NO_SNAPSHOT,
   REACTIVE_CHECK,
@@ -66,6 +65,7 @@ import {
 } from "./core.js";
 import { adopter, setAdopter } from "./core.js";
 import {
+  enableStagedErrors,
   handleAsync,
   isThenable,
   notifyStatus,
@@ -606,35 +606,6 @@ function holdWork(n: Computed<any>, source: Computed<any>): unknown {
     return (n._config &= ~CONFIG_VERDICT);
 }
 
-/** A derivation of a staged error carries it with the same frame, marked
- * rather than re-run, so the frame its content owns is kept (D-41, #4562).
- * `EFFECT_TRACKED << 23` spans CONFIG_FRAME and every effect type. */
-function stageMark(node: Computed<any>, el: Computed<any>): void {
-  if (
-    el._config & CONFIG_STAGED_ERROR &&
-    !(node._config & (CONFIG_REDERIVE | CONFIG_STAGED_ERROR | (EFFECT_TRACKED << 23)))
-  ) {
-    // Only a direct reader of the staged error carries it (#4640). A lane
-    // reader does not: the staged truth is the hold's, shown at its reveal
-    // (F-1, F-11, D-34; #4751, #4841).
-    for (let d = node._deps; d; d = d._nextDep)
-      if (
-        d._dep._config & CONFIG_STAGED_ERROR &&
-        !(
-          node._x?._transaction?._lane &&
-          (!(d._dep._config & CONFIG_GUESS) || d._dep._x!._transaction === node._x._transaction)
-        )
-      ) {
-        node._pendingValue = el._pendingValue;
-        node._config |= CONFIG_STAGED_ERROR;
-        queuePendingNode(node);
-        // A derived store's readers re-derive from the staging (#4189).
-        (node as any)._fam?.st(STATUS_ERROR);
-        return settlePendingSource(node);
-      }
-  }
-}
-
 /** `el` was republished mainline with the value it had staged: a held reader
  * whose only held read was `el` keeps its pass and publishes as is (#4417). */
 function keepReaders(el: Computed<any>): void {
@@ -935,10 +906,10 @@ function pass(el: Computed<any>, tail?: 1): boolean {
   return true;
 }
 
+enableStagedErrors();
 installVerdictHooks(
   observeFlight,
   holdWork,
-  stageMark,
   keepReaders,
   attachWaits,
   holdStaging,

@@ -487,6 +487,53 @@ describe("pay-for-use tree-shaking (#2883)", { timeout: 30_000 }, () => {
     ).toEqual([]);
   });
 
+  for (const withPending of [false, true]) {
+    it(`keeps a superseded value out of boundary callbacks with isPending bundled=${withPending} (D-3, D-41)`, async () => {
+      const { bundledCode, retained } = await bundleFixture(
+        `export { createErrorBoundary, createMemo, createRenderEffect, createRoot, createSignal, flush${withPending ? ", isPending" : ""} } from "sigsrc";`,
+        false
+      );
+      expect(retained.includes("core/verdict.ts")).toBe(withPending);
+      const url = `data:text/javascript;base64,${Buffer.from(bundledCode).toString("base64")}`;
+      const runtime: typeof import("../src/index.js") = await import(/* @vite-ignore */ url);
+      const [input, write] = runtime.createSignal(0);
+      const left = [Promise.withResolvers<number>(), Promise.withResolvers<number>()];
+      const right = [Promise.withResolvers<number>(), Promise.withResolvers<number>()];
+      const seen: number[] = [];
+      const tick = async () => {
+        await new Promise(resolve => setTimeout(resolve, 0));
+        runtime.flush();
+      };
+      const stop = runtime.createRoot(dispose => {
+        const first = runtime.createMemo(() => (input() ? left[input() - 1].promise : 0));
+        const second = runtime.createMemo(() => (input() ? right[input() - 1].promise : 0));
+        const content = runtime.createErrorBoundary(first, () => -3);
+        runtime.createRenderEffect(content, value => void seen.push(value), { schedule: true });
+        runtime.createRenderEffect(second, () => {}, { schedule: true });
+        return dispose;
+      });
+      try {
+        runtime.flush();
+        write(1);
+        runtime.flush();
+        left[0].resolve(1);
+        await tick();
+        write(2);
+        runtime.flush();
+        left[1].reject(new Error("second request"));
+        await tick();
+        expect(seen).toEqual([0]);
+        right[1].resolve(4);
+        await tick();
+        expect(seen).toEqual([0, -3]);
+      } finally {
+        stop();
+        right[0].resolve(2);
+        await tick();
+      }
+    });
+  }
+
   it("keeps store affects registration in a tree-shaken production bundle (#3891)", async () => {
     const fixture = `import { affects, createStore, flush } from "sigsrc";
        export function run() {

@@ -1,6 +1,7 @@
 import {
   CONFIG_ASYNC,
   CONFIG_AUTO_DISPOSE,
+  CONFIG_FRAME,
   CONFIG_REDERIVE,
   CONFIG_GUESS,
   CONFIG_OVERRIDE,
@@ -63,7 +64,6 @@ import {
   unhold,
   freshHook,
   holdWorkHook,
-  stageMarkHook,
   guessing,
   laneStageHook,
   storeParkHook
@@ -209,6 +209,43 @@ export function stageError(el: Computed<any>, error: any, inPass?: boolean): boo
   return true;
 }
 
+let stageMarkHook: typeof stageMark | undefined;
+
+export function enableStagedErrors(): void {
+  stageMarkHook = stageMark;
+}
+
+/** A derivation of a staged error carries it with the same frame, marked
+ * rather than re-run, so the frame its content owns is kept (D-41). */
+function stageMark(node: Computed<any>, el: Computed<any>): void {
+  if (
+    el._config & CONFIG_STAGED_ERROR &&
+    !(node._config & (CONFIG_REDERIVE | CONFIG_STAGED_ERROR)) &&
+    !(node as any)._type &&
+    // A boundary keeps its output until reveal, but a staged content value can be superseded (D-41).
+    (!(node._config & CONFIG_FRAME) || node._pendingValue !== NOT_PENDING)
+  ) {
+    // Only a direct reader of the staged error carries it (#4640). A lane
+    // reader does not: the staged truth is the hold's, shown at its reveal
+    // (F-1, F-11, D-34; #4751, #4841).
+    for (let d = node._deps; d; d = d._nextDep)
+      if (
+        d._dep._config & CONFIG_STAGED_ERROR &&
+        !(
+          node._x?._transaction?._lane &&
+          (!(d._dep._config & CONFIG_GUESS) || d._dep._x!._transaction === node._x._transaction)
+        )
+      ) {
+        node._pendingValue = el._pendingValue;
+        node._config |= CONFIG_STAGED_ERROR;
+        queuePendingNode(node);
+        // A derived store's readers re-derive from the staging (#4189).
+        (node as any)._fam?.st(STATUS_ERROR);
+        return settlePendingSource(node);
+      }
+  }
+}
+
 export function settleErroredDependents(el: Computed<any>, error: any): void {
   let scheduled = false;
   walkDependents(el, (node, seen) => {
@@ -271,8 +308,9 @@ export function settlePendingSource(el: Computed<any>, source: Computed<any> = e
       // verdict changing, so it re-runs (F-9). A derivation of a staged error
       // carries it (D-41).
       return (
-        holdWorkHook &&
-          (node._config & CONFIG_VERDICT ? enqueueSub(node) : stageMarkHook!(node, el)),
+        holdWorkHook && node._config & CONFIG_VERDICT
+          ? enqueueSub(node)
+          : stageMarkHook?.(node, el),
         false
       );
     node._time = clock;
