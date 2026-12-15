@@ -988,9 +988,9 @@ describe("Server-Timing: the request's timed work", () => {
     return <div>{data()}</div>;
   }
   /** A boundary that waits past the shell and streams. */
-  function Late(props: { ms: number; children: string }) {
+  function Late(props: { ready: Promise<unknown>; children: string }) {
     const data = createMemo(async () => {
-      await delay(props.ms);
+      await props.ready;
       return props.children;
     });
     return <div>{data()}</div>;
@@ -1011,6 +1011,7 @@ describe("Server-Timing: the request's timed work", () => {
   }
 
   test("the document: solid-shell first, then each boundary the shell waited on, by owner path", async () => {
+    const late = Promise.withResolvers<void>();
     function Page() {
       return (
         <Doc>
@@ -1018,16 +1019,18 @@ describe("Server-Timing: the request's timed work", () => {
             <Held ms={15}>in-shell</Held>
           </Loading>
           <Loading fallback={<i>…</i>}>
-            <Late ms={40}>streamed</Late>
+            <Late ready={late.promise}>streamed</Late>
           </Loading>
         </Doc>
       );
     }
     const evt = event();
-    const headers = await respond({ renderToStream, createSSRResponse } as any, evt, () => (
-      <Page />
-    ));
+    const stream = inScope(evt, () => renderToStream(() => <Page />));
+    const response = await createSSRResponse(stream, evt);
+    const headers = response.headers;
     const metrics = timingMetrics(headers);
+    late.resolve();
+    await response.text();
     expect(metrics.map(m => m.name)).toEqual(["solid-shell", "solid-boundary"]);
     const [shell, boundary] = metrics;
     // The shell spans the wait it made; the streamed boundary settled after
@@ -1048,7 +1051,7 @@ describe("Server-Timing: the request's timed work", () => {
       return (
         <Doc>
           <Loading fallback={<i>…</i>}>
-            <Late ms={5}>never-on-server</Late>
+            <Late ready={delay(5)}>never-on-server</Late>
           </Loading>
         </Doc>
       );
@@ -1137,6 +1140,7 @@ describe("Server-Timing: the request's timed work", () => {
     const capture = () => listen("render", (event, live) => rendered.push([event, live]));
 
     test("a streamed document: one record at completion, shellMs the head's wait, boundaries counted", async () => {
+      const late = Promise.withResolvers<void>();
       function Page() {
         return (
           <Doc>
@@ -1144,7 +1148,7 @@ describe("Server-Timing: the request's timed work", () => {
               <Held ms={15}>in-shell</Held>
             </Loading>
             <Loading fallback={<i>…</i>}>
-              <Late ms={30}>streamed</Late>
+              <Late ready={late.promise}>streamed</Late>
             </Loading>
           </Doc>
         );
@@ -1156,8 +1160,13 @@ describe("Server-Timing: the request's timed work", () => {
       // The head is committed at the shell; the record settles when the
       // stream completes — after the late boundary.
       const [shell] = timingMetrics(response.headers);
-      expect(shell.name).toBe("solid-shell");
-      expect(rendered).toHaveLength(0);
+      try {
+        expect(shell.name).toBe("solid-shell");
+        expect(rendered).toHaveLength(0);
+        await delay(15);
+      } finally {
+        late.resolve();
+      }
       await response.text();
       expect(rendered).toHaveLength(1);
       const [record, live] = rendered[0];
@@ -1168,7 +1177,7 @@ describe("Server-Timing: the request's timed work", () => {
       // streamed one, in that order.
       expect(record.shellMs).toBeGreaterThanOrEqual(14);
       expect(record.durationMs).toBeGreaterThanOrEqual(record.shellMs!);
-      expect(record.durationMs).toBeGreaterThanOrEqual(29);
+      expect(record.durationMs - record.shellMs!).toBeGreaterThanOrEqual(14);
       // The boundary the shell waited on; the streamed one is not the
       // shell's cost (its own record says `streamed: true`).
       expect(record.boundaries).toBe(1);
