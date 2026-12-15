@@ -525,8 +525,8 @@ describe("diagnostics source locations", () => {
       labelComponent("<App>");
       unlocated = emit();
       host = emitDiagnostic({
-        code: "HYDRATION_MISMATCH",
-        kind: "hydration",
+        code: "FRAME_MARKER_CORRUPTED",
+        kind: "ssr",
         severity: "error",
         message: "host",
         loc: "src/Page.tsx:9:9"
