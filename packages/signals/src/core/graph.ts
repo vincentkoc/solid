@@ -21,10 +21,13 @@ export function setSlotUnobserved(fn: (node: Signal<any>) => void): void {
   slotUnobservedHook = fn;
 }
 
+export function canAutoRelease(node: Computed<any>): boolean {
+  return !!(node._config & CONFIG_AUTO_DISPOSE) && !(node._statusFlags & STATUS_PENDING);
+}
+
 // https://github.com/stackblitz/alien-signals/blob/v2.0.3/src/system.ts#L100
-export function unlinkSubs(link: Link): Link | null {
+function unlinkSubscriber(link: Link): Computed<any> | undefined {
   const dep = link._dep;
-  const nextDep = link._nextDep;
   const nextSub = link._nextSub;
   const prevSub = link._prevSub;
   if (nextSub !== null) nextSub._prevSub = prevSub;
@@ -49,26 +52,51 @@ export function unlinkSubs(link: Link): Link | null {
       // During a pass's teardown of its unfinished frame, the release waits
       // for the pass to end (`deferredReleases`, #4142).
       // (No cast alias for `dep`: the minifier keeps one.)
-      (dep as any)._fn &&
-        dep._config & CONFIG_AUTO_DISPOSE &&
-        !((dep as Computed<any>)._flags & REACTIVE_ZOMBIE) &&
-        !((dep as Computed<any>)._statusFlags & STATUS_PENDING) &&
-        (deferredReleases
-          ? deferredReleases.push(dep as Computed<any>)
-          : unobserved(dep as Computed<any>));
+      if (
+        (dep as any)._fn &&
+        canAutoRelease(dep as Computed<any>) &&
+        !((dep as Computed<any>)._flags & REACTIVE_ZOMBIE)
+      ) {
+        if (deferredReleases) deferredReleases.push(dep as Computed<any>);
+        else return dep as Computed<any>;
+      }
     }
   }
-  return nextDep;
+}
+
+export function unlinkSubs(link: Link): Link | null {
+  const next = link._nextDep;
+  const release = unlinkSubscriber(link);
+  if (release) unobserved(release);
+  return next;
+}
+
+interface ReleaseParent {
+  _node: Computed<any>;
+  _outer: ReleaseParent | undefined;
 }
 
 export function trimStaleDeps(el: Computed<any>): void {
+  let parent: ReleaseParent | undefined;
   for (;;) {
     const tail = el._depsTail;
     const link = tail !== null ? tail._nextDep : el._deps;
-    if (link === null) return;
-    if (tail !== null) tail._nextDep = link._nextDep;
-    else el._deps = link._nextDep;
-    unlinkSubs(link);
+    if (link === null) {
+      if (!parent) return;
+      disposeChildren(el, true);
+      el = parent._node;
+      parent = parent._outer;
+    } else {
+      if (tail !== null) tail._nextDep = link._nextDep;
+      else el._deps = link._nextDep;
+      const release = unlinkSubscriber(link);
+      if (release) {
+        parent = { _node: el, _outer: parent };
+        el = release;
+        deleteFromHeap(el);
+        if (el._deps) el._depsTail = null;
+      }
+    }
   }
 }
 
@@ -132,12 +160,7 @@ export function sweepDormant(): void {
     // is an observer; the settle path re-runs last-one-out), lost its
     // AUTO_DISPOSE bit (owner teardown strips it, #3024), or already been
     // torn down.
-    if (
-      !el._subs &&
-      el._config & CONFIG_AUTO_DISPOSE &&
-      !(el._statusFlags & STATUS_PENDING) &&
-      !(el._flags & (REACTIVE_DISPOSED | REACTIVE_ZOMBIE))
-    ) {
+    if (!el._subs && canAutoRelease(el) && !(el._flags & (REACTIVE_DISPOSED | REACTIVE_ZOMBIE))) {
       unobserved(el);
     }
   }
