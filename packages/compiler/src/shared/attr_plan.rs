@@ -10,7 +10,7 @@ use crate::shared::ast_builder::AstBuilder;
 use crate::shared::bindings::BindingTable;
 use crate::shared::utils::{
     StaticValue, decode_jsx_attribute_entities, escape_html_text_expression, format_number,
-    leading_comment_is,
+    leading_comment_is, trim_jsx_text,
 };
 
 /// Planned attribute value, mirroring the states a Babel JSX attribute value
@@ -788,10 +788,15 @@ impl<'a> AttrPlanner<'a, '_> {
         else {
             return;
         };
-        let static_class_set: std::collections::HashSet<String> = static_classes
-            .iter()
-            .flat_map(|class| class.split_whitespace().map(str::to_string))
-            .collect();
+        let mut static_class_set = std::collections::HashSet::new();
+        for class in &static_classes {
+            static_class_set.extend(
+                trim_jsx_text(class)
+                    .split(' ')
+                    .filter(|token| !token.is_empty())
+                    .map(str::to_owned),
+            );
+        }
         let conflicting = object.properties.iter().any(|property| match property {
             ObjectPropertyKind::SpreadProperty(_) => true,
             ObjectPropertyKind::ObjectProperty(property) => {

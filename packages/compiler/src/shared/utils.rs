@@ -528,19 +528,7 @@ pub(crate) fn normalize_static_attribute_value(name: &str, value: &str) -> Strin
         return value.to_string();
     }
 
-    let mut normalized = String::new();
-    let mut previous_was_whitespace = false;
-    for char in value.chars().filter(|char| *char != '\r') {
-        if char.is_whitespace() {
-            if !previous_was_whitespace {
-                normalized.push(' ');
-                previous_was_whitespace = true;
-            }
-        } else {
-            normalized.push(char);
-            previous_was_whitespace = false;
-        }
-    }
+    let normalized = trim_jsx_text(value);
 
     if name == "style" {
         normalized.replace("; ", ";").replace(": ", ":")

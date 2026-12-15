@@ -421,6 +421,17 @@ const i = <Show when={value()}>&#10;&#32;{item => <b>{item()}</b>}</Show>;
 const j = <Show when={value()}>\n&nbsp;{item => <b>{item()}</b>}</Show>;
 const k = <Show when={value()}>\n&#133;{item => <b>{item()}</b>}</Show>;
 `,
+  "ECMAScript whitespace in static class and style attributes": `
+const a = <div class="left\uFEFFright" style="color:\uFEFFred;\uFEFFdisplay:block"/>;
+const b = <div class="left\u0085right" style="color:\u0085red;\u0085display:block"/>;
+const c = <div title="left\uFEFFright" data-label="left\u0085right"/>;
+const d = <div class="\n    left\n\n    right\n  " style="\n color: red;\n display: block\n"/>;
+`,
+  "static class array prefixes overlap after JSX whitespace normalization": `
+const a = <p class={["left\uFEFFright", {left: props.active}]} />;
+const b = <p class={["left\u0085right", {left: props.active}]} />;
+const c = <p class={["le\\rft", {left: props.active}]} />;
+`,
   "trailing whitespace after a dynamic child keeps the insert anchor": `
 const a = (
   <div>
