@@ -920,37 +920,52 @@ function createSharedSource(source: AsyncIterable<any>): SharedSource {
   let done = false;
   let failure: { error: any } | undefined;
   let iter: AsyncIterator<any> | undefined;
-  let step: Promise<void> | undefined;
+  let pulling = false;
+  const waiting = new Set<() => boolean>();
   const cursors = new Set<{ i: number }>();
-  const settle = (r?: IteratorResult<any>, error?: { error: any }) => {
-    step = undefined;
-    if (done) return; // closed under an in-flight step: nothing more lands
-    if (error) {
-      failure = error;
-      done = true;
-    } else if (r!.done) done = true;
-    else log.push(r!.value);
+  const accept = (result: IteratorResult<any>) => {
+    if (!done && result.done) done = true;
+    if (!done) {
+      const value = result.value;
+      if (!done) log.push(value);
+    }
   };
   const pull = () => {
-    if (!step) {
-      try {
-        if (!iter) {
-          iter = source[Symbol.asyncIterator]();
-          if (done) {
-            closeAsyncIterator(iter);
-            return Promise.resolve();
-          }
-        }
-        step = Promise.resolve(iter.next()).then(
-          r => settle(r),
-          error => settle(undefined, { error })
-        );
-      } catch (error) {
-        settle(undefined, { error });
-        return Promise.resolve();
+    if (pulling) return;
+    pulling = true;
+    const finish = () => {
+      for (const drain of waiting) if (drain()) waiting.delete(drain);
+      pulling = false;
+      if (waiting.size) pull();
+    };
+    const reject = (error: unknown) => {
+      if (!done) {
+        failure = { error };
+        done = true;
       }
+      finish();
+    };
+    try {
+      if (!iter) {
+        iter = source[Symbol.asyncIterator]();
+        if (done) {
+          closeAsyncIterator(iter);
+          finish();
+          return;
+        }
+      }
+      Promise.resolve(iter.next()).then(result => {
+        try {
+          accept(result);
+        } catch (error) {
+          reject(error);
+          return;
+        }
+        finish();
+      }, reject);
+    } catch (error) {
+      reject(error);
     }
-    return step;
   };
   const trim = () => {
     let min = Infinity;
@@ -976,22 +991,35 @@ function createSharedSource(source: AsyncIterable<any>): SharedSource {
           }
         } else trim();
       };
-      const next = (): Promise<IteratorResult<any>> => {
-        if (finished) return Promise.resolve({ done: true, value: undefined });
-        if (cursor.i - base < log.length) {
-          const value = log[cursor.i - base];
-          cursor.i++;
-          trim();
-          return Promise.resolve({ done: false, value });
+      const readers = new Set<() => boolean>();
+      const drain = () => {
+        for (const read of readers) {
+          if (!read()) return false;
+          readers.delete(read);
         }
-        if (done) {
-          leave();
-          return failure
-            ? Promise.reject(failure.error)
-            : Promise.resolve({ done: true, value: undefined });
-        }
-        return pull().then(next);
+        return true;
       };
+      const next = (): Promise<IteratorResult<any>> =>
+        new Promise((resolve, reject) => {
+          const read = () => {
+            if (finished) resolve({ done: true, value: undefined });
+            else if (cursor.i - base < log.length) {
+              const value = log[cursor.i++ - base];
+              trim();
+              resolve({ done: false, value });
+            } else if (done) {
+              leave();
+              if (failure) reject(failure.error);
+              else resolve({ done: true, value: undefined });
+            } else return false;
+            return true;
+          };
+          if (!read()) {
+            readers.add(read);
+            waiting.add(drain);
+            pull();
+          }
+        });
       return {
         next,
         return(value?: any) {
