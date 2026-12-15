@@ -16,6 +16,7 @@ import type { Signal } from "../core/types.js";
 import {
   $THIN,
   ABSENT_THIN as ABSENT,
+  Box,
   CHAINED,
   DELEGATE,
   carries,
@@ -132,7 +133,7 @@ function get(t: Target, i: number, tracked: boolean): any {
   return v === ABSENT ? undefined : shown(t, i, v);
 }
 function shown(t: Target, i: number, v: any): any {
-  if (!isObject(v)) return v;
+  if (!isObject(v) || Box.is(v)) return v;
   const p = child(t, v);
   if ((__OBSERVE__ && attrHooks !== null) || signalHook !== null) noteParent(p, t, i);
   return p;

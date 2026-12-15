@@ -4,6 +4,7 @@ import {
   createEffect,
   createLoadingBoundary,
   createMemo,
+  createOptimisticStore,
   createProjection,
   createRenderEffect,
   createRoot,
@@ -1615,6 +1616,176 @@ describe("Proxy invariant correctness", () => {
       configurable: true
     });
   });
+
+  test.each([true, false])("defines an empty accessor with enumerable %s", enumerable => {
+    const [state, setState] = createStore({ x: 1 });
+    const descriptor = { get: undefined, set: undefined, enumerable, configurable: true };
+    setState(draft => {
+      Object.defineProperty(draft, "x", descriptor);
+      expect(Object.getOwnPropertyDescriptor(draft, "x")).toEqual(descriptor);
+    });
+    expect(state.x).toBe(1);
+    flush();
+    expect(state.x).toBeUndefined();
+    expect(Object.getOwnPropertyDescriptor(state, "x")).toEqual(descriptor);
+    expect(Object.getOwnPropertyDescriptor(snapshot(state), "x")).toEqual(descriptor);
+  });
+
+  test("defining an array index as an accessor grows the store and its snapshot", () => {
+    const [state, setState] = createStore<number[]>([]);
+    const descriptor = { get: undefined, set: undefined, enumerable: true, configurable: true };
+    setState(draft => {
+      Object.defineProperty(draft, "2", descriptor);
+      expect(draft.length).toBe(3);
+    });
+    flush();
+    for (const array of [state, snapshot(state)]) {
+      expect(array.length).toBe(3);
+      expect(0 in array).toBe(false);
+      expect(Object.getOwnPropertyDescriptor(array, "2")).toEqual(descriptor);
+    }
+  });
+
+  test("a descriptor on a chained store belongs to the view", () => {
+    const [base] = createStore({ x: 1 });
+    const [state, setState] = createStore(() => base, { x: 1 });
+    const descriptor = { get: undefined, set: undefined, enumerable: true, configurable: true };
+    expect(state.x).toBe(1);
+    setState(draft => {
+      Object.defineProperty(draft, "x", descriptor);
+      expect(draft.x).toBeUndefined();
+    });
+    flush();
+    for (const view of [state, snapshot(state)]) {
+      expect(view.x).toBeUndefined();
+      expect(Object.getOwnPropertyDescriptor(view, "x")).toEqual(descriptor);
+    }
+    expect(base.x).toBe(1);
+  });
+
+  test.each([false, true])(
+    "an optimistic list keeps its accessor while pending, chained %s",
+    async chained => {
+      const [base] = createStore<number[]>([]);
+      const [state, setState] = createOptimisticStore<number[]>(chained ? base : []);
+      const descriptor = { get: undefined, set: undefined, enumerable: true, configurable: true };
+      let finish!: () => void;
+      const gate = new Promise<void>(resolve => (finish = resolve));
+      let observed: unknown = 1;
+      const { run, stop } = createRoot(stop => {
+        createRenderEffect(
+          () => [state.length, state[1]] as const,
+          ([length, value]) => {
+            if (length) observed = value;
+          }
+        );
+        return {
+          stop,
+          run: action(function* () {
+            setState(draft => {
+              Object.defineProperty(draft, "1", descriptor);
+            });
+            yield gate;
+          })
+        };
+      });
+      try {
+        flush();
+        const done = run();
+        try {
+          flush();
+          expect(observed === undefined).toBe(true);
+          for (const view of [state, snapshot(state)]) {
+            expect(view.length).toBe(2);
+            expect(view[1] === undefined).toBe(true);
+            expect(Object.getOwnPropertyDescriptor(view, "1")).toEqual(descriptor);
+          }
+        } finally {
+          finish();
+          await done;
+        }
+        flush();
+        expect(state.length).toBe(0);
+      } finally {
+        stop();
+      }
+    }
+  );
+
+  test("enumerating a chained accessor keeps its getter lazy until snapshot reads its value", () => {
+    let reads = 0;
+    const [base] = createStore({
+      get x() {
+        reads++;
+        return 3;
+      }
+    });
+    const [view] = createStore(() => base, { x: 0 });
+    expect(view.x).toBe(3);
+    const before = reads;
+    expect(Object.keys(view)).toEqual(["x"]);
+    expect(Object.getOwnPropertyDescriptor(view, "x")?.get).toBe(
+      Object.getOwnPropertyDescriptor(base, "x")?.get
+    );
+    expect(reads).toBe(before);
+    const copy = snapshot(view);
+    expect(Object.getOwnPropertyDescriptor(copy, "x")?.value).toBe(3);
+    expect(reads).toBe(before + 1);
+  });
+
+  test("a chained snapshot reads a delegated getter with its source receiver", () => {
+    const [base] = createStore({
+      n: 1,
+      get x() {
+        return this.n;
+      }
+    });
+    const [view, setView] = createStore(() => base, { n: 0 });
+    expect(view.x).toBe(1);
+    setView(draft => {
+      draft.n = 2;
+    });
+    flush();
+    const copy = snapshot(view);
+    expect([view.n, copy.n]).toEqual([2, 2]);
+    expect([view.x, copy.x]).toEqual([1, 1]);
+  });
+
+  test("a chained view preserves a hidden accessor defined on its source", () => {
+    const [base, setBase] = createStore({ x: 1 });
+    const [view] = createStore(() => base, { x: 1 });
+    const descriptor = { get: undefined, set: undefined, enumerable: false, configurable: true };
+    setBase(draft => {
+      Object.defineProperty(draft, "x", descriptor);
+    });
+    flush();
+    for (const value of [view, snapshot(view)]) {
+      expect(Object.keys(value)).toEqual([]);
+      expect(Object.getOwnPropertyDescriptor(value, "x")).toEqual(descriptor);
+    }
+  });
+
+  test.each(["local", "delegated"])(
+    "a chained snapshot includes nested writes to a %s hidden data property",
+    origin => {
+      const [base, setBase] = createStore({ x: { n: 0 } });
+      const [view, setView] = createStore(() => base, { x: { n: 0 } });
+      expect(view.x.n).toBe(0);
+      const descriptor = { value: { n: 1 }, enumerable: false, configurable: true, writable: true };
+      (origin === "local" ? setView : setBase)(draft => {
+        Object.defineProperty(draft, "x", descriptor);
+      });
+      flush();
+      setView(draft => {
+        draft.x.n = 2;
+      });
+      flush();
+      for (const value of [view, snapshot(view)]) {
+        expect(value.x.n).toBe(2);
+        expect(Object.getOwnPropertyDescriptor(value, "x")?.enumerable).toBe(false);
+      }
+    }
+  );
 
   test("a data override of an empty accessor has a data descriptor", () => {
     const [state, setState] = createStore(

@@ -627,7 +627,10 @@ function keysOf(t: Target): OwnKey[] {
     return keys;
   }
   if (t.c !== null) {
-    const out = keysOf(t.c[$THIN]).filter(key => valueOf(t, key) !== ABSENT);
+    const out = keysOf(t.c[$THIN]).filter(key => {
+      const node = n?.[key];
+      return node === undefined || peek(node, t, 2) !== ABSENT;
+    });
     const at = out.length;
     if (n !== null)
       for (const key of Reflect.ownKeys(n))
@@ -1028,8 +1031,23 @@ function famGuessing(fam: any): boolean {
 class Box {
   constructor(public d: PropertyDescriptor) {}
 
+  static is(value: unknown): value is Box {
+    return isObject(value) && #matches in value;
+  }
+
+  read(t: Target, receiver: any): any {
+    if (hasOwn.call(this.d, "value")) return child(t, this.d.value);
+    return hasOwn.call(this.d, "get") ? this.d.get?.call(receiver) : undefined;
+  }
+
+  descriptor(t: Target): PropertyDescriptor {
+    return hasOwn.call(this.d, "value")
+      ? { ...this.d, value: child(t, this.d.value), configurable: true }
+      : { ...this.d, configurable: true };
+  }
+
   static matchesAccessor(value: unknown, d: PropertyDescriptor): boolean {
-    return isObject(value) && #matches in value && value.#matches(d);
+    return Box.is(value) && value.#matches(d);
   }
 
   #matches(d: PropertyDescriptor): boolean {
@@ -1193,7 +1211,10 @@ const BASE: ProxyHandler<any> = {
       });
     if (t.l && !sym) {
       const i = L!.ix(key);
-      if (i !== -2) return L!.get(t, i, tracked);
+      if (i !== -2) {
+        const v = L!.get(t, i, tracked);
+        return Box.is(v) ? v.read(t, receiver) : v;
+      }
     }
     if (node === undefined) {
       const own = hasOwn.call(t.v, key);
@@ -1233,7 +1254,7 @@ const BASE: ProxyHandler<any> = {
           ? undefined
           : Reflect.get(protoOf(t.v) ?? {}, key, receiver);
     if ((node as any).pxv === v) return reach(t, (node as any).px);
-    if (v instanceof Box) return v.d.get ? v.d.get.call(receiver) : child(t, v.d.value);
+    if (Box.is(v)) return v.read(t, receiver);
     const p = child(t, v);
     if (__DEV__ && p?.[$THIN]?.c) subKeys!.set(p[$THIN], key);
     if ((__OBSERVE__ && attrHooks !== null) || signalHook !== null) noteParent(p, t, key);
@@ -1309,10 +1330,7 @@ const BASE: ProxyHandler<any> = {
       v = t.v[key];
     } else v = valueOf(t, key);
     if (v === ABSENT) return undefined;
-    if (v instanceof Box)
-      return !hasOwn.call(v.d, "value")
-        ? { ...v.d, configurable: true }
-        : { ...v.d, value: child(t, v.d.value), configurable: true };
+    if (Box.is(v)) return v.descriptor(t);
     const d = Object.getOwnPropertyDescriptor(t.v, key);
     if (d && (d.get || d.set)) return ((d.configurable = true), d);
     return {
@@ -1335,9 +1353,9 @@ const BASE: ProxyHandler<any> = {
         return true;
       }
     }
-    if (!d.get && !d.set && d.enumerable !== false && d.writable !== false)
-      writeSlot(t, key, held(t, d.value));
-    else write(t, key, new Box(d.get || d.set ? d : { ...d, value: unwrapThin(d.value) }));
+    if (hasOwn.call(d, "get") || hasOwn.call(d, "set")) writeSlot(t, key, new Box(d));
+    else if (d.enumerable !== false && d.writable !== false) writeSlot(t, key, held(t, d.value));
+    else writeSlot(t, key, new Box({ ...d, value: unwrapThin(d.value) }));
     return true;
   },
   set(_, key, value) {
@@ -1446,7 +1464,7 @@ function chainHas(t: Target, key: PropertyKey): boolean {
   const v = node === undefined ? DELEGATE : tr ? read(node) : peek(node, t);
   return v === DELEGATE ? inner(t, () => key in t.c) : v !== ABSENT;
 }
-function chainGet(t: Target, key: PropertyKey, receiver: any): any {
+function chainGet(t: Target, key: PropertyKey, receiver: any, keepDescriptor = false): any {
   if (key === $THIN) return t;
   if (key === $PROXY) return receiver;
   if (key === $REFRESH) return t._fam?.node ?? undefined;
@@ -1455,7 +1473,10 @@ function chainGet(t: Target, key: PropertyKey, receiver: any): any {
   if (key === $TRACK) return (track(t), inner(t, () => t.c[$TRACK]));
   if (t.l) {
     const i = L!.ix(key);
-    if (i !== -2) return L!.get(t, i, tr);
+    if (i !== -2) {
+      const v = L!.get(t, i, tr);
+      return !keepDescriptor && Box.is(v) ? v.read(t, receiver) : v;
+    }
   }
   let node = t.n?.[key];
   // A prototype member (an array method) is the chained store's.
@@ -1468,9 +1489,16 @@ function chainGet(t: Target, key: PropertyKey, receiver: any): any {
   // that ends silently (equal through the chain, A17) leaves it listening.
   if (tr && v !== DELEGATE && node!._config & CONFIG_GUESS) inner(t, () => t.c[key]);
   if (v === DELEGATE) {
-    const iv = inner(t, () => t.c[key]);
-    return t._fam !== null && isThin(iv) && iv[$THIN]._fam !== t._fam ? subChain(t, key, iv) : iv;
+    const d = keepDescriptor
+      ? inner(t, () => Object.getOwnPropertyDescriptor(t.c, key))
+      : undefined;
+    if (d && !hasOwn.call(d, "value")) return new Box(d);
+    const iv = d ? d.value : inner(t, () => t.c[key]);
+    const value =
+      t._fam !== null && isThin(iv) && iv[$THIN]._fam !== t._fam ? subChain(t, key, iv) : iv;
+    return d && !(d.enumerable && d.writable) ? new Box({ ...d, value }) : value;
   }
+  if (Box.is(v)) return keepDescriptor ? v : v.read(t, receiver);
   return v === ABSENT ? undefined : child(t, v);
 }
 const CHAIN: ProxyHandler<any> = {
@@ -1487,7 +1515,10 @@ const CHAIN: ProxyHandler<any> = {
     if (t.r && key === "length")
       return { value: valueOf(t, key), writable: true, enumerable: false, configurable: false };
     if (!chainHas(t, key)) return undefined;
-    return { value: chainGet(t, key, t.p), writable: true, enumerable: true, configurable: true };
+    const value = chainGet(t, key, t.p, true);
+    return Box.is(value)
+      ? value.descriptor(t)
+      : { value, writable: true, enumerable: true, configurable: true };
   }
 };
 /** A chained target's child read through the chain is this family's own
@@ -2088,16 +2119,26 @@ function reconcileTarget(
 }
 
 /** A snapshot copy's property: a boxed or non-plain one keeps its attributes. */
-function setProp(copy: any, raw: any, k: PropertyKey, v: any): void {
-  let d = v instanceof Box ? v.d : Object.getOwnPropertyDescriptor(raw, k);
-  if (d !== undefined && (d.get || d.set)) {
-    if (v instanceof Box) return void Object.defineProperty(copy, k, d);
-    d = undefined; // a data write replaced the raw accessor (#3949)
+function setData(copy: any, k: PropertyKey, value: any, d?: PropertyDescriptor): void {
+  if (d === undefined || (d.enumerable && d.writable)) copy[k] = value;
+  else if (typeof k !== "symbol" || d.enumerable)
+    Object.defineProperty(copy, k, { ...d, value, configurable: true });
+}
+function setProp(
+  copy: any,
+  raw: any,
+  k: PropertyKey,
+  v: any,
+  seen: Map<object, any>,
+  fam: StoreFamily | null
+): void {
+  if (Box.is(v)) {
+    if (hasOwn.call(v.d, "value")) setData(copy, k, thinSnapshot(v.d.value, seen, fam), v.d);
+    else Object.defineProperty(copy, k, v.d);
+    return;
   }
-  if (v instanceof Box) v = v.d.value;
-  if (d === undefined || (d.enumerable && d.writable)) copy[k] = v;
-  else if (typeof k === "symbol" && !d.enumerable) return;
-  else Object.defineProperty(copy, k, { ...d, value: v, configurable: true });
+  const d = Object.getOwnPropertyDescriptor(raw, k);
+  setData(copy, k, v, d && hasOwn.call(d, "value") ? d : undefined);
 }
 /** Plain copy of the reader's frame; untouched subtrees keep source identity. */
 export function thinSnapshot(
@@ -2119,25 +2160,35 @@ export function thinSnapshot(
     if (t.r) copy.length = valueOf(t, "length");
     for (const k of keysOf(t)) {
       if (t.r && k === "length") continue;
-      if (t.l && L!.ix(k) !== -2) {
-        copy[k] = thinSnapshot(valueOf(t, k), seen, fam);
+      const node = t.n?.[k as any];
+      const local =
+        t.l && L!.ix(k) !== -2 ? valueOf(t, k) : node !== undefined ? peek(node, t) : DELEGATE;
+      if (local !== DELEGATE) {
+        if (Box.is(local)) setProp(copy, raw, k, local, seen, fam);
+        else copy[k] = thinSnapshot(local, seen, fam);
         continue;
       }
-      const node = t.n?.[k as any];
-      const own = node !== undefined && peek(node, t) !== DELEGATE;
-      const iv = own ? undefined : valueOf(it, k);
+      let d = untrack(() => Object.getOwnPropertyDescriptor(t.c, k));
+      if (d === undefined) continue;
+      if (!hasOwn.call(d, "value")) {
+        if (d.get === undefined) {
+          Object.defineProperty(copy, k, d);
+          continue;
+        }
+        d = { enumerable: d.enumerable, writable: true, value: untrack(() => t.c[k]) };
+      }
+      const iv = unwrapThin(d.value);
       // A child read through the chain is this family's sub-chain: its
       // guesses are part of the frame (#2932).
-      const sc = own
-        ? undefined
-        : t.r && isObject(iv)
+      const sc =
+        t.r && isObject(iv)
           ? rowChains.get(t)?.get((((it._fam?.map as any) ?? targets).get(iv) as Target)?.p)
           : subChains.get(t)?.get(k);
-      copy[k] = own
-        ? thinSnapshot(valueOf(t, k), seen, fam)
-        : sc !== undefined && unwrapThin(sc.c) === iv
+      const nested =
+        sc !== undefined && unwrapThin(sc.c) === iv
           ? thinSnapshot(sc.p, seen, fam)
           : thinSnapshot(iv, seen, it._fam);
+      setData(copy, k, nested, d);
     }
     return copy;
   }
@@ -2154,7 +2205,7 @@ export function thinSnapshot(
       const v = w ? valueOf(t, k) : raw[k];
       if (v instanceof Box) {
         if (copy === null) copy = copyOf(t, raw, keys, seen, i);
-        setProp(copy, raw, k, v);
+        setProp(copy, raw, k, v, seen, fam);
         continue;
       }
       const c = isObject(v) ? thinSnapshot(v, seen, fam) : v;
@@ -2168,7 +2219,8 @@ export function thinSnapshot(
       copy = t.r ? [] : Object.create(protoNow(t));
       seen.set(raw, copy);
       if (t.r) copy.length = valueOf(t, "length");
-      for (const k of keys) if (k !== "length" || !t.r) setProp(copy, raw, k, valueOf(t, k));
+      for (const k of keys)
+        if (k !== "length" || !t.r) setProp(copy, raw, k, valueOf(t, k), seen, fam);
     }
   };
   if (t.w) start(); // unwritten: every node holds the raw
@@ -2257,6 +2309,7 @@ function chainDevWriter(): void {
 /** For the optimistic list engine (thinList.ts). */
 export {
   ABSENT as ABSENT_THIN,
+  Box,
   CHAINED,
   DELEGATE,
   carries,
