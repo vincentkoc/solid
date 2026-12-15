@@ -1,4 +1,3 @@
-import { isThenable } from "./async.js";
 import { enterCallback, exitCallback, ownedScope } from "./core.js";
 import type { Owner } from "./types.js";
 import { emitDiagnostic } from "./dev.js";
@@ -25,6 +24,37 @@ import {
 const ACTION_CALLED_IN_OWNED_SCOPE_MESSAGE =
   "[ACTION_CALLED_IN_OWNED_SCOPE] Calling an action inside an owned scope (component, computation) is not allowed. " +
   "Call it from an event handler or another imperative scope.";
+
+function subscribeThen<T>(
+  value: unknown,
+  resolve: (result: T) => void,
+  reject: (error: unknown) => void
+): boolean {
+  if (value === null || (typeof value !== "object" && typeof value !== "function")) return false;
+  let settled = false;
+  try {
+    const then = (value as PromiseLike<T>).then;
+    if (typeof then !== "function") return false;
+    Reflect.apply(then, value, [
+      (result: T) => {
+        if (settled) return;
+        settled = true;
+        resolve(result);
+      },
+      (error: unknown) => {
+        if (settled) return;
+        settled = true;
+        reject(error);
+      }
+    ]);
+  } catch (error) {
+    if (!settled) {
+      settled = true;
+      reject(error);
+    }
+  }
+  return true;
+}
 
 /** A slice of the body runs in the action's transaction: the flush that
  * carries its writes parks into it (`joinFuture` — merging whatever the tick
@@ -200,38 +230,22 @@ export function action<Args extends any[], Y, R>(
         // A rejected iterator result (async generators) means the error already
         // escaped the generator body — it is completed, and throwing back in
         // would just reject again forever. Settle instead.
-        if (isThenable(r)) return void r.then(run, e => done(undefined, e, true));
-        run(r);
+        if (!subscribeThen<IteratorResult<Y, R>>(r, run, fail)) run(r as IteratorResult<Y, R>);
       };
+      const fail = (error: unknown) => done(undefined, error, true);
+      const resume = (value: unknown) => inTransaction(t, q, () => step(value));
+      const raise = (error: unknown) => inTransaction(t, q, () => step(error, true));
       const run = (r: IteratorResult<Y, R>) => {
-        if (r.done) return done(r.value);
-        // Thenable assimilation can itself throw synchronously (a `then`
-        // getter, or a `then()` method that throws — #2918). Match `await`
-        // semantics: the failure is thrown back into the generator at the
-        // yield point (catchable there); if uncaught, step()'s guard settles
-        // the action. The settled flag implements A+ 2.3.3.3.4.1: a throw
-        // after the thenable already called a callback is ignored.
-        let settled = false;
+        let finished: boolean | undefined;
+        let value: Y | R;
         try {
-          if (isThenable(r.value))
-            return void r.value.then(
-              v => {
-                if (settled) return;
-                settled = true;
-                inTransaction(t, q, () => step(v));
-              },
-              e => {
-                if (settled) return;
-                settled = true;
-                inTransaction(t, q, () => step(e, true));
-              }
-            );
-        } catch (e) {
-          if (settled) return;
-          settled = true;
-          return void inTransaction(t, q, () => step(e, true));
+          finished = !!r.done;
+          value = r.value;
+        } catch (error) {
+          return finished === false ? raise(error) : fail(error);
         }
-        inTransaction(t, q, () => step(r.value));
+        if (finished) return done(value as R);
+        if (!subscribeThen(value, resume, raise)) resume(value);
       };
       // The first slice's writes are carried by the tick's scheduled flush;
       // the slice itself asks the action's question (its guesses are stamped
