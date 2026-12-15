@@ -308,6 +308,14 @@ function hydrationDevPeekNextContextId(): string | undefined {
 
 const noop = () => {};
 
+function isObjectValue(value: unknown): boolean {
+  return value !== null && typeof value === "object";
+}
+
+function hasCallableThen(value: any): boolean {
+  return typeof value.then === "function";
+}
+
 // === Hydration phase API ===
 
 let _hydrationEndCallbacks: (() => void)[] | null = null;
@@ -583,7 +591,7 @@ export function subFetch<T>(fn: (prev?: T) => any, prev?: T) {
     // the MockPromise swap can't intercept it), so a rejecting compute
     // (#2997: server-rejected async adopted on the client) must be observed
     // here or it surfaces as an unhandled rejection.
-    if (result && typeof result.then === "function") result.then(undefined, noop);
+    if (result && hasCallableThen(result)) result.then(undefined, noop);
     // D-42 (dev, CAUGHT_REACTIVE_READ): a flight-shaped trace result carries
     // a read's throw as its rejection (an async body's, a generator's first
     // pull) — the throw continuing, not a catch — and the discarded flight
@@ -592,7 +600,7 @@ export function subFetch<T>(fn: (prev?: T) => any, prev?: T) {
     if (
       IS_DEV &&
       result &&
-      (typeof result.then === "function" || typeof result[Symbol.asyncIterator] === "function")
+      (hasCallableThen(result) || typeof result[Symbol.asyncIterator] === "function")
     )
       forgetThrownRead();
     return result;
@@ -671,7 +679,7 @@ const servedPass = (write: (x?: any) => void, adopt?: Owner | false) => (x?: any
  */
 export function readHydratedValue(initP: any, refresh: () => void, options?: any) {
   refresh();
-  if (initP != null && typeof initP === "object") {
+  if (isObjectValue(initP)) {
     // Commit #0 (loadingValue/seedLoadingValue): the server flushed markup
     // from the loading value, so the hydrating client must serve the same
     // value through the synchronous claim walk — a settled landing must NOT
@@ -694,7 +702,7 @@ export function readHydratedValue(initP: any, refresh: () => void, options?: any
     }
     // Still in flight (or a loading window's): the runtime lands it, in a
     // served pass for the node it lands.
-    if (typeof initP.then === "function")
+    if (hasCallableThen(initP))
       return { then: (a: any, b: any) => initP.then(servedPass(a), servedPass(b)) };
   }
   return initP;
@@ -755,8 +763,7 @@ export function readSerializedOrCompute(
     // §9.5, Client face 3). The iterable itself is never started here.
     if (
       options?.ssrSource !== "hybrid" &&
-      result != null &&
-      typeof result === "object" &&
+      isObjectValue(result) &&
       result[LIVE_SOURCE] &&
       result[LIVE_LOCAL] !== undefined
     ) {
@@ -833,8 +840,7 @@ function takeOver(o: Owner, gate: () => boolean, compute: (prev: any) => any, pr
   const result = compute(prev);
   if (gate !== TAKEN) {
     nodeGate.set(o, TAKEN);
-    if (result != null && typeof result === "object" && result[LIVE_SOURCE])
-      result[LIVE_RESUME_FROM] = prev;
+    if (isObjectValue(result) && result[LIVE_SOURCE]) result[LIVE_RESUME_FROM] = prev;
   }
   return result;
 }
@@ -952,11 +958,7 @@ function releaseLiveScope(scope: Owner) {
  *
  * @internal — shared with the store adapter module (store-hydration.ts). */
 export function hasLoadingWindow(options: any): boolean {
-  return (
-    options != null &&
-    typeof options === "object" &&
-    ("loadingValue" in options || options.seedLoadingValue === true)
-  );
+  return isObjectValue(options) && ("loadingValue" in options || options.seedLoadingValue === true);
 }
 
 /**
@@ -968,7 +970,7 @@ export function hasLoadingWindow(options: any): boolean {
  */
 export function forwardIteratorReturn(it: any, value?: any) {
   const returned = it.return?.(value);
-  return returned && typeof returned.then === "function"
+  return returned && hasCallableThen(returned)
     ? returned
     : syncThenable(returned ?? { done: true, value });
 }
@@ -991,7 +993,7 @@ function normalizeIterator(it: any, deferFirst?: boolean) {
       if (first) {
         first = false;
         const r = it.next();
-        if (r && typeof r.then === "function") return r;
+        if (r && hasCallableThen(r)) return r;
         // Loading window (loadingValue): commit #0 must serve through the
         // synchronous claim walk. A fully-buffered replay (loaded mode)
         // delivers its first yield synchronously, which would close the
@@ -1006,11 +1008,11 @@ function normalizeIterator(it: any, deferFirst?: boolean) {
         return b;
       }
       let latest = pullStep(it);
-      if (latest && typeof latest.then === "function") return latest;
+      if (latest && hasCallableThen(latest)) return latest;
       let result = latest;
       while (!latest.done) {
         const peek = pullStep(it);
-        if (peek && typeof peek.then === "function") {
+        if (peek && hasCallableThen(peek)) {
           buffered = peek;
           break;
         }
@@ -1368,7 +1370,7 @@ function hydrateSignalLike(coreFn: Function, fn: any, options?: any) {
       // Rule 6: a non-iterable compute's adoption is the answer.
       if (!takeover) return answer;
       adopted = true;
-      if (answer != null && typeof answer.then === "function")
+      if (answer != null && hasCallableThen(answer))
         return adoptedAnswerStream(answer, flip, () => (live = true));
       // Settled, landing synchronously in this run: flip after construction
       // (creation) or on a microtask (a retry inside a flush).
@@ -2637,7 +2639,7 @@ function claimFragment(id: string) {
 function fragmentPending(hy: any, id: string): boolean {
   if (_truncated.has(id) || (hy.v && hy.v[id])) return false;
   const ref = hy.r[id + "_fr"];
-  if (!ref || typeof ref !== "object") return false;
+  if (!isObjectValue(ref)) return false;
   return !ref.s || fragmentParked(id);
 }
 
@@ -2720,7 +2722,7 @@ function watchTruncation(hy: any) {
     for (const key in hy.r) {
       if (key.length <= 3 || !key.endsWith("_fr")) continue;
       const ref = hy.r[key];
-      if (ref && typeof ref === "object" && !ref.s) markTruncated(hy, key.slice(0, -3));
+      if (isObjectValue(ref) && !ref.s) markTruncated(hy, key.slice(0, -3));
     }
     // A macrotask later, on purpose: the fragment rejections above release
     // their boundaries through microtask chains (abort race -> resume ->
@@ -2773,12 +2775,11 @@ function watchTruncation(hy: any) {
 function dropTruncatedRefs(hy: any): any[] {
   const consumed: any[] = [];
   const R = (globalThis as any).$R;
-  if (!R || typeof R !== "object") return consumed;
+  if (!isObjectValue(R)) return consumed;
   let registryKeys: Map<any, string> | undefined;
   const sweep = (entry: any) => {
     if (
-      !entry ||
-      typeof entry !== "object" ||
+      !isObjectValue(entry) ||
       typeof entry.f !== "function" ||
       !entry.p ||
       typeof entry.p.then !== "function" ||
@@ -2823,7 +2824,7 @@ function markTruncated(hy: any, id: string) {
     `Hydration fragment "${id}" was truncated: the stream ended before its content arrived.`
   );
   const ref = hy.r[id + "_fr"];
-  if (ref && typeof ref === "object") {
+  if (isObjectValue(ref)) {
     ref.s = 2;
     ref.v = err;
   }
@@ -2860,11 +2861,11 @@ function waitAndResume(
     abort ? Promise.race([Promise.resolve(p), abort]) : Promise.resolve(p)
   ).then(
     () => {
-      if (p && typeof p === "object") p.s = 1;
+      if (isObjectValue(p)) p.s = 1;
       return true;
     },
     (err: any) => {
-      if (p && typeof p === "object") {
+      if (isObjectValue(p)) {
         p.s = 2;
         p.v = err;
       }
@@ -2968,13 +2969,7 @@ function hydratedCreateLoadingBoundary<T, U>(
         else if (ref.s === 1 || ref.s === 2) sharedConfig.gather?.(id);
         else p = ref;
       }
-      if (
-        ref &&
-        typeof ref === "object" &&
-        ref.s === 1 &&
-        p == null &&
-        !settledSerializationResumeQueued
-      ) {
+      if (isObjectValue(ref) && ref.s === 1 && p == null && !settledSerializationResumeQueued) {
         if (assetPromise) {
           settledSerializationResumeQueued = true;
           const [, resume] = initBoundaryResume(o, id);
@@ -3032,7 +3027,7 @@ function hydratedCreateLoadingBoundary<T, U>(
       // all assume $df already ran.
       replayHeldFragment(id);
       // A parked fragment has settled but not swapped: it waits like a pending one.
-      const s = fr && typeof fr === "object" ? (fr.s === 1 && fragmentParked(id) ? 0 : fr.s) : 0;
+      const s = isObjectValue(fr) ? (fr.s === 1 && fragmentParked(id) ? 0 : fr.s) : 0;
 
       // Where nothing claims — a hydrated `<Errored>`'s content (its run,
       // `~clock`, a window over no owner; or created later under its marked
