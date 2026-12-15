@@ -232,20 +232,14 @@ function commitSmallMove<Item, MappedItem>(
   const oldItems = data._items;
   let i: number;
   let j: number;
-  let consumed: boolean[] | undefined;
-  if (dstPos.length !== 0) {
-    consumed = new Array(srcPos.length);
-    for (j = 0; j < dstPos.length; j++) {
-      let found = -1;
+  const targets = dstPos.length ? srcPos.map(() => -1) : undefined;
+  if (targets) {
+    for (const target of dstPos) {
       for (i = 0; i < srcPos.length; i++) {
-        if (!consumed[i] && oldItems[srcPos[i]] === newItems[dstPos[j]]) {
-          found = i;
-          break;
-        }
+        if (targets[i] === -1 && oldItems[srcPos[i]] === newItems[target]) break;
       }
-      if (found === -1) return false;
-      consumed[found] = true;
-      dstPos[j] = (dstPos[j] << 6) | found; // pack pairing (found < 32)
+      if (i === srcPos.length) return false;
+      targets[i] = target;
     }
   }
   // DUPLICATES: the general path pairs equal identities by OCCURRENCE ORDER
@@ -278,11 +272,13 @@ function commitSmallMove<Item, MappedItem>(
       }
     }
   }
-  for (j = 0; j < dstPos.length; j++) {
-    const p = dstPos[j] >> 6;
-    const q = srcPos[dstPos[j] & 63];
-    mappings[p] = oldMappings[q];
-    nodes[p] = oldNodes[q];
+  if (targets) {
+    for (i = 0; i < targets.length; i++) {
+      const target = targets[i];
+      if (target === -1) continue;
+      mappings[target] = oldMappings[srcPos[i]];
+      nodes[target] = oldNodes[srcPos[i]];
+    }
   }
   data._mappings = mappings;
   data._nodes = nodes;
@@ -290,7 +286,7 @@ function commitSmallMove<Item, MappedItem>(
   data._items = newItems;
   // Dispose unmatched sources LAST (general-path ordering).
   for (i = 0; i < srcPos.length; i++) {
-    if (consumed === undefined || !consumed[i]) oldNodes[srcPos[i]].dispose();
+    if (!targets || targets[i] === -1) oldNodes[srcPos[i]].dispose();
   }
   return true;
 }

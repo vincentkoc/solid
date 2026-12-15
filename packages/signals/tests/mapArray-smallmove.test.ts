@@ -207,6 +207,30 @@ describe("mapArray small-move fast path — semantics vs the general path", () =
     p.dispose();
   });
 
+  it("retains the owner moved to index zero and disposes only the unmatched source", () => {
+    const source = items(144);
+    const p = pair(source);
+    const before = p.fast();
+    const next = [source[80], ...source.slice(1, 80), ...source.slice(81, -1), source[0]];
+    const previousHits = hits();
+    const previousLength = Array.prototype.length;
+    const descriptor = Object.getOwnPropertyDescriptor(Array.prototype, 2);
+    try {
+      Object.defineProperty(Array.prototype, 2, { value: 0, writable: true, configurable: true });
+      p.set(next);
+    } finally {
+      if (descriptor) Object.defineProperty(Array.prototype, 2, descriptor);
+      else Reflect.deleteProperty(Array.prototype, 2);
+      Array.prototype.length = previousLength;
+    }
+    if (__DEV__) expect(hits()).toBe(previousHits + 1);
+    expect(p.fast()[0]).toBe(before[80]);
+    expect(p.fast().at(-1)).toBe(before[0]);
+    expect(p.disposed.fast).toEqual([before[143].seq]);
+    p.agree();
+    p.dispose();
+  });
+
   it("growth (newLen > oldLen) is excluded — general path", () => {
     const p = pair(items(200));
     const src = p.oracle().map(m => m.item);
