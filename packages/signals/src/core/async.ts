@@ -146,14 +146,22 @@ function walkDependents(
   fn: (node: Computed<any>, seen: boolean) => unknown
 ): void {
   const visited = new NewSet<Computed<any>>();
-  const visit = (node: Computed<any>) => {
+  const ancestors: Link[] = [];
+  let link = el._subs;
+  while (link) {
+    const node = link._sub;
     const seen = visited.has(node);
     if (fn(node, seen) !== false && !seen) {
       visited.add(node);
-      forEachDependent(node, visit);
+      if (node._subs) {
+        ancestors.push(link);
+        link = node._subs;
+        continue;
+      }
     }
-  };
-  forEachDependent(el, visit);
+    while (!link._nextSub && ancestors.length) link = ancestors.pop()!;
+    link = link._nextSub;
+  }
 }
 
 // A lazy node left with no subscribers while pending is kept alive by its

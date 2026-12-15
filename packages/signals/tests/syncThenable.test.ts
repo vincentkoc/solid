@@ -6,6 +6,7 @@ import {
   createRoot,
   createSignal,
   flush,
+  isPending,
   onCleanup,
   refresh,
   type SourceAccessor
@@ -149,6 +150,32 @@ describe("sync thenable support", () => {
     );
 
     expect(result()).toBe("errored: sync-reject");
+  });
+
+  it("ends pending after rejection across a deep dependency chain (D-41)", async () => {
+    const depth = 32768;
+    let reject!: (reason: Error) => void;
+    const pending = new Promise<number>((_, fail) => {
+      reject = fail;
+    });
+    const { leaf, stop } = createRoot(stop => {
+      const source = createMemo(() => pending);
+      let leaf = createMemo(() => Number(isPending(source)));
+      for (let i = 0; i < depth; i++) {
+        const previous = leaf;
+        leaf = createMemo(() => previous() + 1);
+      }
+      return { leaf, stop };
+    });
+    try {
+      flush();
+      reject(new Error("source rejected"));
+      await Promise.resolve();
+      flush();
+      expect(leaf()).toBe(depth);
+    } finally {
+      stop();
+    }
   });
 
   it("should ignore stale thenable resolution during invalidation cleanup", () => {
