@@ -53,6 +53,44 @@ describe("universal insert (static values)", () => {
 // Exercise insertExpression branches that are only reachable with a
 // pre-existing `current` state (i.e. when the effect runs again).
 describe("universal insert transitions", () => {
+  for (const concrete of [false, true]) {
+    for (const during of ["remove", "append"]) {
+      it(`preserves a ${concrete ? "concrete" : "null"} marker region when ${during} detaches its append anchor`, () => {
+        const parent = document.createElement("div");
+        document.body.appendChild(parent);
+        const foreign = document.createElement("i");
+        const tag = "solid-universal-anchor-" + during + (concrete ? "-concrete" : "-null");
+        customElements.define(
+          tag,
+          class extends HTMLElement {
+            connectedCallback() {
+              if (during === "append") foreign.remove();
+            }
+            disconnectedCallback() {
+              if (during === "remove") foreign.remove();
+            }
+          }
+        );
+        const changed = document.createElement(tag);
+        const tail = document.createElement("b");
+        const added = document.createElement("u");
+        const sibling = document.createElement("small");
+        const marker = concrete ? document.createComment("end") : null;
+        const old = during === "remove" ? [changed, tail] : [tail];
+        const target = during === "remove" ? [tail, added] : [tail, changed, added];
+        try {
+          if (marker) parent.appendChild(marker);
+          r.insert(parent, old, marker);
+          r.insert(parent, [sibling], null);
+          tail.after(foreign);
+          r.insert(parent, target, marker, old);
+          expect([...parent.childNodes]).toEqual([...target, ...(marker ? [marker] : []), sibling]);
+        } finally {
+          parent.remove();
+        }
+      });
+    }
+  }
   it("string → node replaces existing text node via cleanChildren", () => {
     const parent = document.createElement("div");
     const [value, setValue] = createSignal("before");

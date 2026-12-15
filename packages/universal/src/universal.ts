@@ -273,9 +273,15 @@ export function createRenderer({
       // append
       if (aEnd === aStart) {
         let suffix = bEnd;
-        while (suffix < bLength && !isLive(b[suffix])) suffix++;
-        const node = suffix < bLength ? b[suffix] : after;
-        while (bStart < bEnd) insertNode(parentNode, b[bStart++], node);
+        while (bStart < bEnd) {
+          while (suffix < bLength && !isLive(b[suffix])) suffix++;
+          let node = suffix < bLength ? b[suffix] : after;
+          if (node && getParentNode(node) !== parentNode) {
+            const previous = b[bStart - 1];
+            node = isLive(previous) ? getNextSibling(previous) : marker;
+          }
+          insertNode(parentNode, b[bStart++], node);
+        }
       } else if (!isLive(a[aStart])) {
         aStart++;
         // remove
