@@ -65,7 +65,6 @@ import {
 } from "./core.js";
 import { adopter, setAdopter } from "./core.js";
 import {
-  enableStagedErrors,
   handleAsync,
   isThenable,
   notifyStatus,
@@ -906,7 +905,6 @@ function pass(el: Computed<any>, tail?: 1): boolean {
   return true;
 }
 
-enableStagedErrors();
 installVerdictHooks(
   observeFlight,
   holdWork,

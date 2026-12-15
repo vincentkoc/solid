@@ -209,16 +209,11 @@ export function stageError(el: Computed<any>, error: any, inPass?: boolean): boo
   return true;
 }
 
-let stageMarkHook: typeof stageMark | undefined;
-
-export function enableStagedErrors(): void {
-  stageMarkHook = stageMark;
-}
-
 /** A derivation of a staged error carries it with the same frame, marked
  * rather than re-run, so the frame its content owns is kept (D-41). */
 function stageMark(node: Computed<any>, el: Computed<any>): void {
   if (
+    (freshHook || holdWorkHook) &&
     el._config & CONFIG_STAGED_ERROR &&
     !(node._config & (CONFIG_REDERIVE | CONFIG_STAGED_ERROR)) &&
     !(node as any)._type &&
@@ -232,6 +227,7 @@ function stageMark(node: Computed<any>, el: Computed<any>): void {
       if (
         d._dep._config & CONFIG_STAGED_ERROR &&
         !(
+          laneStageHook &&
           node._x?._transaction?._lane &&
           (!(d._dep._config & CONFIG_GUESS) || d._dep._x!._transaction === node._x._transaction)
         )
@@ -240,7 +236,7 @@ function stageMark(node: Computed<any>, el: Computed<any>): void {
         node._config |= CONFIG_STAGED_ERROR;
         queuePendingNode(node);
         // A derived store's readers re-derive from the staging (#4189).
-        (node as any)._fam?.st(STATUS_ERROR);
+        if (storeParkHook) (node as any)._fam?.st(STATUS_ERROR);
         return settlePendingSource(node);
       }
   }
@@ -310,7 +306,7 @@ export function settlePendingSource(el: Computed<any>, source: Computed<any> = e
       return (
         holdWorkHook && node._config & CONFIG_VERDICT
           ? enqueueSub(node)
-          : stageMarkHook?.(node, el),
+          : stageMark(node, el),
         false
       );
     node._time = clock;
@@ -338,7 +334,7 @@ export function settlePendingSource(el: Computed<any>, source: Computed<any> = e
       if (!node._subs && node._config & CONFIG_AUTO_DISPOSE) (released ??= []).push(node);
       // A chain's single arrival marks what a diamond's second does: graph shape
       // is not observable (D-41, #4562).
-      stageMarkHook?.(node, el);
+      stageMark(node, el);
     }
   });
 

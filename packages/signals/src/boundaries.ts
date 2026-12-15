@@ -56,7 +56,7 @@ import {
 import { emitDiagnostic, forgetThrownRead, reportDiagnostic } from "./core/dev.js";
 import { shadowSeatRestore, shadowSeatSave, shadowSwapSeat } from "./core/seat.js";
 import { NotReadyError, unwrapStatusError } from "./core/error.js";
-import { enableStagedErrors, isThenable } from "./core/async.js";
+import { isThenable } from "./core/async.js";
 import { reportClientError } from "./core/error-hooks.js";
 import { link } from "./core/graph.js";
 import { enqueueSub } from "./core/heap.js";
@@ -1104,7 +1104,6 @@ export function createErrorBoundary<T, U>(
 
 // Installed at module evaluation — present exactly when something imports a
 // boundary. An app without one pays the three null checks and nothing else.
-enableStagedErrors();
 installBoundaryHooks(
   catchStatus,
   (node, held) =>
