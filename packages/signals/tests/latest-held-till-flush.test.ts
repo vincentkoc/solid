@@ -262,7 +262,7 @@ describe("#3336: lazily created companions and store nodes carry the hold", () =
     const [a, setA] = createSignal(0);
     const [b, setB] = createSignal(0);
     const [show, setShow] = createSignal(false);
-    const runs: Array<number[] | null> = [];
+    const runs: Array<readonly number[] | null> = [];
     createRoot(() => {
       const valueA = createMemo(a);
       const valueB = createMemo(b);
@@ -329,7 +329,7 @@ describe("#3336: lazily created companions and store nodes carry the hold", () =
     const [a, setA] = createStore({ count: 0 });
     const [b, setB] = createStore({ count: 0 });
     const [show, setShow] = createSignal(false);
-    const runs: Array<number[] | null> = [];
+    const runs: Array<readonly number[] | null> = [];
     createRoot(() => {
       createMemo(() => b.count); // b.count has a node before the hold; a.count does not
       createRenderEffect(

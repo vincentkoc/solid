@@ -284,7 +284,7 @@ describe("createOptimisticStore", () => {
       const [state, setState] = createOptimisticStore({
         items: [1, 2, 3]
       });
-      const values: number[][] = [];
+      const values: (readonly number[])[] = [];
       createRoot(() =>
         createRenderEffect(
           () => [...state.items],
@@ -316,7 +316,7 @@ describe("createOptimisticStore", () => {
       const [state, setState] = createOptimisticStore({
         items: ["a", "b", "c"]
       });
-      const values: string[][] = [];
+      const values: (readonly string[])[] = [];
       createRoot(() =>
         createRenderEffect(
           () => [...state.items],
@@ -1039,7 +1039,7 @@ describe("createOptimisticStore", () => {
       // Rapid successive pushes - each draft sees the length the previous one
       // left (the draft is the writer's channel and composes on the tick's
       // own writes); readers see nothing until the flush (A28)
-      const items: number[][] = [];
+      const items: (readonly number[])[] = [];
       createRoot(() => {
         createRenderEffect(
           () => [...state.items],
@@ -1072,7 +1072,7 @@ describe("createOptimisticStore", () => {
 
     it("rapid successive array pushes in one action accumulate: each draft composes on the last", async () => {
       const [state, setState] = createOptimisticStore<{ items: number[] }>({ items: [1] });
-      const items: number[][] = [];
+      const items: (readonly number[])[] = [];
       createRoot(() => {
         createRenderEffect(
           () => [...state.items],
