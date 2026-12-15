@@ -13,6 +13,7 @@ import {
   stageError
 } from "./async.js";
 import {
+  isFunction,
   $REFRESH,
   CONFIG_ASYNC,
   CONFIG_AUTO_DISPOSE,
@@ -1828,7 +1829,7 @@ export function read<T>(el: any): T {
 
   // Dev: a read that wakes a settled dormant memo has a committed value to serve (#5307).
   let woke = false;
-  if (typeof el._fn === "function") {
+  if (isFunction(el._fn)) {
     if (__DEV__)
       woke =
         (el._flags & REACTIVE_DISPOSED) !== 0 &&
@@ -2109,7 +2110,7 @@ export function read<T>(el: any): T {
   const value = serve(el, committed ? null : (c as Computed<any> | null)) as T;
   if (
     !c &&
-    typeof el._fn === "function" &&
+    isFunction(el._fn) &&
     el._config & CONFIG_AUTO_DISPOSE &&
     !(el._statusFlags & STATUS_PENDING) &&
     !el._subs
@@ -2359,7 +2360,7 @@ export function setSignal<T>(el: Signal<T> | Computed<T>, v: T | ((prev: T) => T
 
   const currentValue = el._pendingValue === NOT_PENDING ? el._value : (el._pendingValue as T);
 
-  if (typeof v === "function") v = (v as (prev: T) => T)(currentValue);
+  if (isFunction(v)) v = (v as (prev: T) => T)(currentValue);
 
   // A write landing on a guess is its truth (F-11); one on a lane's
   // derivation is the lane's staging.
@@ -2430,7 +2431,7 @@ export function setMemo<T>(el: Computed<T>, v: T | ((prev: T) => T)): T {
     el._config & CONFIG_HELD &&
     !(el._flags & REACTIVE_MANUAL_WRITE) &&
     txOf(el) !== flushTransaction;
-  if (held && typeof v === "function") {
+  if (held && isFunction(v)) {
     const value = (v as (prev: T) => T)(el._value);
     v = () => value;
   }
@@ -2543,7 +2544,7 @@ export function markRefresh(node: Computed<any>, check?: boolean): void {
     });
     throw new Error(REACTIVE_WRITE_IN_OWNED_SCOPE_REFRESH_MESSAGE);
   }
-  if (!check && typeof node._fn === "function" && !(node._flags & REACTIVE_DISPOSED)) {
+  if (!check && isFunction(node._fn) && !(node._flags & REACTIVE_DISPOSED)) {
     // A refresh in a manual write's frame re-asks with the write as `prev`
     // (D-8, #3026). The next pass's flight is a quiet re-ask (F-9), unless an
     // input changed this tick.

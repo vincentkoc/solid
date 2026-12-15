@@ -1,4 +1,4 @@
-import { NOT_PENDING } from "./constants.js";
+import { isFunction, NOT_PENDING } from "./constants.js";
 import {
   CONFIG_AUTO_DISPOSE,
   CONFIG_CHILDREN_FORBIDDEN,
@@ -259,7 +259,7 @@ function runEffect(node: Effect<any>, type: number): void {
     }
     // The final cleanup is invoked by disposeChildren at true disposal.
     // Dev throws above. Prod must not keep a non-function: the next run calls it (#5208).
-    node._cleanup = typeof nextCleanup === "function" ? nextCleanup : undefined;
+    node._cleanup = isFunction(nextCleanup) ? nextCleanup : undefined;
   } catch (error) {
     // (D-42, dev: as above — a boundary takes it or the system halts.)
     if (__DEV__) forgetThrownRead();
@@ -373,7 +373,7 @@ export function trackedEffect(fn: () => void | (() => void), options?: NodeOptio
           `${node._name || "trackedEffect"} callback returned an invalid cleanup value. Return a cleanup function or undefined.`
         );
       }
-      node._cleanup = typeof cleanup === "function" ? cleanup : undefined;
+      node._cleanup = isFunction(cleanup) ? cleanup : undefined;
     },
     { ...options, lazy: true }
   ) as TrackedEffect;
