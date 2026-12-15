@@ -272,7 +272,6 @@ describe("#5203 Loading `on` behind a memo when content sits closer to the write
 
         const outsideAnswer = createMemo(
           () => (picked() === undefined ? undefined : new Promise<string>(() => {})),
-          undefined,
           { name: "outsideAnswer" }
         );
         createRenderEffect(outsideAnswer, () => {}, { name: "outsideEffect" });

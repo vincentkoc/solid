@@ -67,27 +67,29 @@ describe("#5307 strict read of a settled unowned async memo", () => {
     flush();
   });
 
-  it("control: an owned lazy memo stays awake after settling and reads its value", async () => {
+  it("an unobserved owned lazy memo wakes on the next read and serves its settled value", async () => {
     let runs = 0;
     let a!: () => number;
-    createRoot(() => {
+    const stop = createRoot(stop => {
       a = createMemo(
         async () => {
           runs++;
           await wait(5);
           return 2;
         },
-        undefined,
         { lazy: true }
       );
+      return stop;
     });
+    expect(runs).toBe(0);
     expect(() => strict(() => a())).toThrow("[PENDING_ASYNC_UNTRACKED_READ]");
     await wait(20);
     flush();
     expect(strict(() => a())).toBe(2);
-    expect(runs).toBe(1);
+    expect(runs).toBe(2);
     await wait(20);
     flush();
+    stop();
   });
 
   it("control: an owned memo is not woken and reads its value", async () => {
