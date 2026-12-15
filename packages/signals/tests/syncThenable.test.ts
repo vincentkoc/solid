@@ -312,6 +312,76 @@ describe("sync async iterator support", () => {
     expect(value()).toBe(3); // Last sync value
   });
 
+  it.each(["bare", "thenable"])("drains a long initial burst of %s iterator results", shape => {
+    const count = 65_536;
+    let pulls = 0;
+    const iterator = {
+      next() {
+        const value = ++pulls;
+        const step = { done: value > count, value };
+        return shape === "bare" ? step : syncThenable(step);
+      },
+      [Symbol.asyncIterator]() {
+        return this;
+      }
+    };
+    createRoot(dispose => {
+      try {
+        const read = createMemo(() => iterator as unknown as AsyncIterable<number>);
+        expect(read()).toBe(count);
+        expect(pulls).toBe(count + 1);
+      } finally {
+        dispose();
+      }
+    });
+  });
+
+  it.each(["direct", "thenable", "deferred"] as const)(
+    "closes a %s iterator acquired while its owner is being disposed",
+    async path => {
+      const gate = Promise.withResolvers<AsyncIterable<number>>();
+      const events: string[] = [];
+      let stop!: () => void;
+      const source: AsyncIterable<number> = {
+        [Symbol.asyncIterator]() {
+          events.push("open");
+          stop();
+          return {
+            next() {
+              events.push("pull");
+              return Promise.resolve({ done: true as const, value: undefined });
+            },
+            return() {
+              events.push("close");
+              return Promise.resolve({ done: true as const, value: undefined });
+            }
+          };
+        }
+      };
+      try {
+        createRoot(dispose => {
+          stop = dispose;
+          const memo = createMemo(() => {
+            if (path === "direct") return source;
+            return (path === "thenable"
+              ? syncThenable(source)
+              : gate.promise) as unknown as PromiseLike<number>;
+          });
+          if (path === "deferred") createRenderEffect(memo, () => {});
+        });
+        flush();
+        if (path === "deferred") gate.resolve(source);
+        await Promise.resolve();
+        flush();
+        expect(events).toEqual(["open", "close"]);
+        stop();
+        expect(events).toEqual(["open", "close"]);
+      } finally {
+        stop();
+      }
+    }
+  );
+
   it("should handle sync iterator that is immediately done", () => {
     const syncIterator = {
       next() {
@@ -422,6 +492,42 @@ describe("sync async iterator support", () => {
     // The post-gap pulls (bare 3, bare done) drain through the async write path.
     expect(value()).toBe(3);
   });
+
+  it.each(["initial", "pending"] as const)(
+    "stops pulling when a %s yield closes the owner",
+    async phase => {
+      let stop!: () => void;
+      let pulls = 0;
+      let returns = 0;
+      const gate = Promise.withResolvers<IteratorResult<number>>();
+      const source = {
+        [Symbol.asyncIterator]() {
+          return {
+            next() {
+              if (++pulls > 1) return { done: true, value: undefined };
+              if (phase === "pending") return gate.promise;
+              stop();
+              return { done: false, value: 1 };
+            },
+            return() {
+              returns++;
+              return { done: true, value: undefined };
+            }
+          };
+        }
+      };
+      createRoot(dispose => {
+        stop = dispose;
+        const read = createMemo(() => source as unknown as AsyncIterable<number>);
+        if (phase === "initial") read();
+        else createRenderEffect(read, () => stop());
+      });
+      gate.resolve({ done: false, value: 1 });
+      await Promise.resolve();
+      flush();
+      expect([returns, pulls]).toEqual([1, 1]);
+    }
+  );
 
   it("should call async iterator return when invalidated", () => {
     let returnCalls = 0;
