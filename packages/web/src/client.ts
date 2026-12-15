@@ -2634,10 +2634,15 @@ export function hydrate(code, element, options = {}) {
   // Removes the placeholder template and everything after it through its
   // `<!--pl-id-->` end marker.
   sharedConfig.cleanupFragment = id => {
-    for (let node = document.getElementById("pl-" + id), next; node; node = next) {
-      next = node.nextSibling;
-      node.remove();
-      if (node.nodeType === 8 && node.nodeValue === "pl-" + id) break;
+    const opening = document.getElementById("pl-" + id);
+    if (!opening) return;
+    for (let node = opening.nextSibling; node; node = node.nextSibling) {
+      if (node.nodeType !== 8 || node.nodeValue !== "pl-" + id) continue;
+      const range = opening.ownerDocument.createRange();
+      range.setStartBefore(opening);
+      range.setEndAfter(node);
+      range.deleteContents();
+      break;
     }
   };
   sharedConfig.registry = new Map();
