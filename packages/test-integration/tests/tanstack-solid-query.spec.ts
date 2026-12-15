@@ -1,13 +1,13 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { exec, mkdir, rm } from "shelljs";
+import { mkdir, rm } from "shelljs";
 import { download, extract } from "gitly";
+import { locateCompilerBinding, pack } from "./workspace-packages.js";
 import {
   appendFileSync,
   existsSync,
   readFileSync,
   readdirSync,
   realpathSync,
-  statSync,
   writeFileSync
 } from "fs";
 import { dirname, join, resolve } from "path";
@@ -85,14 +85,6 @@ function run(command: string, cwd: string, env: NodeJS.ProcessEnv = process.env)
   if (result.error) throw result.error;
   if (result.signal) throw new Error(`\`${command}\` was killed by ${result.signal}`);
   if (result.status !== 0) throw new Error(`\`${command}\` exited with ${result.status}`);
-}
-
-function pack(packageRoot: string) {
-  const pkg = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8"));
-  const result = exec("npm pack --json", { cwd: packageRoot, silent: true });
-  if (result.code !== 0) throw new Error(`npm pack failed in ${packageRoot}:\n${result.stderr}`);
-  const packedPkg = JSON.parse(result.stdout)[0].filename;
-  return { name: pkg.name as string, path: join(packageRoot, packedPkg) };
 }
 
 // TEMPORARY — delete this block and the patch file once TanStack's adapter
@@ -190,51 +182,6 @@ function applySharedConfigMigration(repoDir: string) {
   }
 }
 
-// Newest mtime under a directory tree — the honest "when was this last
-// touched" for a source folder.
-function newestMtime(dir: string): number {
-  let newest = 0;
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const full = join(dir, entry.name);
-    const mtime = entry.isDirectory() ? newestMtime(full) : statSync(full).mtimeMs;
-    if (mtime > newest) newest = mtime;
-  }
-  return newest;
-}
-
-// The native binding `pnpm --filter @solidjs/compiler run build` leaves next
-// to index.js, in the loader's own preference order. The published package
-// ships no local binary (see its "files"), so the packed tarball needs this
-// handed to it explicitly.
-function locateCompilerBinding(): string {
-  const compilerDir = packageRoot("compiler");
-  const { platform, arch } = process;
-  const suffix =
-    platform === "darwin" && (arch === "x64" || arch === "arm64")
-      ? `darwin-${arch}`
-      : platform === "linux" && (arch === "x64" || arch === "arm64")
-        ? `linux-${arch}-gnu`
-        : platform === "win32" && arch === "x64"
-          ? "win32-x64-msvc"
-          : null;
-  const candidates = suffix ? [`compiler.${suffix}.node`, "compiler.node"] : ["compiler.node"];
-  const found = candidates.map(file => join(compilerDir, file)).find(existsSync);
-  if (!found) {
-    throw new Error(
-      "packages/compiler has no native binding. Run `pnpm --filter @solidjs/compiler run build` first."
-    );
-  }
-  // A binding older than the compiler's sources would silently gate the
-  // release on the previous compiler — the exact failure this gate exists
-  // to catch. (CI builds it in the release job; this guards local runs.)
-  if (statSync(found).mtimeMs < newestMtime(join(compilerDir, "src"))) {
-    throw new Error(
-      `${found} is older than packages/compiler/src. Rebuild with \`pnpm --filter @solidjs/compiler run build\`.`
-    );
-  }
-  return found;
-}
-
 describe("TanStack Solid Query against workspace-built core", () => {
   const queryRepoDir = resolve(
     join(__dirname, "fixtures", "downloaded", QUERY_REPO.replace(/[#/]/g, "-"))
@@ -257,7 +204,7 @@ describe("TanStack Solid Query against workspace-built core", () => {
     if (!existsSync(join(packageRoot("babel-plugin"), "index.js"))) {
       throw new Error("packages/babel-plugin is not built. Run `pnpm build` first.");
     }
-    compilerBinding = locateCompilerBinding();
+    compilerBinding = locateCompilerBinding(packageRoot("compiler"));
     tarballs = [...CORE_PACKAGES, ...COMPILER_PACKAGES].map(dir => pack(packageRoot(dir)));
 
     // Fresh download every run: the gate must see TanStack's current branch

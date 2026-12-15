@@ -2,7 +2,8 @@ import { afterAll, beforeAll, describe, test } from "vitest";
 import { execFileSync, execSync } from "node:child_process";
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
+import { pack } from "./workspace-packages.js";
 
 describe("Packed package type resolution", () => {
   const fixtureSource = resolve(__dirname, "..", "fixtures", "packaged-types", "nodenext-cjs");
@@ -24,13 +25,8 @@ describe("Packed package type resolution", () => {
       const packageRoot = join(repoRoot, "packages", dir);
       if (!existsSync(join(packageRoot, "dist")))
         throw new Error(`Package is not built: ${packageRoot}`);
-      const packed = execSync("npm pack --json", {
-        cwd: packageRoot,
-        encoding: "utf8",
-        env: { ...process.env, npm_config_pack_destination: fixtureRun }
-      });
-      const [{ name, filename }] = JSON.parse(packed);
-      manifest.dependencies[name] = `file:./${filename}`;
+      const { name, path } = pack(packageRoot, fixtureRun);
+      manifest.dependencies[name] = `file:./${basename(path)}`;
     }
     writeFileSync(manifestPath, JSON.stringify(manifest));
     execSync("npm install --ignore-scripts", { cwd: fixtureRun, stdio: "inherit" });
