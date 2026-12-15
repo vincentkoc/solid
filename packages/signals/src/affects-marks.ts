@@ -23,11 +23,25 @@ import { ext } from "./core/core.js";
 import { enqueueSub } from "./core/heap.js";
 import { GlobalQueue } from "./core/scheduler.js";
 import type { Computed, Link, Signal } from "./core/types.js";
+import type { StoreFamily } from "./store/target.js";
 
 export type Marked = Signal<any> | Computed<any>;
 
 /** Live marks, every declarer — the gate on the probe's walk. */
 let active = 0;
+
+function* familySlots(family: StoreFamily): Generator<Marked> {
+  for (const target of family.live) {
+    for (const nodes of [target.n, target.h])
+      if (nodes)
+        for (const key of Reflect.ownKeys(nodes)) {
+          const slot = nodes[key];
+          if (slot) yield slot;
+        }
+    if (target.k) yield target.k;
+    if (target.dk) yield target.dk;
+  }
+}
 
 /** The verdict readers downstream of `node` — through derivations, stopping
  * at effects — re-derive: the mark's one notification (a probe's answer
@@ -43,19 +57,37 @@ export function repoll(
   seen = new Set<Computed<any>>(),
   readers = CONFIG_VERDICT | CONFIG_AUTHORITATIVE
 ): void {
-  for (let s = node._subs; s !== null; s = s._nextSub) {
-    const sub = s._sub;
+  const pending: ({ link: Link; readers: number } | { slots: Generator<Marked> })[] = [];
+  let link = node._subs;
+  for (;;) {
+    if (link === null) {
+      const rest = pending.pop();
+      if (!rest) return;
+      if ("slots" in rest) {
+        const slot = rest.slots.next();
+        if (!slot.done) {
+          pending.push(rest);
+          link = slot.value._subs;
+          readers = CONFIG_VERDICT;
+        }
+      } else {
+        link = rest.link;
+        readers = rest.readers;
+      }
+      continue;
+    }
+    const sub = link._sub;
+    link = link._nextSub;
     if (seen.has(sub)) continue;
     seen.add(sub);
     if (sub._config & readers) enqueueSub(sub);
-    if (!(sub as any)._type) repoll(sub, seen, readers);
-    // A derived store's derive: its leaves' readers derive from it too
-    // (store/projection.ts; a live target's property, has and keys nodes).
-    const fam = (sub as any)._fam;
-    if (fam)
-      for (const t of fam.live)
-        for (const o of [t.n, t.h, { k: t.k, d: t.dk }])
-          if (o) for (const k of Reflect.ownKeys(o)) o[k] && repoll(o[k], seen, CONFIG_VERDICT);
+    const children = (sub as any)._type ? null : sub._subs;
+    const family: StoreFamily | undefined = (sub as any)._fam;
+    if (children || family) {
+      if (link) pending.push({ link, readers });
+      if (family) pending.push({ slots: familySlots(family) });
+      link = children;
+    }
   }
 }
 

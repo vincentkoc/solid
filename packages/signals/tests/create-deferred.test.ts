@@ -66,6 +66,43 @@ describe("createDeferred (D-40)", () => {
     }
   });
 
+  it("delivers an equal deferred landing to readers at the end of a deep memo chain", async () => {
+    const [waiting, setWaiting] = createSignal(false);
+    const gate = gated();
+    const verdicts: boolean[] = [];
+    const { source, stop } = createRoot(stop => ({
+      source: createDeferred(() => (waiting() ? gate.wait(1) : 1)),
+      stop
+    }));
+    expect(source()).toBe(1);
+    setWaiting(true);
+    flush();
+    const { tip, release } = createRoot(release => {
+      let tip = source;
+      for (let i = 0; i < 65536; i++) {
+        const previous = tip;
+        tip = createMemo(() => previous());
+      }
+      createRenderEffect(
+        () => isPending(tip),
+        v => void verdicts.push(v)
+      );
+      return { tip, release };
+    });
+    try {
+      flush();
+      expect(verdicts).toEqual([true]);
+      const answer = until(tip);
+      gate.gates.shift()!();
+      await tick();
+      expect(await answer).toBe(1);
+      expect(verdicts).toEqual([true, false]);
+    } finally {
+      release();
+      stop();
+    }
+  });
+
   it("panels: the write commits now, each panel lags to its own landing, isPending per panel", async () => {
     const [period, setPeriod] = createSignal(1);
     const fast = gated();
