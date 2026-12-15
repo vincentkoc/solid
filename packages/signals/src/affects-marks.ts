@@ -29,6 +29,32 @@ export type Marked = Signal<any> | Computed<any>;
 /** Live marks, every declarer — the gate on the probe's walk. */
 let active = 0;
 
+type ReaderWalk = Generator<ReaderWalk, void>;
+
+function* pollReaders(node: Marked, seen: Set<Computed<any>>, readers: number): ReaderWalk {
+  for (let s = node._subs; s !== null; s = s._nextSub) {
+    const sub = s._sub;
+    if (seen.has(sub)) continue;
+    seen.add(sub);
+    if (sub._config & readers) enqueueSub(sub);
+    if (!(sub as any)._type) yield pollReaders(sub, seen, readers);
+    // A derived store's derive: its leaves' readers derive from it too
+    // (store/projection.ts; a live target's property, has and keys nodes).
+    const fam = (sub as any)._fam;
+    if (fam)
+      for (const t of fam.live)
+        for (const o of [t.n, t.h, { k: t.k, d: t.dk }])
+          if (o)
+            for (const k of Reflect.ownKeys(o))
+              if (o[k]) yield pollReaders(o[k], seen, CONFIG_VERDICT);
+  }
+}
+
+interface PollCursor {
+  readers: ReaderWalk;
+  parent: PollCursor | undefined;
+}
+
 /** The verdict readers downstream of `node` — through derivations, stopping
  * at effects — re-derive: the mark's one notification (a probe's answer
  * changed with no value notifying anyone). Truth readers (`until`, the
@@ -43,19 +69,26 @@ export function repoll(
   seen = new Set<Computed<any>>(),
   readers = CONFIG_VERDICT | CONFIG_AUTHORITATIVE
 ): void {
-  for (let s = node._subs; s !== null; s = s._nextSub) {
-    const sub = s._sub;
-    if (seen.has(sub)) continue;
-    seen.add(sub);
-    if (sub._config & readers) enqueueSub(sub);
-    if (!(sub as any)._type) repoll(sub, seen, readers);
-    // A derived store's derive: its leaves' readers derive from it too
-    // (store/projection.ts; a live target's property, has and keys nodes).
-    const fam = (sub as any)._fam;
-    if (fam)
-      for (const t of fam.live)
-        for (const o of [t.n, t.h, { k: t.k, d: t.dk }])
-          if (o) for (const k of Reflect.ownKeys(o)) o[k] && repoll(o[k], seen, CONFIG_VERDICT);
+  let cursor: PollCursor | undefined = {
+    readers: pollReaders(node, seen, readers),
+    parent: undefined
+  };
+  try {
+    while (cursor) {
+      const step = cursor.readers.next();
+      if (step.done) cursor = cursor.parent;
+      else cursor = { readers: step.value, parent: cursor };
+    }
+  } catch (error) {
+    while (cursor) {
+      try {
+        cursor.readers.return();
+      } catch {
+        // IteratorClose preserves the original throw completion.
+      }
+      cursor = cursor.parent;
+    }
+    throw error;
   }
 }
 
