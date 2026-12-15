@@ -34,7 +34,7 @@ import {
 import { clearInFlight } from "./async.js";
 import { clearDeps, unobserved } from "./graph.js";
 import { deleteFromHeap } from "./heap.js";
-import { dirtyQueue, globalQueue, pendingNodes, schedule } from "./scheduler.js";
+import { globalQueue, pendingNodes, schedule } from "./scheduler.js";
 import type { Computed, Disposable, NodeExtension, Owner, Root } from "./types.js";
 
 // L2 (step 2): the parked frame. A pass parks the previous frame's children
@@ -188,7 +188,7 @@ export function disposeChildren(root: Owner, disposeSelf = false, parked?: boole
       // comes back to life (post-unmount runs, leaked cleanups, #2983).
       // deleteFromHeap self-guards on the in-heap flags (and tolerates plain
       // Owners, whose _flags is undefined), so no gate here.
-      deleteFromHeap(child, dirtyQueue);
+      deleteFromHeap(child);
       clearDeps(child);
       // The chain is detached above so a node a cleanup links mid-drain lands
       // on the fresh head and survives. Pointing each drained child's prev at

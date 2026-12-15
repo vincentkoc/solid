@@ -217,7 +217,7 @@ import type {
 // phase the write came from (#3291).
 GlobalQueue._update = el => {
   if ((el as any)._type === EFFECT_TRACKED) {
-    deleteFromHeap(el, dirtyQueue);
+    deleteFromHeap(el);
     (el as any)._modified = true;
     globalQueue.enqueue(EFFECT_USER, (el as any)._run);
   }
@@ -227,7 +227,7 @@ GlobalQueue._update = el => {
   // A lane frame member follows mainline writes only: the lane's dirty is
   // cancelled (#3698, #4137). Folded away without the lane engine.
   else if (laneStageHook && el._flags & REACTIVE_ZOMBIE && laneFrameMember(el)) {
-    deleteFromHeap(el, dirtyQueue);
+    deleteFromHeap(el);
     el._flags &= ~(REACTIVE_DIRTY | REACTIVE_CHECK | REACTIVE_LANE_DIRTY);
   }
   // A reader the landing re-derives whose frame flight the seam parked
@@ -339,7 +339,7 @@ function releaseSubtree(owner: Owner): void {
         comp._flags &= ~REACTIVE_SNAPSHOT_STALE;
         comp._flags |= REACTIVE_DIRTY;
         if (dirtyQueue._min > comp._height) dirtyQueue._min = comp._height;
-        insertIntoHeap(comp, dirtyQueue);
+        insertIntoHeap(comp);
       }
     }
     releaseSubtree(child);
@@ -428,7 +428,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
   const replaced = el._config & CONFIG_STAGED_ERROR;
   let linked: unknown;
   if (!create) {
-    deleteFromHeap(el, dirtyQueue);
+    deleteFromHeap(el);
     // A pending flight is the hold's own work (#3884), and so is a held async
     // memo's re-run with no window of its own (D-25, `holdWork`): clear the
     // verdict posture before the flight is superseded, or a frame read would
@@ -817,7 +817,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       // Lane work notifies its members as lane work (`laneDirty`).
       if (el._subs !== null) lane !== null ? laneDirty(el, lane) : insertSubs(el);
     } else if (el._height != oldHeight) {
-      for (let s = el._subs; s !== null; s = s._nextSub) insertIntoHeapHeight(s._sub, dirtyQueue);
+      for (let s = el._subs; s !== null; s = s._nextSub) insertIntoHeapHeight(s._sub);
     }
 
     // Silent recovery to an unchanged value: re-run dependents still holding the
@@ -1745,7 +1745,7 @@ export function resyncUnflushedCompanions(): void {
 export function pullComputed(owner: Computed<any>, c: Computed<any>): void {
   if (owner._height >= dirtyQueue._min || owner._flags & REACTIVE_CHECK) {
     markNode(c);
-    markHeap(dirtyQueue);
+    markHeap();
     updateIfNecessary(owner);
   }
   // A fresh-pull waiter (awaitable refresh) recomputes a dirty source inline:
@@ -2448,7 +2448,7 @@ export function setMemo<T>(el: Computed<T>, v: T | ((prev: T) => T)): T {
     // The staging it replaced came from inputs the writer never saw: the hold
     // re-derives over the write (D-8).
     el._flags = (el._flags & ~REACTIVE_CHECK) | REACTIVE_DIRTY;
-    insertIntoHeap(el, dirtyQueue);
+    insertIntoHeap(el);
     schedule();
   } else if (el._pendingValue !== NOT_PENDING) el._flags |= REACTIVE_MANUAL_WRITE;
   return v;
@@ -2553,7 +2553,7 @@ export function markRefresh(node: Computed<any>, check?: boolean): void {
       (node._flags & (REACTIVE_DIRTY | REACTIVE_CHECK | REACTIVE_IN_HEAP) ? 0 : REACTIVE_REASK);
     // Observe: a refresh is a root cause; the run points here.
     if (__OBSERVE__ && attrHooks !== null) attrHooks.refreshed(node);
-    insertIntoHeap(node, dirtyQueue);
+    insertIntoHeap(node);
     schedule();
   }
 }
