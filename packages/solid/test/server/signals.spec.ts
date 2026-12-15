@@ -860,6 +860,77 @@ describe("Server owner tree", () => {
     expect(cleanups).toEqual(["child", "parent"]);
   });
 
+  test("disposes deeply nested server roots in child-first order", () => {
+    const depth = 32768;
+    const cleaned: number[] = [];
+    const { root, stop } = createRoot(stop => ({ root: getOwner()!, stop }));
+    let parent = root;
+    for (let i = 0; i < depth; i++) {
+      parent = runWithOwner(parent, () =>
+        createRoot(() => {
+          onCleanup(() => cleaned.push(i));
+          return getOwner()!;
+        })
+      );
+    }
+    stop();
+    expect(cleaned).toEqual(Array.from({ length: depth }, (_, i) => depth - 1 - i));
+  });
+
+  test("a sibling disposed during teardown cannot redirect the walk into a new root", () => {
+    const cleaned: string[] = [];
+    const error = new Error("cleanup");
+    let stopDetached!: () => void;
+    const stopParent = createRoot(stop => {
+      createRoot(() => onCleanup(() => cleaned.push("last")));
+      const stopSibling = createRoot(dispose => {
+        onCleanup(() => cleaned.push("sibling"));
+        return dispose;
+      });
+      createRoot(() =>
+        onCleanup(() => {
+          stopSibling();
+          stopDetached = runWithOwner(null, () =>
+            createRoot(dispose => {
+              onCleanup(() => cleaned.push("detached"));
+              return dispose;
+            })
+          );
+          throw error;
+        })
+      );
+      return stop;
+    });
+    expect(stopParent).toThrow(error);
+    expect(cleaned).toEqual(["sibling", "last"]);
+    stopDetached();
+    expect(cleaned).toEqual(["sibling", "last", "detached"]);
+  });
+
+  test("a cleanup can retire the resetting owner without resetting a later root", () => {
+    const cleanups: string[] = [];
+    let stopNext!: () => void;
+    const owner = createRoot(stop => {
+      createRoot(() =>
+        onCleanup(() => {
+          stop();
+          stopNext = runWithOwner(null, () =>
+            createRoot(dispose => {
+              onCleanup(() => cleanups.push("next root"));
+              createRoot(() => onCleanup(() => cleanups.push("next child")));
+              return dispose;
+            })
+          );
+        })
+      );
+      return getOwner()!;
+    });
+    resetOwnerForRerun(owner);
+    expect(cleanups).toEqual([]);
+    stopNext();
+    expect(cleanups).toEqual(["next child", "next root"]);
+  });
+
   test("disposing a parent does not dispose an owner recycled into another root", () => {
     let disposeParent!: () => void;
     let disposeChild!: () => void;

@@ -233,6 +233,7 @@ let currentOwner: SSROwner | null = null;
 // just re-allocate beyond the cap.
 const OWNER_POOL_MAX = 4096;
 const ownerPool: SSROwner[] = [];
+let runningOwnerCleanup = false;
 
 /** @internal */
 export function formatChildId(prefix: string, id: number): string {
@@ -558,7 +559,8 @@ function recycleOwner(node: SSROwner): void {
   if (node._rootDisposer) node._rootDisposer = undefined;
   node.id = undefined;
   node._context = defaultSSRContext;
-  if (ownerPool.length < OWNER_POOL_MAX) ownerPool.push(node);
+  // A reentrant disposal can retire an owner whose retry is still unwinding.
+  if (!runningOwnerCleanup && ownerPool.length < OWNER_POOL_MAX) ownerPool.push(node);
 }
 
 function unlinkOwner(node: SSROwner): void {
@@ -574,9 +576,29 @@ function unlinkOwner(node: SSROwner): void {
   node._nextSibling = null;
 }
 
+function runOwnerCleanups(node: SSROwner, error: [unknown] | undefined): [unknown] | undefined {
+  const cleanups = node._disposal!;
+  node._disposal = null;
+  const previous = runningOwnerCleanup;
+  runningOwnerCleanup = true;
+  try {
+    const many = Array.isArray(cleanups);
+    for (let i = many ? cleanups.length - 1 : 0; i >= 0; i--) {
+      try {
+        (many ? cleanups[i] : cleanups)();
+      } catch (e) {
+        error ||= [e];
+      }
+    }
+  } finally {
+    runningOwnerCleanup = previous;
+  }
+  return error;
+}
+
 /**
  * Tears down `owner` (optionally) and all of its descendants. Walks the
- * forward-only `_firstChild` -> `_nextSibling` chain, recursively disposing
+ * forward-only `_firstChild` -> `_nextSibling` chain, disposing
  * each child with `self=true`, then runs the owner's own `_disposal` queue
  * in unwind order (later registrations first) and resets `_firstChild` /
  * `_childCount`. A cleanup that throws does not stop the walk: every cleanup
@@ -591,67 +613,46 @@ function unlinkOwner(node: SSROwner): void {
  * @internal
  */
 export function disposeOwner(owner: Owner, self: boolean = true): void {
-  const node = owner as unknown as SSROwner;
-  if (node._disposed) return;
-  // Leaf fast path: no children, no cleanup. Most For/Repeat row owners
-  // hit this — `<li>` row bodies don't onCleanup and don't spawn nested
-  // owners. Skips the recursion stack frame and the work-detection branches.
-  if (!node._firstChild && !node._disposal) {
-    if (self) {
-      node._disposed = true;
-      unlinkOwner(node);
-      recycleOwner(node);
-    } else {
-      // Id slots can be consumed without creating child owners
-      // (createUniqueId, ssrScope reservations, client-computed slots), so a
-      // retry reset (`self=false`) must still rewind the counter — otherwise
-      // every boundary discovery pass drifts the ids of the eventual
-      // successful run past the client's (#2900).
-      node._childCount = 0;
-      node._scopeSlot = -1;
-    }
-    return;
-  }
-  if (self) node._disposed = true;
-  // A cleanup that throws stops neither the rest of the tree nor this
-  // owner's other cleanups (#4193): the first error is rethrown once the
-  // walk is done — a child's walk rethrows its own, collected here.
+  const root = owner as unknown as SSROwner;
+  const parents: SSROwner[] = [];
+  let node = root;
+  let returning = false;
   let error: [unknown] | undefined;
-  let child = node._firstChild;
-  while (child) {
-    const next = child._nextSibling;
-    try {
-      disposeOwner(child as unknown as Owner, true);
-    } catch (e) {
-      error ||= [e];
-    }
-    child = next;
-  }
-  node._firstChild = null;
-  node._childCount = 0;
-  // Defensive: a kept-alive owner (`self=false`) re-runs from its own,
-  // settled id. The slot is swap-owned (`ssrScope` restores it in `finally`),
-  // so this is never observed set here — pinned by `ownerId`'s dev check.
-  node._scopeSlot = -1;
-  // Detached before it runs, mirroring the client `runDisposal` (#3601): a
-  // cleanup that re-enters this owner's disposal must find nothing to re-run.
-  const d = node._disposal;
-  node._disposal = null;
-  // Unwind order, mirroring the client `runDisposal` (#3572): later
-  // registrations run before earlier ones.
-  if (d) {
-    const many = Array.isArray(d);
-    for (let i = many ? d.length - 1 : 0; i >= 0; i--)
-      try {
-        (many ? d[i] : d)();
-      } catch (e) {
-        error ||= [e];
+  for (;;) {
+    let next: SSROwner | null;
+    if (!returning && node._disposed) {
+      next = node._nextSibling;
+    } else {
+      const disposeSelf = self || node !== root;
+      if (!returning) {
+        if (disposeSelf) node._disposed = true;
+        if (node._firstChild) {
+          parents.push(node);
+          node = node._firstChild;
+          continue;
+        }
       }
+      if (returning || !disposeSelf || node._disposal) {
+        node._firstChild = null;
+        node._childCount = 0;
+        node._scopeSlot = -1;
+        if (node._disposal) error = runOwnerCleanups(node, error);
+      }
+      next = node._nextSibling;
+      if (disposeSelf) {
+        unlinkOwner(node);
+        recycleOwner(node);
+      }
+    }
+    if (!parents.length) break;
+    if (next) {
+      node = next;
+      returning = false;
+    } else {
+      node = parents.pop()!;
+      returning = true;
+    }
   }
-  if (self) unlinkOwner(node);
-  // Recycle the disposed owner. Skip the root case (`self=false`) and the
-  // already-pooled case so we don't double-add.
-  if (self) recycleOwner(node);
   if (error) throw error[0];
 }
 
