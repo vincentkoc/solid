@@ -2270,12 +2270,15 @@ describe("Async Iterable Hydration — buffered multi-yield replay", () => {
 
   test("store hydration reads the snapshot result value once", () => {
     const value = vi.fn().mockReturnValueOnce([7]).mockReturnValue([8]);
-    const next = vi.fn().mockReturnValue({ done: true }).mockReturnValueOnce({
-      done: false,
-      get value() {
-        return value();
-      }
-    });
+    const next = vi
+      .fn()
+      .mockReturnValue({ done: true })
+      .mockReturnValueOnce({
+        done: false,
+        get value() {
+          return value();
+        }
+      });
     startHydration({ t0: { [Symbol.asyncIterator]: () => ({ next }) } });
     const [store, dispose] = createRoot(
       dispose => [createProjection<number[]>(() => {}, [0]), dispose] as const,
@@ -2295,7 +2298,8 @@ describe("Async Iterable Hydration — buffered multi-yield replay", () => {
     snapshot[1] = undefined;
     startHydration({ t0: createCompletableBufferedIterable([snapshot], true) });
     const [store, dispose] = createRoot(
-      dispose => [createProjection<(number | undefined)[]>(() => {}, [7, 8, 9, 10]), dispose] as const,
+      dispose =>
+        [createProjection<(number | undefined)[]>(() => {}, [7, 8, 9, 10]), dispose] as const,
       { id: "t" }
     );
     try {
@@ -2307,6 +2311,33 @@ describe("Async Iterable Hydration — buffered multi-yield replay", () => {
       dispose();
     }
   });
+
+  test.each(["store", "projection"] as const)(
+    "the first %s snapshot removes seed keys inherited by the replacement",
+    kind => {
+      const initial = { keep: 0, toString: 1, valueOf: 2 };
+      startHydration({ t0: createCompletableBufferedIterable([{ keep: 4 }], true) });
+      const [store, dispose] = createRoot(
+        dispose => {
+          const row =
+            kind === "store"
+              ? createStore<typeof initial>(() => {}, initial)[0]
+              : createProjection<typeof initial>(() => {}, initial);
+          return [row, dispose] as const;
+        },
+        { id: "t" }
+      );
+      try {
+        flush();
+        expect(store.keep).toBe(4);
+        expect(Object.keys(store)).toEqual(["keep"]);
+        expect(Object.hasOwn(store, "toString")).toBe(false);
+        expect(Object.hasOwn(store, "valueOf")).toBe(false);
+      } finally {
+        dispose();
+      }
+    }
+  );
 
   test("store buffered backlog: hydration pass sees first-yield state, then ONE conflated update", async () => {
     // Array-shaped projection stream, the Repeat-over-createProjection wire
