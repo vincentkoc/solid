@@ -148,6 +148,33 @@ afterAll(() => {
 });
 
 describe.each(["babel", "oxc"])("%s", compiler => {
+  test.each(["dom", "ssr", "universal"])(
+    "%s preserves __proto__ as an own component prop",
+    async generate => {
+      const source = `
+      export function collect(Probe, value, read) {
+        return [
+          <Probe __proto__="given" />, <Probe __proto__={null} />,
+          <Probe __proto__={value} />, <Probe __proto__={{ data: 1 }} />,
+          <Probe __proto__={read()} />
+        ];
+      }
+    `;
+      const runtime = await loadModule(compile(compiler, false, source, { generate }));
+      const supplied = { inherited: true };
+      const read = vi.fn(() => supplied);
+      const props = runtime.collect(p => p, supplied, read);
+      expect(read).not.toHaveBeenCalled();
+      for (const p of props) {
+        expect(Object.getPrototypeOf(p)).toBe(Object.prototype);
+        expect(Object.keys(p)).toEqual(["__proto__"]);
+      }
+      expect(props.map(p => p.__proto__)).toEqual(["given", null, supplied, { data: 1 }, supplied]);
+      expect(props[2].__proto__).toBe(supplied);
+      expect(read).toHaveBeenCalledTimes(1);
+    }
+  );
+
   describe.each([false, true])("hydratable=%s", hydratable => {
     let runtime;
     beforeAll(async () => {

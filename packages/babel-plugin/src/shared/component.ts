@@ -42,6 +42,12 @@ function isSimpleOptionalMemberExpression(
   );
 }
 
+function componentDataProperty(key: t.Expression, value: t.Expression) {
+  return t.isIdentifier(key, { name: "__proto__" })
+    ? t.objectProperty(t.stringLiteral("__proto__"), value, true)
+    : t.objectProperty(key, value);
+}
+
 function convertComponentIdentifier(
   node: t.JSXIdentifier | t.JSXMemberExpression | t.JSXNamespacedName
 ): t.Expression {
@@ -332,8 +338,8 @@ export default function transformComponent(
                 )
               );
             }
-          } else runningObject.push(t.objectProperty(id, value.expression as t.Expression));
-        else runningObject.push(t.objectProperty(id, value));
+          } else runningObject.push(componentDataProperty(id, value.expression as t.Expression));
+        else runningObject.push(componentDataProperty(id, value));
       }
     });
 
