@@ -711,10 +711,10 @@ const shadowHost = node => (node.nodeType === 11 ? node.host : undefined);
 // shadow root's host.
 const parentOf = node => node._$host || node.parentNode || shadowHost(node);
 
-function findOwner(node, state) {
+function findOwner(node, state, distanceOnly) {
   let distance = 0;
   while (node) {
-    if (state.owners.has(node)) return { owner: node, distance };
+    if (state.owners.has(node)) return distanceOnly ? distance : node;
     distance++;
     node = parentOf(node);
   }
@@ -2959,49 +2959,38 @@ export function runHydrationEvents() {
         // eventHandler deletes `target` when it finishes, so each replay
         // defines it again.
         const target = origin || e.target;
-        const replay = (container, state) => (
-          Object.defineProperty(e, "target", { configurable: true, value: target }),
-          eventHandler(e, container, state)
-        );
-        let matchContainer, matchState, matchDistance, matches;
+        const matches = [];
         for (const [container, state] of delegatedContainers) {
           if (!state.handlers.has(e.type)) continue;
-          const entry = findOwner(target, state);
-          if (!entry) continue;
-          if (matchContainer) {
-            if (!matches)
-              matches = [
-                {
-                  container: matchContainer,
-                  state: matchState,
-                  distance: matchDistance
-                }
-              ];
-            matches.push({ container, state, distance: entry.distance });
-          } else {
-            matchContainer = container;
-            matchState = state;
-            matchDistance = entry.distance;
+          const distance = findOwner(target, state, true);
+          if (distance != null) matches.push([distance, container, state]);
+        }
+        let first = true;
+        for (const [, container, state] of matches.sort((a, b) => a[0] - b[0])) {
+          // Native bubbling reads the stop flag even when a handler shadows its getter.
+          if (!first && Reflect.get(Event.prototype, "cancelBubble", e)) break;
+          first = false;
+          try {
+            if (Object.getOwnPropertyDescriptor(e, "target")?.configurable !== false)
+              defineEventField(e, "target", target);
+            eventHandler(e, container, state);
+          } catch (error) {
+            if (globalThis.reportError) globalThis.reportError(error);
+            else
+              queueMicrotask(() => {
+                throw error;
+              });
           }
         }
-        if (matches) {
-          // Replay innermost-first so queued hydration events follow the same
-          // root-boundary handoff as live native bubbling.
-          matches.sort((a, b) => a.distance - b.distance);
-          for (const match of matches) {
-            replay(match.container, match.state);
-            if (e.cancelBubble) break;
-          }
-        } else if (matchContainer) replay(matchContainer, matchState);
         // A replay that stopped early leaves the defined target behind.
-        delete e.target;
+        Reflect.deleteProperty(e, "target");
         // Each replayed event is its own instant, as live (#4285).
         flush();
       }
       if (sharedConfig.done) {
-        const hy = globalThis._$HY;
-        sharedConfig.events = sharedConfig.completed = null;
-        if (hy) hy.events = hy.completed = null;
+        for (const config of [sharedConfig, globalThis._$HY]) {
+          if (config) config.events = config.completed = null;
+        }
       }
     });
     sharedConfig.events.queued = true;
@@ -3194,6 +3183,10 @@ function assignProp(node, prop, value, prev, skipRef, nodeName) {
   return value;
 }
 
+function defineEventField(event, name, value) {
+  Object.defineProperty(event, name, { configurable: true, value });
+}
+
 function eventHandler(e, container, state) {
   if (hydrationRt !== null && hydrationRt.dedupEvent(e)) return;
   const prev = e[$$EVENT_OWNER];
@@ -3208,9 +3201,7 @@ function eventHandler(e, container, state) {
   // Every dispatch carries its container's state (`attachDelegatedEvent`,
   // hydration's replay), so a dispatch always has an owner — or stops here.
   const owner =
-    state.owners.size === 1 && state.owners.has(container)
-      ? container
-      : findOwner(e.target, state)?.owner;
+    state.owners.size === 1 && state.owners.has(container) ? container : findOwner(e.target, state);
   if (!owner) return;
   // Same owner as the walk that already completed: nothing remains. This is a
   // portal container sharing its app root's ownership (registerDelegatedContainer
@@ -3222,11 +3213,6 @@ function eventHandler(e, container, state) {
 
   let node = resumeNode || e.target;
   const key = EVENT_KEY + e.type;
-  const define = (name, value) =>
-    Object.defineProperty(e, name, {
-      configurable: true,
-      value
-    });
   let completed = false;
   try {
     let path,
@@ -3237,7 +3223,7 @@ function eventHandler(e, container, state) {
       if (node === owner) node = undefined;
     } else if (e.composedPath) {
       path = e.composedPath();
-      if (path.length) define("target", path[0]);
+      if (path.length) defineEventField(e, "target", path[0]);
       else path = undefined;
     }
 
@@ -3246,7 +3232,7 @@ function eventHandler(e, container, state) {
       const handler = node[key];
       if (handler && !node.disabled) {
         // A per-event getter can be retained in the event type's shape.
-        define("currentTarget", node);
+        defineEventField(e, "currentTarget", node);
         const data = node[`${key}Data`];
         data !== undefined
           ? handler.call(node, data, e)
@@ -3256,7 +3242,7 @@ function eventHandler(e, container, state) {
         if (e.cancelBubble) break;
       }
       const host = shadowHost(node);
-      host && !host._$host && node.contains(e.target) && define("target", host);
+      host && !host._$host && node.contains(e.target) && defineEventField(e, "target", host);
 
       if (path && node._$host) {
         // A portal bubbles through its mount host even at the physical root.
@@ -3270,12 +3256,10 @@ function eventHandler(e, container, state) {
     completed = true;
   } finally {
     // Later native listeners (document, window, outer roots) see the real getters.
-    const restore = field => {
+    for (const field of ["target", "currentTarget"]) {
       if (completed) delete e[field];
       else Reflect.deleteProperty(e, field);
-    };
-    restore("target");
-    restore("currentTarget");
+    }
   }
 }
 
