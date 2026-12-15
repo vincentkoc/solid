@@ -69,6 +69,7 @@ import { NotReadyError, type StatusError } from "./error.js";
 import { removePendingSource, settlePendingSource } from "./async.js";
 import { covers, latestOf, underOf } from "./truth.js";
 import { enqueueSub } from "./heap.js";
+import { hasParkedFrame } from "./owner.js";
 import {
   actionDepth,
   blocked,
@@ -605,8 +606,7 @@ export function dissolveLane(l: Transaction, into: Transaction | null, except?: 
         // #4831). (A lane's pass of an effect always owes a run.)
         else if (l._held && (n as any)._prevValue === undefined) enqueueSub(n as Computed<any>);
       } else {
-        if (x._pendingFirstChild !== null || x._pendingDisposal !== null)
-          GlobalQueue._dispose(n as Computed<any>, false, true);
+        if (hasParkedFrame(x)) GlobalQueue._dispose(n as Computed<any>, false, true);
         n._config &= ~(CONFIG_STAGED | CONFIG_HELD | CONFIG_HELD_FRAME);
       }
     }
@@ -844,8 +844,7 @@ function laneSeam(l: Transaction, leaked: boolean): void {
       }
     // The frame this pass built is the screen's now; the one it replaced
     // goes (as `commitPendingNode` retires a committed pass's).
-    if (x._pendingFirstChild !== null || x._pendingDisposal !== null)
-      GlobalQueue._dispose(n, false, true);
+    if (hasParkedFrame(x)) GlobalQueue._dispose(n, false, true);
     n._config &= ~CONFIG_STAGED;
   }
   releaseQueues(l);

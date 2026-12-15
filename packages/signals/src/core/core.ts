@@ -123,6 +123,7 @@ import { devTrackHeldPending } from "./invariants.js";
 import {
   cleanup,
   disposeChildren,
+  hasParkedFrame,
   inheritId,
   linkChild,
   markDisposal,
@@ -873,7 +874,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
   // CONFIG_STAGED until then.
   if (
     el._pendingValue !== NOT_PENDING ||
-    (el._x !== null && (el._x._pendingFirstChild !== null || el._x._pendingDisposal !== null)) ||
+    hasParkedFrame(el._x) ||
     ((el._statusFlags & (STATUS_PENDING | STATUS_UNINITIALIZED)) !== 0 &&
       (!create || (el._statusFlags & STATUS_PENDING) !== 0))
   ) {

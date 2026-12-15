@@ -35,7 +35,7 @@ import { clearInFlight } from "./async.js";
 import { clearDeps, unobserved } from "./graph.js";
 import { deleteFromHeap } from "./heap.js";
 import { dirtyQueue, globalQueue, pendingNodes, schedule } from "./scheduler.js";
-import type { Computed, Disposable, Owner, Root } from "./types.js";
+import type { Computed, Disposable, NodeExtension, Owner, Root } from "./types.js";
 
 // L2 (step 2): the parked frame. A pass parks the previous frame's children
 // and `_disposal` list on `_x._pendingFirstChild` / `_x._pendingDisposal`
@@ -52,6 +52,10 @@ export function markDisposal(el: Owner): void {
     markDisposal(child);
     child = child._nextSibling;
   }
+}
+
+export function hasParkedFrame(extra: NodeExtension | null) {
+  return extra && (extra._pendingFirstChild || extra._pendingDisposal);
 }
 
 export function dispose(node: Computed<unknown>): void {
@@ -119,9 +123,7 @@ function disposalFrame(
     _outer: outer,
     _child: null
   };
-  const extra = node._x;
-  if (self && !zombie && extra && (extra._pendingFirstChild || extra._pendingDisposal))
-    return disposalFrame(node, false, true, frame);
+  if (self && !zombie && hasParkedFrame(node._x)) return disposalFrame(node, false, true, frame);
   return frame;
 }
 

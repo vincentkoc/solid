@@ -57,7 +57,7 @@ import {
 import { sweepDormant, trimStaleDeps } from "./graph.js";
 import { deleteFromHeap, enqueueSub, markNode, runHeap, type Heap } from "./heap.js";
 import { devCheckQuiescent } from "./invariants.js";
-import { rethrowCleanupError } from "./owner.js";
+import { hasParkedFrame, rethrowCleanupError } from "./owner.js";
 import type { Computed, Owner, Signal } from "./types.js";
 
 // Optional-module hooks: module bindings, not `GlobalQueue` statics, so a
@@ -1197,8 +1197,7 @@ export class GlobalQueue implements IQueue {
           if (
             n._pendingValue !== NOT_PENDING &&
             !((n as Computed<any>)._statusFlags & (STATUS_PENDING | STATUS_UNINITIALIZED)) &&
-            n._x?._pendingFirstChild == null &&
-            n._x?._pendingDisposal == null &&
+            !hasParkedFrame(n._x) &&
             // A recovery to the last good value is a change of answer
             // (D-41): the error it replaces stays the display until it
             // commits, so it is held, not netted.
@@ -1773,12 +1772,7 @@ export function commitPendingNode(n: Signal<any> & Partial<Computed<unknown>>): 
   if (!(n._statusFlags! & STATUS_PENDING)) n._statusFlags! &= ~STATUS_UNINITIALIZED;
   // L2: the children this commit publishes are the frame's now — the frame
   // they replace, parked by the pass (`recompute`), goes.
-  if (
-    !inFlight &&
-    n._x != null &&
-    (n._x._pendingFirstChild !== null || n._x._pendingDisposal !== null)
-  )
-    GlobalQueue._dispose(n as Computed<unknown>, false, true);
+  if (!inFlight && hasParkedFrame(n._x)) GlobalQueue._dispose(n as Computed<unknown>, false, true);
 }
 
 function commitPendingNodes() {
