@@ -980,7 +980,6 @@ export function refresh<T>(
   markRefresh(node, later);
   const promise = new Promise<any>((res, rej) => {
     const run = () => {
-      if (later && node._x?._inFlight === flight) markRefresh(node);
       // The root is load-bearing: an ownerless computed is auto-disposing,
       // and the settle walk releases an unobserved one instead of re-running
       // it, so the waiter would never see the refetch land (#3888). Settle
@@ -1018,7 +1017,11 @@ export function refresh<T>(
       createRoot(make);
     };
     if (later) {
-      const re = () => queueMicrotask(run);
+      const re = () =>
+        queueMicrotask(() => {
+          if (node._x?._inFlight === flight) markRefresh(node);
+          queueMicrotask(run);
+        });
       flight!.then(re, re);
     } else queueMicrotask(run);
   });

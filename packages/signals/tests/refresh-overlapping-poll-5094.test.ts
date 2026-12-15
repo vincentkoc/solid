@@ -8,6 +8,7 @@
 import { expect, test } from "vitest";
 import {
   action,
+  createDeferred,
   createMemo,
   createRenderEffect,
   createRoot,
@@ -66,6 +67,31 @@ test("refreshes while an answer is out coalesce into one re-ask after it lands",
   expect(seen).toEqual([1, 2, 3]);
   // Nothing was owed after #3.
   expect(asked()).toBe(3);
+});
+
+test.each([
+  { name: "memo", source: createMemo },
+  { name: "deferred", source: createDeferred }
+])("overlapping refreshes of a $name deliver the synchronous re-ask (D-34)", async ({ source }) => {
+  let answer!: (v: number) => void;
+  const first = new Promise<number>(resolve => (answer = resolve));
+  let asked = 0;
+  let read!: () => number;
+  const stop = createRoot(stop => {
+    read = source(() => (++asked === 1 ? first : 24));
+    return stop;
+  });
+  try {
+    flush();
+    const a = refresh(read);
+    const b = refresh(read);
+    answer(17);
+    expect(await Promise.all([a, b])).toEqual([24, 24]);
+    expect(read()).toBe(24);
+    expect(asked).toBe(2);
+  } finally {
+    stop();
+  }
 });
 
 test("a poll faster than the response shows every answer", async () => {
