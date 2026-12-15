@@ -1835,8 +1835,7 @@ export function createDeepProxy<T extends object>(
         if (key === "shift") {
           return function () {
             if (obj.length === 0) return undefined;
-            const removed = obj[0];
-            Array.prototype.shift.call(obj);
+            const removed = Array.prototype.shift.call(obj);
             childProxies.clear();
             patches.push([[...basePath, 0]]);
             return removed;

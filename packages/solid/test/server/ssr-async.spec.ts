@@ -4215,6 +4215,18 @@ describe("createDeepProxy unit tests", () => {
     expect(target.items).toEqual(["b", "c"]);
   });
 
+  test("array shift reads the removed value only once", async () => {
+    const { createDeepProxy } = await import("../../src/server/signals.js");
+    const patches: import("../../src/server/signals.js").PatchOp[] = [];
+    let reads = 0;
+    const items = Object.defineProperty([0], 0, { get: () => ++reads });
+    const draft = createDeepProxy({ items }, patches);
+    expect(draft.items.shift()).toBe(1);
+    expect(reads).toBe(1);
+    expect(items).toEqual([]);
+    expect(patches).toEqual([[["items", 0]]]);
+  });
+
   test("array unshift produces insert patches (reverse order)", async () => {
     const { createDeepProxy: deepProxy } = await import("../../src/server/signals.js");
     type P = import("../../src/server/signals.js").PatchOp;
