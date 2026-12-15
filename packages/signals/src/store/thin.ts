@@ -610,7 +610,13 @@ function keysOf(t: Target): OwnKey[] {
     if (!t.w && !t.x && t.c === null && t.k === null) return ownOf(t.v);
     const len = valueOf(t, "length");
     const keys: OwnKey[] = [];
-    for (let i = 0; i < len; i++) if (valueOf(t, i) !== ABSENT) keys.push("" + i);
+    for (let i = 0; i < len; i++) {
+      const present =
+        !t.l && t.c === null && t.n?.[i] === undefined
+          ? hasOwn.call(t.v, i)
+          : valueOf(t, i) !== ABSENT;
+      if (present) keys.push("" + i);
+    }
     keys.push("length");
     for (const k of arrayMetadata(t)) keys.push(k);
     return keys;

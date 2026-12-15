@@ -9,9 +9,11 @@ import {
   createMemo,
   createOptimisticStore,
   createProjection,
+  createRenderEffect,
   createRoot,
   createStore,
   flush,
+  reconcile,
   snapshot
 } from "../../src/index.js";
 
@@ -89,6 +91,164 @@ describe("store key order", () => {
     flush();
 
     expect(Reflect.ownKeys(store)).toEqual(["4294967295", meta]);
+  });
+
+  it("enumerates a sparse array after a write without evaluating its elements", () => {
+    const symbol = Symbol("metadata");
+    const items = Object.assign(new Array<string>(1024), { "4294967295": 1, [symbol]: true });
+    items[1023] = "tail";
+    Object.defineProperty(items, "2", {
+      configurable: true,
+      enumerable: true,
+      get() {
+        throw new Error("enumeration read the element");
+      }
+    });
+    const [store, set] = createStore({ items });
+    const expected = Reflect.ownKeys(items);
+
+    set(draft => {
+      draft.items["4294967295"]++;
+      expect(Reflect.ownKeys(draft.items)).toEqual(expected);
+    });
+    flush();
+    expect(Reflect.ownKeys(store.items)).toEqual(expected);
+  });
+
+  it.each([undefined, null, "0"])(
+    "keeps the length key when a backing proxy reports %s",
+    length => {
+      const raw = new Proxy(Object.assign([], { tag: 0 }), {
+        get(target, key, receiver) {
+          return key === "length" ? length : Reflect.get(target, key, receiver);
+        }
+      });
+      const [rows, set] = createStore(raw);
+      set(draft => {
+        draft.tag = 1;
+      });
+      flush();
+      expect(Reflect.ownKeys(rows)).toEqual(["length", "tag"]);
+    }
+  );
+
+  it.each([false, true])(
+    "keeps backing array slots in snapshots after a write (replace=%s)",
+    replace => {
+      const raw = Object.assign([1, 2], { tag: 0 });
+      const [rows, set] = createStore(new Proxy(raw, { ownKeys: () => ["length", "tag"] }));
+      set(draft => {
+        draft.tag = 1;
+        if (replace) draft[0] = 7;
+      });
+      flush();
+      expect(Reflect.ownKeys(rows)).toEqual(["0", "1", "length", "tag"]);
+      const copy = snapshot(rows);
+      expect(copy[0]).toBe(replace ? 7 : 1);
+      expect(copy[1]).toBe(2);
+    }
+  );
+
+  it("sees a deletion staged while reading the backing array length", () => {
+    let onLength: (() => void) | undefined;
+    const raw = new Proxy([7, 8], {
+      get(target, key, receiver) {
+        if (key === "length" && onLength) {
+          const remove = onLength;
+          onLength = undefined;
+          remove();
+        }
+        return Reflect.get(target, key, receiver);
+      }
+    });
+    const [rows, set] = createStore(raw);
+    const dispose = createRoot(stop => {
+      createRenderEffect(
+        () => Reflect.ownKeys(rows),
+        () => {}
+      );
+      return stop;
+    });
+    try {
+      flush();
+      set(draft => {
+        onLength = () => {
+          delete draft[0];
+        };
+        expect(Reflect.ownKeys(draft)).toEqual(["1", "length"]);
+        expect(0 in draft).toBe(false);
+      });
+    } finally {
+      dispose();
+    }
+  });
+
+  it.each([0, "tag"] as const)("delivers the pending array key observation for %s", key => {
+    const [rows, setRows] = createStore(Object.assign([1], { tag: 1 }));
+    const delivered: PropertyKey[][] = [];
+    setRows(draft => {
+      draft[key] = 2;
+    });
+    createRoot(dispose => {
+      try {
+        createRenderEffect(
+          () => Reflect.ownKeys(rows),
+          keys => {
+            delivered.push(keys);
+          }
+        );
+        flush();
+      } finally {
+        dispose();
+      }
+    });
+    expect(delivered).toEqual([
+      ["0", "length", "tag"],
+      ["0", "length", "tag"]
+    ]);
+  });
+
+  it("omits a reentrant write beyond the reconciled length", () => {
+    const [rows, set] = createStore([0]);
+    let once = true;
+    const incoming = [1];
+    Object.defineProperty(incoming, 0, {
+      enumerable: true,
+      get() {
+        if (once) {
+          once = false;
+          set(draft => {
+            draft[1] = 2;
+          });
+        }
+        return 1;
+      }
+    });
+
+    set(reconcile(incoming, null));
+    flush();
+    expect(rows.length).toBe(1);
+    expect(Reflect.ownKeys(rows)).toEqual(["0", "length"]);
+    expect(snapshot(rows)).toEqual([1]);
+
+    set(draft => {
+      delete draft[1];
+    });
+    const delivered: PropertyKey[][] = [];
+    createRoot(dispose => {
+      try {
+        createRenderEffect(
+          () => Reflect.ownKeys(rows),
+          keys => {
+            delivered.push(keys);
+          }
+        );
+        flush();
+      } finally {
+        dispose();
+      }
+    });
+    expect(delivered).toEqual([["0", "length"]]);
   });
 
   it("lists new array metadata before existing symbols", () => {
