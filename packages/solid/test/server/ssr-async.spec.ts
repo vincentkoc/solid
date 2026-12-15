@@ -3284,6 +3284,43 @@ describe("Async Iterable — createProjection", () => {
     expect(r2.value).toEqual([[["b"]], [["a"], 3]]);
   });
 
+  test.each(["hasOwnProperty", "toString", "constructor"])(
+    "a replacement removes a seed's own %s even when the new record inherits it",
+    key => {
+      const { context } = createStreamTrackingContext();
+      sharedConfig.context = context;
+      createRoot(
+        () => {
+          const store = createProjection(() => ({ live: 2 }), { [key]: "old", live: 1 });
+          expect(store.live).toBe(2);
+          expect(Object.hasOwn(store, key)).toBe(false);
+        },
+        { id: "t" }
+      );
+    }
+  );
+
+  test("a replacement streams the deletion of an own property shadowing a prototype method", async () => {
+    const { context, serializeLog } = createStreamTrackingContext();
+    sharedConfig.context = context;
+    createRoot(
+      () =>
+        createProjection(
+          async function* (): AsyncGenerator<Record<string, string | number>> {
+            yield { hasOwnProperty: "old", live: 1 };
+            yield { live: 2 };
+          },
+          { live: 0 }
+        ),
+      { id: "t" }
+    );
+
+    const iter = serializeLog[0].value[Symbol.asyncIterator]();
+    expect((await iter.next()).value).toEqual({ hasOwnProperty: "old", live: 1 });
+    expect((await iter.next()).value).toEqual([[["hasOwnProperty"]], [["live"], 2]]);
+    expect((await iter.next()).done).toBe(true);
+  });
+
   test("hybrid mode: replacement first yield removes stale seed keys (#2948)", async () => {
     const { context } = createStreamTrackingContext();
     sharedConfig.context = context;

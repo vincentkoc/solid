@@ -3007,7 +3007,7 @@ function replaceState<T extends object>(target: T, next: T): void {
     return;
   }
   for (const key of Object.keys(target)) {
-    if (!(key in (next as object))) delete (target as any)[key];
+    if (!Object.hasOwn(next, key)) delete (target as any)[key];
   }
   Object.assign(target, next);
 }
