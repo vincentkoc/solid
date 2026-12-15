@@ -11,7 +11,7 @@ import {
   latest
 } from "../src/index.js";
 import { REACTIVE_IN_HEAP, REACTIVE_IN_HEAP_HEIGHT } from "../src/core/constants.js";
-import { dirtyQueue } from "../src/core/scheduler.js";
+import { heapBuckets } from "../src/core/heap.js";
 import type { Computed } from "../src/core/types.js";
 
 /** A chain of pass-through memos, standing in for a deep derived-data pipeline. */
@@ -30,11 +30,11 @@ function chain<T>(src: () => T, n: number): () => T {
  * to unlink (it early-returns on the flag check), and every `deleteFromHeap`
  * call site picks the queue from the node's flags.
  */
-function entriesWithoutInHeapFlags(heap: typeof dirtyQueue): number[] {
+function entriesWithoutInHeapFlags(buckets: typeof heapBuckets): number[] {
   const corrupted: number[] = [];
-  for (let height = 0; height < heap._heap.length; height++) {
+  for (let height = 0; height < buckets.length; height++) {
     for (
-      let el: Computed<unknown> | undefined = heap._heap[height];
+      let el: Computed<unknown> | undefined = buckets[height];
       el !== undefined;
       el = el._nextHeap
     ) {
@@ -106,19 +106,19 @@ it("disposing a subtree with a stale height-adjust entry does not corrupt the di
   // height grows past the already-advanced cursor while its value stays the
   // same, so its subscriber is re-inserted for height adjustment at a stale
   // height the cursor has already passed and survives the flush linked in
-  // `dirtyQueue` with only `REACTIVE_IN_HEAP_HEIGHT` set.
+  // the heap with only `REACTIVE_IN_HEAP_HEIGHT` set.
   setRows([1, 2, 3]);
   flush();
 
   // Unmount: `markDisposal` zombifies the subtree and the pending disposal
   // commits. The height-only entry must leave the heap with its flags
-  // consistent (one heap on this tree — zombies are run from `dirtyQueue`
+  // consistent (one heap on this tree — zombies are run from the same buckets
   // by their flag, not from a second queue), otherwise the commit deletes
   // an entry the heap no longer agrees it holds.
   setOpen(false);
   flush();
 
-  expect(entriesWithoutInHeapFlags(dirtyQueue)).toEqual([]);
+  expect(entriesWithoutInHeapFlags(heapBuckets)).toEqual([]);
 
   // Remount: on corrupted state this flush livelocks in `runHeap`, pinning
   // the thread forever.

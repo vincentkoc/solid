@@ -28,9 +28,9 @@ import {
   CONFIG_REDERIVE,
   CONFIG_AUTHORITATIVE
 } from "./core/index.js";
+import { heapHasWork } from "./core/heap.js";
 import { emitDiagnostic, forgetThrownRead, registerGraph, reportDiagnostic } from "./core/dev.js";
 import {
-  dirtyQueue,
   flush,
   flushTransaction,
   globalQueue,
@@ -1244,7 +1244,7 @@ export function onSettled(callback: () => void | (() => void)): void {
         // still holding the optimistic value — reads do not pull (#3411). Fall
         // to the next pass while the heap has work; `run` swapped the queue,
         // so this lands there, and `enqueue` keeps the drain alive.
-        if (dirtyQueue._max >= dirtyQueue._min) return globalQueue.enqueue(EFFECT_USER, fire);
+        if (heapHasWork()) return globalQueue.enqueue(EFFECT_USER, fire);
         // Unowned, out-of-band fire (no owner, or a children-forbidden one this
         // one-shot must not bind to): a returned cleanup has no lifecycle to
         // attach to. Reject it in dev; in production the return is simply

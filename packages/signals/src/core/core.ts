@@ -100,6 +100,7 @@ import {
   enqueueSub,
   insertIntoHeap,
   insertIntoHeapHeight,
+  minHeight,
   markHeap,
   markNode,
   liftOwned
@@ -156,7 +157,6 @@ import {
   bumpNotifyEpoch,
   clock,
   deferZombie,
-  dirtyQueue,
   flushTransaction,
   adopted,
   globalQueue,
@@ -338,8 +338,7 @@ function releaseSubtree(owner: Owner): void {
       if (comp._flags & REACTIVE_SNAPSHOT_STALE) {
         comp._flags &= ~REACTIVE_SNAPSHOT_STALE;
         comp._flags |= REACTIVE_DIRTY;
-        if (dirtyQueue._min > comp._height) dirtyQueue._min = comp._height;
-        insertIntoHeap(comp);
+        enqueueSub(comp);
       }
     }
     releaseSubtree(child);
@@ -1752,7 +1751,7 @@ export function resyncUnflushedCompanions(): void {
 }
 
 export function pullComputed(owner: Computed<any>, c: Computed<any>): void {
-  if (owner._height >= dirtyQueue._min || owner._flags & REACTIVE_CHECK) {
+  if (owner._height >= minHeight || owner._flags & REACTIVE_CHECK) {
     markNode(c);
     markHeap();
     updateIfNecessary(owner);

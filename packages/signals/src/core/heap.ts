@@ -6,8 +6,16 @@ import {
   REACTIVE_IN_HEAP_HEIGHT,
   REACTIVE_RECOMPUTING_DEPS
 } from "./constants.js";
-import { dirtyQueue } from "./scheduler.js";
 import type { Computed, Link, Owner, Root } from "./types.js";
+
+export const heapBuckets = new Array<Computed<unknown> | undefined>(2000).fill(undefined);
+export let minHeight = 0;
+let maxHeight = 0;
+let marked = false;
+
+export function heapHasWork(): boolean {
+  return maxHeight >= minHeight;
+}
 
 /**
  * Schedule one subscriber to re-run on the next flush: inserted into the
@@ -17,36 +25,23 @@ import type { Computed, Link, Owner, Root } from "./types.js";
  * GlobalQueue._update, #3291).
  */
 export function enqueueSub(node: Computed<any>): void {
-  if (dirtyQueue._min > node._height) dirtyQueue._min = node._height;
+  if (minHeight > node._height) minHeight = node._height;
   insertIntoHeap(node);
-}
-
-export interface Heap {
-  _heap: (Computed<unknown> | undefined)[];
-  _marked: boolean;
-  _min: number;
-  _max: number;
-}
-
-export function increaseHeapSize(n: number, heap: Heap): void {
-  if (n > heap._heap.length) {
-    heap._heap.length = n;
-  }
 }
 
 function actualInsertIntoHeap(n: Computed<unknown>) {
   const parentHeight = creatorPass(n._parent)?._height ?? -1;
   if (parentHeight >= n._height) n._height = parentHeight + 1;
   const height = n._height;
-  const heapAtHeight = dirtyQueue._heap[height];
-  if (heapAtHeight === undefined) dirtyQueue._heap[height] = n;
+  const heapAtHeight = heapBuckets[height];
+  if (heapAtHeight === undefined) heapBuckets[height] = n;
   else {
     const tail = heapAtHeight._prevHeap;
     tail._nextHeap = n;
     n._prevHeap = tail;
     heapAtHeight._prevHeap = n;
   }
-  if (height > dirtyQueue._max) dirtyQueue._max = height;
+  if (height > maxHeight) maxHeight = height;
 }
 export function insertIntoHeap(n: Computed<any>) {
   let flags = n._flags;
@@ -68,7 +63,7 @@ export function insertIntoHeap(n: Computed<any>) {
     // parked in the heap for a synchronous mount (each row writing a ref
     // signal its effect subscribes to), mounting N rows was O(N²) (#3350).
     // markNode's own guard skips an already-DIRTY node.
-    if (dirtyQueue._marked) markNode(n);
+    if (marked) markNode(n);
   }
   if (!(flags & REACTIVE_IN_HEAP_HEIGHT)) actualInsertIntoHeap(n);
 }
@@ -85,12 +80,12 @@ export function deleteFromHeap(n: Computed<unknown>) {
   if (!(flags & (REACTIVE_IN_HEAP | REACTIVE_IN_HEAP_HEIGHT))) return;
   n._flags = flags & ~(REACTIVE_IN_HEAP | REACTIVE_IN_HEAP_HEIGHT);
   const height = n._height;
-  if (n._prevHeap === n) dirtyQueue._heap[height] = undefined;
+  if (n._prevHeap === n) heapBuckets[height] = undefined;
   else {
     const next = n._nextHeap;
-    const dhh = dirtyQueue._heap[height]!;
+    const dhh = heapBuckets[height]!;
     const end = next ?? dhh;
-    if (n === dhh) dirtyQueue._heap[height] = next;
+    if (n === dhh) heapBuckets[height] = next;
     else n._prevHeap._nextHeap = next;
     end._prevHeap = n._prevHeap;
   }
@@ -99,10 +94,10 @@ export function deleteFromHeap(n: Computed<unknown>) {
 }
 
 export function markHeap() {
-  if (dirtyQueue._marked) return;
-  dirtyQueue._marked = true;
-  for (let i = 0; i <= dirtyQueue._max; i++) {
-    for (let el = dirtyQueue._heap[i]; el !== undefined; el = el._nextHeap) {
+  if (marked) return;
+  marked = true;
+  for (let i = 0; i <= maxHeight; i++) {
+    for (let el = heapBuckets[i]; el !== undefined; el = el._nextHeap) {
       if (el._flags & REACTIVE_IN_HEAP) markNode(el);
     }
   }
@@ -126,16 +121,16 @@ export function markNode(el: Computed<unknown>, newState = REACTIVE_DIRTY) {
 }
 
 export function runHeap(recompute: (el: Computed<unknown>) => void): void {
-  dirtyQueue._marked = false;
-  for (dirtyQueue._min = 0; dirtyQueue._min <= dirtyQueue._max; dirtyQueue._min++) {
-    let el = dirtyQueue._heap[dirtyQueue._min];
+  marked = false;
+  for (minHeight = 0; minHeight <= maxHeight; minHeight++) {
+    let el = heapBuckets[minHeight];
     while (el !== undefined) {
       if (el._flags & REACTIVE_IN_HEAP) recompute(el);
       else adjustHeight(el);
-      el = dirtyQueue._heap[dirtyQueue._min];
+      el = heapBuckets[minHeight];
     }
   }
-  dirtyQueue._max = 0;
+  maxHeight = 0;
 }
 
 function adjustHeight(el: Computed<unknown>) {

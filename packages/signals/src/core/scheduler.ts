@@ -55,7 +55,7 @@ import {
   type DiagnosticSubject
 } from "./dev.js";
 import { sweepDormant, trimStaleDeps } from "./graph.js";
-import { deleteFromHeap, enqueueSub, markNode, runHeap, type Heap } from "./heap.js";
+import { deleteFromHeap, enqueueSub, markNode, runHeap, heapHasWork } from "./heap.js";
 import { devCheckQuiescent } from "./invariants.js";
 import { hasParkedFrame, rethrowCleanupError } from "./owner.js";
 import type { Computed, Owner, Signal } from "./types.js";
@@ -777,13 +777,6 @@ export function unhold(n: Signal<any>): void {
   n._config &= ~CONFIG_HELD;
 }
 
-export const dirtyQueue: Heap = {
-  _heap: new Array(2000).fill(undefined),
-  _marked: false,
-  _min: 0,
-  _max: 0
-};
-
 export let clock = 0;
 let scheduled = false;
 let halted = false;
@@ -1119,7 +1112,7 @@ export class GlobalQueue implements IQueue {
       }
       // A write the commit sweep staged with no subscriber to dirty is work
       // too — the next round commits it.
-      scheduled = dirtyQueue._max >= dirtyQueue._min || pendingNodes.length !== 0;
+      scheduled = heapHasWork() || pendingNodes.length !== 0;
       this.run(EFFECT_RENDER);
       this.run(EFFECT_USER);
       if (__OBSERVE__ && holding) {

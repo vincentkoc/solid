@@ -21,7 +21,7 @@ import {
   resetErrorHalt,
   untrack
 } from "../src/index.js";
-import { dirtyQueue } from "../src/core/scheduler.js";
+import { heapBuckets } from "../src/core/heap.js";
 
 const settle = async () => {
   for (let r = 0; r < 3; r++) {
@@ -92,7 +92,7 @@ describe("sync", () => {
     flush();
     setA(2);
     flush();
-    expect(dirtyQueue._heap.filter(Boolean)).toEqual([]); // one node left in bucket 2
+    expect(heapBuckets.filter(Boolean)).toEqual([]); // one node left in bucket 2
   });
 
   it("S3 a child created before a flush does not run before the owner that disposes it", () => {
