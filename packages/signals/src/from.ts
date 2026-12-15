@@ -10,7 +10,7 @@
 
 import { isThenable, onSupersede } from "./core/async.js";
 import { CONFIG_CHILDREN_FORBIDDEN } from "./core/constants.js";
-import { cleanup, getOwner } from "./core/owner.js";
+import { cleanup, getOwner, isDisposed } from "./core/owner.js";
 
 /** The observer a `subscribe` call receives. */
 type FromObserver<T> = {
@@ -66,6 +66,7 @@ const DONE: IteratorResult<any> = { value: undefined, done: true };
 function bindToOwner(finish: () => void): void {
   const owner = getOwner();
   if (!owner) return;
+  if (isDisposed(owner)) return finish();
   onSupersede(finish);
   if (!(owner._config & CONFIG_CHILDREN_FORBIDDEN)) cleanup(finish);
 }
@@ -205,35 +206,41 @@ export function from<T>(source: FromSource<T>): AsyncIterable<T> {
         }
       };
 
-      const teardown = subscribe(
-        value => {
-          if (done) return;
-          latest = value;
-          has = true;
-          if (waiting && !queued) {
-            queued = true;
-            queueMicrotask(() => {
-              queued = false;
-              settle();
-            });
+      let openingOwner = getOwner();
+      const isClosed = () => done || (openingOwner && isDisposed(openingOwner));
+      try {
+        const teardown = subscribe(
+          value => {
+            if (isClosed()) return;
+            latest = value;
+            has = true;
+            if (waiting && !queued) {
+              queued = true;
+              queueMicrotask(() => {
+                queued = false;
+                settle();
+              });
+            }
+          },
+          err => {
+            if (isClosed()) return;
+            failed = true;
+            failure = err;
+            done = true;
+            settle();
+            close();
+          },
+          () => {
+            if (isClosed()) return;
+            done = true;
+            settle();
+            close();
           }
-        },
-        err => {
-          if (done) return;
-          failed = true;
-          failure = err;
-          done = true;
-          settle();
-          close();
-        },
-        () => {
-          if (done) return;
-          done = true;
-          settle();
-          close();
-        }
-      );
-      unsubscribe = toCleanup(teardown);
+        );
+        unsubscribe = toCleanup(teardown);
+      } finally {
+        openingOwner = null;
+      }
       // Completed or errored during subscribe: release what it just returned.
       if (closed) {
         const c = unsubscribe;
@@ -246,6 +253,7 @@ export function from<T>(source: FromSource<T>): AsyncIterable<T> {
       // Idempotent: return(), supersede and disposal may all reach it.
       const finish = (): IteratorResult<T> => {
         close();
+        latest = undefined;
         has = false;
         if (waiting) {
           const w = waiting;
