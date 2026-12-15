@@ -2669,6 +2669,45 @@ function fragmentParked(id: string): boolean {
   return !!document.getElementById(id) && !!document.getElementById("pl-" + id);
 }
 
+function fragmentFallback<U>(id: string, owner: Owner, fallback: () => U): Accessor<U | undefined> {
+  const marker = document.getElementById("pl-" + id) as
+    | (HTMLTemplateElement & { _$fl?: number })
+    | null;
+  if (
+    !marker?.content?.firstChild ||
+    !marker.parentNode ||
+    marker._$fl ||
+    marker.nextSibling?.nodeValue !== "pl-" + id
+  )
+    return coreMemo(fallback, { transparent: true });
+
+  const parent = marker.parentNode;
+  const scope = sharedConfig.boundaryScopes?.get(id);
+  const [visible, setVisible] = coreSignal(false);
+  const result = coreRoot(
+    () => coreMemo(() => (visible() ? fallback() : undefined), { transparent: true }),
+    { id }
+  );
+  const observer = new MutationObserver(() => {
+    if (isDisposed(owner) || marker.parentNode !== parent) observer.disconnect();
+    else if (marker._$fl) {
+      observer.disconnect();
+      hydrateWindow(
+        id,
+        () => {
+          setVisible(true);
+          flush();
+        },
+        scope,
+        owner
+      );
+    }
+  });
+  observer.observe(parent, { childList: true });
+  onCleanup(() => observer.disconnect());
+  return result;
+}
+
 function whenRevealed(id: string, cb: () => void) {
   if (!fragmentParked(id)) return cb();
   const unsubscribe = subscribeFragments(revealed => {
@@ -2953,8 +2992,10 @@ function hydratedCreateLoadingBoundary<T, U>(
   if (!sharedConfig.hydrating || noHydrationId()) return coreLoadingBoundary(fn, fallback, options);
 
   let settledSerializationResumeQueued = false;
+  let streamingFallback: Accessor<U | undefined> | undefined;
 
-  return coreMemo(() => {
+  const read = coreMemo(() => {
+    streamingFallback = undefined;
     const o = getOwner()!;
     const id = o.id!;
 
@@ -3135,7 +3176,8 @@ function hydratedCreateLoadingBoundary<T, U>(
         0,
         fragmentAbort(id)
       );
-      return revealed ? undefined : fallback();
+      if (revealed) return undefined;
+      return (streamingFallback = fragmentFallback(id, o, fallback));
     }
 
     if (assetPromise && !sharedConfig.has!(id)) {
@@ -3150,7 +3192,11 @@ function hydratedCreateLoadingBoundary<T, U>(
       return undefined;
     }
     return coreLoadingBoundary(fn, fallback, options);
-  }) as unknown as Accessor<T | U>;
+  });
+  return (() => {
+    const value = read();
+    return streamingFallback && value === streamingFallback ? streamingFallback() : value;
+  }) as Accessor<T | U>;
 }
 
 /**
