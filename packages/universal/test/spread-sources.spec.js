@@ -1,4 +1,5 @@
 import * as r from "./custom.js";
+import { createRenderer } from "../src/index.js";
 import { createRoot, createSignal, flush, merge, omit } from "solid-js";
 
 // The renderer's spread() follows @solidjs/web's contract (#3388, #3419): at
@@ -16,6 +17,71 @@ function mount(fn) {
   flush();
   return dispose;
 }
+
+describe("universal spread: own property names", () => {
+  it("records a selected key when descriptor objects inherit a get field", () => {
+    const old = Object.getOwnPropertyDescriptor(Object.prototype, "get");
+    if (old) Object.setPrototypeOf(old, null);
+    const seen = [];
+    const renderer = createRenderer({ setProperty: (_, key, value) => seen.push([key, value]) });
+    createRoot(dispose => {
+      try {
+        Object.defineProperty(Object.prototype, "get", {
+          __proto__: null,
+          configurable: true,
+          value: undefined
+        });
+        renderer.spread({}, { ["__proto__"]: 11 }, true);
+        flush();
+      } finally {
+        if (old) Object.defineProperty(Object.prototype, "get", old);
+        else Reflect.deleteProperty(Object.prototype, "get");
+        dispose();
+      }
+    });
+    expect(seen).toEqual([["__proto__", 11]]);
+  });
+  it.each(["single", "layered", "merged"])(
+    "applies and removes prototype names from a %s source",
+    mode => {
+      const calls = [];
+      const node = {};
+      const renderer = createRenderer({
+        setProperty(target, name, value, previous) {
+          expect(target).toBe(node);
+          calls.push([name, value, previous]);
+        }
+      });
+      const props = {
+        ["__proto__"]: { unexpected: "inherited" },
+        constructor: Object,
+        toString: Object.prototype.toString
+      };
+      const [source, setSource] = createSignal(props);
+      const spread =
+        mode === "single" ? source : mode === "layered" ? [{}, source] : merge({}, source);
+      const stop = mount(() => renderer.spread(node, spread, true));
+      try {
+        expect(calls).toEqual(
+          Object.entries(props).map(([name, value]) => [name, value, undefined])
+        );
+        calls.length = 0;
+        const replacement = { ...props, ["__proto__"]: "updated" };
+        setSource(replacement);
+        flush();
+        expect(calls).toEqual([["__proto__", "updated", props.__proto__]]);
+        calls.length = 0;
+        setSource({});
+        flush();
+        expect(calls).toEqual(
+          Object.entries(replacement).map(([name, value]) => [name, undefined, value])
+        );
+      } finally {
+        stop();
+      }
+    }
+  );
+});
 
 describe("universal spread: ref folds into the props effect", () => {
   it("applies the ref once, then only when its identity changes", () => {

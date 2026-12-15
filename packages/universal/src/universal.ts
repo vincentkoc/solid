@@ -415,18 +415,28 @@ export function createRenderer({
   function spread(node, props, skipChildren, options) {
     const prevProps = {};
     const apply = newProps => {
-      for (const prop in prevProps) {
+      for (const prop of Object.keys(prevProps)) {
         if (prop in newProps) continue;
         if (prop !== "ref") setProperty(node, prop, undefined, prevProps[prop]);
         delete prevProps[prop];
       }
       for (const prop in newProps) {
         const value = newProps[prop];
-        if (value === prevProps[prop]) continue;
+        const known = Object.hasOwn(prevProps, prop);
+        const previous = known ? prevProps[prop] : undefined;
+        if (value === previous) continue;
         if (prop === "ref") {
           (typeof value === "function" || Array.isArray(value)) && ref(() => value, node);
-        } else setProperty(node, prop, value, prevProps[prop]);
-        prevProps[prop] = value;
+        } else setProperty(node, prop, value, previous);
+        if (known) prevProps[prop] = value;
+        else
+          Object.defineProperty(prevProps, prop, {
+            __proto__: null,
+            value,
+            writable: true,
+            enumerable: true,
+            configurable: true
+          });
       }
     };
     const childrenOptions = () => named(options, "renderer spread children");
@@ -445,7 +455,7 @@ export function createRenderer({
           childrenOptions()
         );
       effect(
-        () => collectSources({}, props, undefined),
+        () => collectSources(Object.create(null), props, undefined),
         apply,
         named(options, "renderer spread props")
       );
@@ -479,7 +489,7 @@ export function createRenderer({
     effect(
       () => {
         const s = resolveSource(props);
-        const newProps = {};
+        const newProps = Object.create(null);
         // A merge() proxy is read through its sources and an omit() proxy
         // through its view record, never through their traps; a view over
         // plain objects through its resolved table, one read per key on
