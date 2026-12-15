@@ -79,7 +79,13 @@
       // `solid-js#types`: internal-surface.spec.ts reads the GENERATED
       // declarations — what `stripInternal` did or did not keep is the thing
       // under test (see src/internal.ts).
-      "dependsOn": ["@solidjs/signals#build", "solid-js#build", "solid-js#types"],
+      "dependsOn": [
+        "@solidjs/signals#build",
+        "solid-js#build",
+        "solid-js#types",
+        "@solidjs/web#build",
+        "@solidjs/universal#build"
+      ],
       "outputs": []
     },
     "@solidjs/web#test": {
@@ -93,6 +99,10 @@
     "@solidjs/html#test": {
       "dependsOn": ["@solidjs/web#build", "@solidjs/html#build"],
       "outputs": []
+    },
+    "@solidjs/universal#build": {
+      "dependsOn": ["^build", "^types"],
+      "outputs": ["dist/**"]
     },
     "@solidjs/universal#test": {
       "dependsOn": ["solid-js#build", "@solidjs/universal#build"],
