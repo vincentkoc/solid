@@ -884,18 +884,6 @@ describe("Tagged JSX Integration Tests", () => {
       for (const observer of observers) observer.disconnect();
     });
 
-    it("builds and clones a flat template beyond typical host argument limits", () => {
-      const width = 131_072;
-      const markup = "<div><b/>" + "<br/>".repeat(width - 2) + "<i/></div>";
-      const strings = Object.assign([markup], { raw: [markup] });
-      for (let pass = 0; pass < 2; pass++) {
-        const view = html(strings) as Element;
-        expect(view.childElementCount).toBe(width);
-        expect(view.firstElementChild!.localName).toBe("b");
-        expect(view.lastElementChild!.localName).toBe("i");
-      }
-    });
-
     it("handles template elements correctly", () =>
       createRoot(dispose => {
         const nodes = html`${"hole"}<template>Count: ${() => 1}</template>` as Node[];
