@@ -11,16 +11,32 @@ export type ComponentType<T> = mComponentType<T>;
 import { createRoot, createSignal, runWithOwner } from "solid-js";
 import { insert, registerDelegatedRoot, unregisterDelegatedRoot } from "@solidjs/web";
 
+const propertyReaders = new WeakMap<object, () => object>();
+
+function encodeProperty(value: unknown) {
+  if (value === null || (typeof value !== "object" && typeof value !== "function")) return value;
+  let read = propertyReaders.get(value);
+  if (!read) {
+    read = () => value;
+    propertyReaders.set(value, read);
+  }
+  return read;
+}
+
 function createProps<T extends object>(raw: T) {
   const keys = Object.keys(raw) as (keyof T)[];
   const props = {};
   for (let i = 0; i < keys.length; i++) {
-    const [get, set] = createSignal(() => raw[keys[i]]);
-    Object.defineProperty(props, keys[i], {
-      get,
+    const key = keys[i];
+    const [get, set] = createSignal<unknown>(() => encodeProperty(raw[key]));
+    Object.defineProperty(props, key, {
+      get() {
+        const stored = get();
+        return typeof stored === "function" ? stored() : stored;
+      },
       enumerable: true,
-      set(v) {
-        set(() => v);
+      set(value) {
+        set(() => encodeProperty(value));
       }
     });
   }
