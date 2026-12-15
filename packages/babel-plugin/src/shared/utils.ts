@@ -928,10 +928,14 @@ export function getAttributeNamed(
  * occurrence identity, a prop the runtime owns.
  */
 export function renameElementKey(path: JSXElementPath, ssr: boolean): void {
-  const attr = getAttributeNamed(path, "$key");
-  if (!attr) return;
-  if (ssr) renameAttribute(attr, "_key");
-  else attr.remove();
+  if (ssr) {
+    const attr = getAttributeNamed(path, "$key");
+    if (attr) renameAttribute(attr, "_key");
+    return;
+  }
+  for (const attr of path.get("openingElement").get("attributes")) {
+    if (attr.isJSXAttribute() && t.isJSXIdentifier(attr.node.name, { name: "$key" })) attr.remove();
+  }
 }
 
 function renameAttribute(attr: NodePath<t.JSXAttribute>, name: string): void {

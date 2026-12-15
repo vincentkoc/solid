@@ -161,6 +161,25 @@ describe.each(["babel", "oxc"])("%s", compiler => {
       return { root, dispose };
     }
 
+    test.each([false, true])(
+      "omits repeated frame keys from a client element with spread=%s",
+      async spread => {
+        const attrs = spread ? "{...p.attrs}" : "";
+        const source = `export const view = p => <i $key={p.frame(0)} ${attrs} title="label"
+        $key={p.frame(1)} data-name={p.name()} $key={p.frame(2)} />;`;
+        const { view } = await loadModule(compile(compiler, hydratable, source));
+        const frame = vi.fn(() => {
+          throw new Error("client evaluated a frame key");
+        });
+        const node = view({ attrs: {}, frame, name: () => "kept" });
+        expect(node.title).toBe("label");
+        expect(node.getAttribute("data-name")).toBe("kept");
+        expect(node.hasAttribute("$key")).toBe(false);
+        expect(node.hasAttribute("_key")).toBe(false);
+        expect(frame).not.toHaveBeenCalled();
+      }
+    );
+
     test("retains form feeds inside static attributes", async () => {
       const source = `export const view = () => <main><span title={"left\\fright"} data-end="ok" /></main>`;
       const runtime = await loadModule(compile(compiler, hydratable, source));
