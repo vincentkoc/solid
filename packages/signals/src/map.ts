@@ -1,3 +1,4 @@
+import { isFunction } from "./core/constants.js";
 import { setStrictRead } from "./core/core.js";
 import {
   computed,
@@ -73,7 +74,7 @@ export function mapArray<Item, MappedItem>(
     | ((value: Accessor<Item>, index: Accessor<number>) => MappedItem),
   options?: { keyed?: boolean | ((item: Item) => any); fallback?: Accessor<any>; name?: string }
 ): Accessor<MappedItem[]> {
-  const keyFn = typeof options?.keyed === "function" ? options.keyed : undefined;
+  const keyFn = isFunction(options?.keyed) ? options.keyed : undefined;
   const indexes = map.length > 1;
   const wrappedMap =
     __DEV__ && options?.name
@@ -389,7 +390,8 @@ function commitWindow<Item>(
 
 // Checks the row itself, not `_items`: an aborted pass can leave a row written or staged.
 const writeRow = <Item>(row: Signal<Item>, v: Item) =>
-  (row._value === v && row._pendingValue === NOT_PENDING) || setSignal(row, v);
+  (row._value === v && row._pendingValue === NOT_PENDING) ||
+  setSignal(row, isFunction(v) ? () => v : v);
 
 function updateKeyedMap<Item, MappedItem>(this: MapData<Item, MappedItem>): any[] {
   // Untracked reads inside the internal owner resolve via _parentComputed:
