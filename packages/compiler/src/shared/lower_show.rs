@@ -32,6 +32,7 @@ use oxc_span::{GetSpan, Span};
 use oxc_syntax::operator::UnaryOperator;
 
 use crate::shared::ast_builder::AstBuilder;
+use crate::shared::utils::{decode_jsx_attribute_entities, is_js_whitespace};
 
 const SOLID_SOURCES: [&str; 2] = ["solid-js", "@solidjs/web"];
 
@@ -236,7 +237,15 @@ enum Form {
 fn is_insignificant(child: &JSXChild<'_>) -> bool {
     match child {
         JSXChild::Text(text) => {
-            text.value.chars().all(char::is_whitespace) && text.value.contains('\n')
+            let raw = text.value.as_str();
+            let decoded;
+            let value = if raw.contains('&') {
+                decoded = decode_jsx_attribute_entities(raw);
+                decoded.as_str()
+            } else {
+                raw
+            };
+            value.contains('\n') && value.chars().all(is_js_whitespace)
         }
         JSXChild::ExpressionContainer(c) => {
             matches!(c.expression, JSXExpression::EmptyExpression(_))

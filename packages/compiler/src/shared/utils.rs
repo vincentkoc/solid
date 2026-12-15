@@ -270,7 +270,7 @@ pub(crate) fn opening_comment_is(source: &str, start: u32, end: u32, marker: &st
         .is_some_and(|(comment, _)| comment.trim_matches(is_js_whitespace) == marker)
 }
 
-fn is_js_whitespace(character: char) -> bool {
+pub(super) fn is_js_whitespace(character: char) -> bool {
     is_white_space(character) || is_line_terminator(character)
 }
 
@@ -347,12 +347,12 @@ pub(crate) fn trim_jsx_text(value: &str) -> String {
             .enumerate()
             .map(|(index, line)| {
                 if index > 0 {
-                    line.trim_start_matches(char::is_whitespace)
+                    line.trim_start_matches(is_js_whitespace)
                 } else {
                     line
                 }
             })
-            .filter(|line| !line.chars().all(char::is_whitespace))
+            .filter(|line| !line.chars().all(is_js_whitespace))
             .collect::<std::vec::Vec<_>>()
             .join(" ")
     } else {
@@ -361,7 +361,7 @@ pub(crate) fn trim_jsx_text(value: &str) -> String {
     let mut collapsed = String::with_capacity(text.len());
     let mut in_whitespace = false;
     for character in text.chars() {
-        if character.is_whitespace() {
+        if is_js_whitespace(character) {
             if !in_whitespace {
                 collapsed.push(' ');
                 in_whitespace = true;

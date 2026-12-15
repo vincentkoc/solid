@@ -15,7 +15,7 @@ use oxc_ast::ast::{Expression, JSXChild};
 use oxc_span::GetSpan;
 
 use crate::shared::bindings::BindingTable;
-use crate::shared::utils::leading_comment_is;
+use crate::shared::utils::{is_js_whitespace, leading_comment_is};
 
 /// Borrowed view over the state Babel's `isDynamic` reads through
 /// `path.scope` / `getConfig(path)`: the binding table (namespace imports),
@@ -91,7 +91,7 @@ impl<'c> Classify<'c> {
 /// and containing only whitespace is dropped before children counting and
 /// child-list filtering.
 pub(crate) fn jsx_text_is_filtered(raw: &str) -> bool {
-    matches!(raw.chars().next(), Some('\r' | '\n')) && raw.chars().all(char::is_whitespace)
+    matches!(raw.chars().next(), Some('\r' | '\n')) && raw.chars().all(is_js_whitespace)
 }
 
 /// Babel's `filterChildren` + `checkLength` composition: counts the children
@@ -107,7 +107,8 @@ pub(crate) fn significant_children(children: &[JSXChild<'_>]) -> usize {
                 if jsx_text_is_filtered(raw) {
                     return false;
                 }
-                raw.chars().any(|char| !char.is_whitespace()) || raw.chars().all(|char| char == ' ')
+                raw.chars().any(|char| !is_js_whitespace(char))
+                    || raw.chars().all(|char| char == ' ')
             }
             JSXChild::ExpressionContainer(container) => !matches!(
                 container.expression,
