@@ -218,6 +218,44 @@ describe("@solidjs/signals artifacts", () => {
     }
   });
 
+  test.each(["stackTraceLimit", "prepareStackTrace"] as const)(
+    "the dev async diagnostic respects a read-only %s outside the owner",
+    async key => {
+      const { createRoot, createMemo, NotReadyError } = await import("../dist/dev.js");
+      const limit = Object.getOwnPropertyDescriptor(Error, "stackTraceLimit");
+      const formatter = Object.getOwnPropertyDescriptor(Error, "prepareStackTrace");
+      const pending = new Promise<number>(() => {});
+      let read!: () => number;
+      const stop = createRoot((dispose: () => void) => {
+        read = createMemo(() => pending);
+        return dispose;
+      });
+      await Promise.resolve();
+      let caught: unknown;
+      let sameFormatter: boolean;
+      try {
+        const value = key === "stackTraceLimit" ? 10 : () => "host formatter";
+        Object.defineProperty(Error, key, { value, writable: false, configurable: true });
+        const before = Object.getOwnPropertyDescriptor(Error, "prepareStackTrace");
+        try {
+          read();
+        } catch (error) {
+          caught = error;
+        }
+        sameFormatter =
+          Object.getOwnPropertyDescriptor(Error, "prepareStackTrace")?.value === before?.value;
+      } finally {
+        if (limit) Object.defineProperty(Error, "stackTraceLimit", limit);
+        else Reflect.deleteProperty(Error, "stackTraceLimit");
+        if (formatter) Object.defineProperty(Error, "prepareStackTrace", formatter);
+        else Reflect.deleteProperty(Error, "prepareStackTrace");
+        stop();
+      }
+      expect(caught).toBeInstanceOf(NotReadyError);
+      expect(sameFormatter).toBe(true);
+    }
+  );
+
   test("the three tiers export the same surface", async () => {
     const prod = await import("../dist/prod/index.js");
     const observe = await import("../dist/observe/index.js");

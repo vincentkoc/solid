@@ -1630,11 +1630,15 @@ function attributedFlight(): number {
     captureStackTrace?: (target: object, fn?: Function) => void;
   };
   if (!V8Error.captureStackTrace) return 0;
-  const prevPrepare = V8Error.prepareStackTrace;
-  const prevLimit = V8Error.stackTraceLimit;
+  const formatter = Object.getOwnPropertyDescriptor(V8Error, "prepareStackTrace");
+  const limit = Object.getOwnPropertyDescriptor(V8Error, "stackTraceLimit");
+  if (formatter ? !formatter.writable : !Object.isExtensible(V8Error)) return 0;
+  if (limit && !("value" in limit)) return 0;
   const target: { stack?: unknown } = {};
   let sites: unknown;
-  V8Error.prepareStackTrace = (_: unknown, callSites: unknown) => callSites;
+  const prepare = (_: unknown, callSites: unknown) => callSites;
+  if (formatter) V8Error.prepareStackTrace = prepare;
+  else Object.defineProperty(V8Error, "prepareStackTrace", { value: prepare, configurable: true });
   // The tail frame sits BELOW every synchronous frame between the read and
   // the continuation (helpers, array callbacks, the store trap, read() and
   // this function itself), plus one async frame per awaited helper on the way
@@ -1642,13 +1646,14 @@ function attributedFlight(): number {
   // chain; 50 covers a deep one without paying for the frame walk in the
   // common case, where the stack is far shorter and the limit is never
   // reached. A read more than ~40 synchronous frames deep is a false negative.
-  V8Error.stackTraceLimit = 50;
   try {
+    if (limit?.writable) V8Error.stackTraceLimit = 50;
     V8Error.captureStackTrace(target, attributedFlight);
     sites = target.stack;
   } finally {
-    V8Error.prepareStackTrace = prevPrepare;
-    V8Error.stackTraceLimit = prevLimit;
+    if (formatter) V8Error.prepareStackTrace = formatter.value;
+    else Reflect.deleteProperty(V8Error, "prepareStackTrace");
+    if (limit?.writable) V8Error.stackTraceLimit = limit.value;
   }
   if (!Array.isArray(sites)) return 0;
   for (const site of sites) {
