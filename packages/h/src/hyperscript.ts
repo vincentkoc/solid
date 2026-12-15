@@ -54,15 +54,15 @@ function wrapCallback(orig: any): any {
   let w: any;
   if (orig.length === 1) {
     w = function (this: unknown, _a: unknown) {
-      return resolveThunks(orig.apply(this, arguments));
+      return resolveThunks(Reflect.apply(orig, this, arguments));
     };
   } else if (orig.length === 2) {
     w = function (this: unknown, _a: unknown, _b: unknown) {
-      return resolveThunks(orig.apply(this, arguments));
+      return resolveThunks(Reflect.apply(orig, this, arguments));
     };
   } else {
     w = function (this: any, ...args: any[]) {
-      return resolveThunks(orig.apply(this, args));
+      return resolveThunks(Reflect.apply(orig, this, args));
     };
     Object.defineProperty(w, "length", { value: orig.length });
   }
