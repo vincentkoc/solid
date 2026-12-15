@@ -91,6 +91,14 @@ export function clearInFlight(el: Computed<any>): void {
   if (el._x !== null) el._x._inFlight = null;
 }
 
+export function finishSync(el: Computed<any>): void {
+  if (el._x !== null) {
+    el._x._inFlight = null;
+    if (holdWorkHook) el._config &= ~CONFIG_ASYNC;
+  }
+  el._loading = false;
+}
+
 function clearPendingSources(el: Computed<any>): void {
   // Node-owned and never shared: dropping the reference is the clear.
   if (el._x !== null) el._x._pendingSources = undefined;
@@ -405,11 +413,7 @@ export function handleAsync<T>(
   }
 
   if (!thenable && !iterator) {
-    if (el._x !== null) {
-      el._x._inFlight = null;
-      if (holdWorkHook) el._config &= ~CONFIG_ASYNC;
-    }
-    el._loading = false;
+    finishSync(el);
     return result as T;
   }
 
