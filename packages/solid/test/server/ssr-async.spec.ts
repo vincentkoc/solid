@@ -3971,6 +3971,43 @@ describe("Async Iterable — createProjection", () => {
     expect(store.name).toBe("init");
   });
 
+  test.each([undefined, null, false, 0, -0, NaN, "", BigInt(0)])(
+    "projection trace subscribers retain falsy rejections after a patch (%#)",
+    async reason => {
+      const { getProjectionTrace } = await import("../../src/server/signals.js");
+      const { context, serializeLog } = createStreamTrackingContext();
+      sharedConfig.context = context;
+      const [dispose, trace] = createRoot(
+        stop => {
+          const state = createProjection(
+            async function* (draft) {
+              yield;
+              draft.count = 1;
+              yield;
+              throw reason;
+            },
+            { count: 0 }
+          );
+          return [stop, getProjectionTrace(state)!] as const;
+        },
+        { id: "t" }
+      );
+      try {
+        const fast = serializeLog[0].value[Symbol.asyncIterator]();
+        const slow = trace.subscribe()[Symbol.asyncIterator]();
+        for (const reader of [fast, slow]) {
+          expect(await reader.next()).toEqual({ done: false, value: { count: 0 } });
+        }
+        for (const reader of [fast, slow]) {
+          expect(await reader.next()).toEqual({ done: false, value: [[["count"], 1]] });
+          await expect(reader.next()).rejects.toBe(reason);
+        }
+      } finally {
+        dispose();
+      }
+    }
+  );
+
   test("server mode: error on second yield after successful first", async () => {
     const { context, serializeLog } = createStreamTrackingContext();
     sharedConfig.context = context;

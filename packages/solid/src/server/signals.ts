@@ -3376,7 +3376,7 @@ export function createProjection<T extends object = {}>(
       // logged batch, so replay starts strictly after the snapshot.
       const log: PatchOp[][] = [];
       let logDone = false;
-      let logError: any;
+      let failure: { reason: unknown } | undefined;
       let pumping: Promise<void> | null = null;
       let consumers = 0;
       const pump = () =>
@@ -3399,7 +3399,7 @@ export function createProjection<T extends object = {}>(
           (error: any) => {
             pumping = null;
             logDone = true;
-            logError = error;
+            failure = { reason: error };
           }
         ));
       const subscribe = async function* (): AsyncGenerator<T | PatchOp[]> {
@@ -3425,7 +3425,7 @@ export function createProjection<T extends object = {}>(
               continue;
             }
             if (logDone) {
-              if (logError) throw logError;
+              if (failure) throw failure.reason;
               return;
             }
             await pump();
