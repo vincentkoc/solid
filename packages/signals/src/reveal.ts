@@ -48,7 +48,7 @@ function setSlotState(
   controller: RevealController,
   gated: boolean,
   collapsed: boolean
-): void {
+): RevealController | void {
   if (isController(slot)) {
     slot._gated = gated;
     slot._collapsed = collapsed;
@@ -56,7 +56,10 @@ function setSlotState(
     // Released and ready — every slot of its own has shown — it graduates,
     // as a boundary does when it shows content. Released at the frontier
     // but not ready, it stays the parent's frontier.
-    if (!gated && slot._ready && slot._parent === controller) slot._parent = null;
+    if (!gated && slot._ready && slot._parent === controller) {
+      slot._parent = null;
+      return slot;
+    }
     return;
   }
   if (slot._gated !== gated || slot._collapsed !== collapsed) {
@@ -73,7 +76,7 @@ class RevealController {
   /** The state a parent forces on this whole group. */
   _gated = false;
   _collapsed = false;
-  _ready = true;
+  _ready: boolean | undefined = true;
   _minReady = true;
   _evaluating = false;
   _mounting = true;
@@ -148,38 +151,57 @@ class RevealController {
     this._evaluating = true;
     const wasReady = this._ready;
     const wasMinReady = this._minReady;
+    let released: RevealController[] | undefined;
+    const set = (slot: Slot, gated: boolean, collapsed: boolean) => {
+      const child = setSlotState(slot, this, gated, collapsed);
+      if (child) (released ??= []).push(child);
+    };
     try {
       const order = untrack(this._order);
       const collapseTail = order === "sequential" && !!untrack(this._collapse);
       if (this._gated) {
-        this._owned(slot => setSlotState(slot, this, true, this._collapsed));
+        this._owned(slot => set(slot, true, this._collapsed));
       } else if (order === "natural") {
         this._owned(slot => {
-          if (isController(slot)) setSlotState(slot, this, false, false);
-          else setSlotState(slot, this, !ready(slot), false);
+          if (isController(slot)) set(slot, false, false);
+          else set(slot, !ready(slot), false);
         });
       } else if (order === "together") {
         // Avoid premature graduation or fallback creation mid-registration (#5331).
         const minReady = !this._mounting && this._owned(slotMinReady);
-        this._owned(slot => setSlotState(slot, this, !minReady, this._mounting));
+        this._owned(slot => set(slot, !minReady, this._mounting));
       } else {
         let pendingSeen = false;
         this._owned(slot => {
-          if (pendingSeen) return setSlotState(slot, this, true, collapseTail);
-          if (slotReady(slot)) return setSlotState(slot, this, false, false);
+          if (pendingSeen) return set(slot, true, collapseTail);
+          if (slotReady(slot)) return set(slot, false, false);
           pendingSeen = true;
           // The frontier: its fallback shows; a nested controller at the
           // frontier runs its own order.
-          setSlotState(slot, this, isController(slot) ? false : true, false);
+          set(slot, isController(slot) ? false : true, false);
         });
       }
-    } finally {
       this._ready = this._isReady();
       this._minReady = this._isMinReady();
       this._evaluating = false;
+      if (
+        this._parent !== null &&
+        (this._parent._ready === undefined ||
+          wasReady !== this._ready ||
+          wasMinReady !== this._minReady)
+      )
+        this._parent._evaluate();
+    } catch (error) {
+      this._evaluating = false;
+      this._ready = undefined;
+      if (released) {
+        for (const child of released) {
+          if (child._parent === null && this._slots.includes(child)) child._parent = this;
+        }
+      }
+      this._minReady = wasMinReady;
+      throw error;
     }
-    if (this._parent !== null && (wasReady !== this._ready || wasMinReady !== this._minReady))
-      this._parent._evaluate();
   }
 }
 

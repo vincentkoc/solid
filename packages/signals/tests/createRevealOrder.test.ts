@@ -80,6 +80,157 @@ describe("createRevealOrder", () => {
     expect(result).toEqual(["l1", "l2"]);
   });
 
+  it("resumes revealing siblings after order throws during slot disposal", async () => {
+    const first = deferred<string>();
+    const second = deferred<string>();
+    const third = deferred<string>();
+    const [order, setOrder] = createSignal<RevealOrder>("sequential");
+    const failure = new Error("order unavailable");
+    let fail = false;
+    let remove!: () => void;
+    let result: (string | undefined)[] = [];
+    const dispose = createRoot(dispose => {
+      const a = createMemo(() => first.promise);
+      const b = createMemo(() => second.promise);
+      const ordered = baseCreateRevealOrder(
+        () => {
+          const slots = [
+            createLoadingBoundary(a, () => "loading A"),
+            createLoadingBoundary(b, () => "loading B")
+          ];
+          remove = createRoot(disposeSlot => {
+            const c = createMemo(() => third.promise);
+            createLoadingBoundary(c, () => "loading C");
+            return disposeSlot;
+          });
+          return slots;
+        },
+        {
+          order: () => {
+            if (fail) throw failure;
+            return order();
+          },
+          collapsed: () => true
+        }
+      );
+      createRenderEffect(
+        () => ordered.map(slot => slot()),
+        values => void (result = values)
+      );
+      return dispose;
+    });
+
+    try {
+      flush();
+      expect(result).toEqual(["loading A", undefined]);
+      fail = true;
+      expect(remove).toThrow(failure);
+      fail = false;
+      setOrder("natural");
+      flush();
+      expect(result).toEqual(["loading A", "loading B"]);
+      second.resolve("B");
+      await settle();
+      expect(result).toEqual(["loading A", "B"]);
+      first.resolve("A");
+      await settle();
+      expect(result).toEqual(["A", "B"]);
+    } finally {
+      fail = false;
+      remove();
+      dispose();
+    }
+  });
+
+  it.each(["inner", "outer", "sibling"])(
+    "retries the outer frontier when the %s order throws",
+    throwing => {
+      const pending = deferred<string>();
+      const [order, setOrder] = createSignal<RevealOrder>("sequential");
+      const failure = new Error("order unavailable");
+      let fail = false;
+      let remove!: () => void;
+      let result: (string | undefined)[] = [];
+      const dispose = createRoot(dispose => {
+        const ordered = baseCreateRevealOrder(
+          () => {
+            const a = baseCreateRevealOrder(
+              () => {
+                const seen = createLoadingBoundary(
+                  () => "A",
+                  () => "loading A"
+                );
+                remove = createRoot(disposeSlot => {
+                  createLoadingBoundary(
+                    createMemo(() => pending.promise),
+                    () => "loading B"
+                  );
+                  return disposeSlot;
+                });
+                return seen;
+              },
+              {
+                order: () => {
+                  if (fail && throwing === "inner") throw failure;
+                  return order();
+                }
+              }
+            );
+            const sibling = baseCreateRevealOrder(
+              () =>
+                createLoadingBoundary(
+                  () => "M",
+                  () => "loading M"
+                ),
+              {
+                order: () => {
+                  if (fail && throwing === "sibling") throw failure;
+                  return "sequential";
+                }
+              }
+            );
+            return [
+              a,
+              sibling,
+              createLoadingBoundary(
+                () => "C",
+                () => "loading C"
+              )
+            ];
+          },
+          {
+            order: () => {
+              if (fail && throwing === "outer") throw failure;
+              return "sequential";
+            },
+            collapsed: () => true
+          }
+        );
+        createRenderEffect(
+          () => ordered.map(slot => slot()),
+          values => void (result = values)
+        );
+        return dispose;
+      });
+
+      try {
+        flush();
+        expect(result[0]).toBe("A");
+        expect(result[2]).toBeUndefined();
+        fail = true;
+        expect(remove).toThrow(failure);
+        fail = false;
+        setOrder("natural");
+        flush();
+        expect(result).toEqual(["A", "M", "C"]);
+      } finally {
+        fail = false;
+        remove();
+        dispose();
+      }
+    }
+  );
+
   it("sequential mode collapses tail and cascades frontier", async () => {
     let result: any[] = [];
     const first = deferred<number>();
