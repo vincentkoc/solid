@@ -209,11 +209,11 @@ export function createRenderer({
         if (Array.isArray(current)) {
           if (current.length === 0) {
             appendNodes(parent, value, marker);
-          } else reconcileArrays(parent, current, value);
+          } else reconcileArrays(parent, current, value, marker);
         } else if (current == null) {
           appendNodes(parent, value);
         } else {
-          reconcileArrays(parent, (multi && current) || [getFirstChild(parent)], value);
+          reconcileArrays(parent, (multi && current) || [getFirstChild(parent)], value, marker);
         }
       }
     } else {
@@ -242,19 +242,20 @@ export function createRenderer({
     return value;
   }
 
-  function reconcileArrays(parentNode, a, b) {
+  function reconcileArrays(parentNode, a, b, marker) {
     let bLength = b.length,
       aEnd = a.length,
       bEnd = bLength,
       aStart = 0,
       bStart = 0,
-      after = getNextSibling(a[aEnd - 1]),
       map = null;
 
     // `a[]` can name a node that replace/swap already took out of this
     // parent. Prefix/suffix must not treat those as still-live common ends
     // — same drop as the DOM reconcile (#574).
     const isLive = n => n && getParentNode(n) === parentNode;
+    const tail = a[aEnd - 1];
+    const after = isLive(tail) ? getNextSibling(tail) : marker;
 
     while (aStart < aEnd || bStart < bEnd) {
       // common prefix
@@ -264,20 +265,22 @@ export function createRenderer({
         continue;
       }
       // common suffix
-      while (a[aEnd - 1] === b[bEnd - 1] && isLive(a[aEnd - 1])) {
+      while (aStart < aEnd && bStart < bEnd && a[aEnd - 1] === b[bEnd - 1] && isLive(a[aEnd - 1])) {
         aEnd--;
         bEnd--;
       }
       // append
       if (aEnd === aStart) {
-        const node =
-          bEnd < bLength ? (bStart ? getNextSibling(b[bStart - 1]) : b[bEnd - bStart]) : after;
-
+        let suffix = bEnd;
+        while (suffix < bLength && !isLive(b[suffix])) suffix++;
+        const node = suffix < bLength ? b[suffix] : after;
         while (bStart < bEnd) insertNode(parentNode, b[bStart++], node);
+      } else if (!isLive(a[aStart])) {
+        aStart++;
         // remove
       } else if (bEnd === bStart) {
         while (aStart < aEnd) {
-          if (!map || !map.has(a[aStart])) removeNode(parentNode, a[aStart]);
+          if ((!map || !map.has(a[aStart])) && isLive(a[aStart])) removeNode(parentNode, a[aStart]);
           aStart++;
         }
         // swap backward — symmetric end-swap detected. Walk inward with a single
