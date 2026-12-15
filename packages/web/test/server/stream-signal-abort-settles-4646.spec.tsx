@@ -39,21 +39,22 @@ type Phase = "already aborted" | "aborted before the shell" | "aborted after the
 const PHASES: Phase[] = ["already aborted", "aborted before the shell", "aborted after the shell"];
 
 // `never`: a source that never settles, so no later flush can finish the
-// consumer; otherwise it lands (at 100ms) after the abort (at 30ms). After
+// consumer; otherwise it settles after the abort. After
 // the shell, the source sits under a `<Loading>` so the shell flushes first;
 // before it, the source blocks the shell.
 function start(phase: Phase, never: boolean, rejectLate = false) {
   const log: string[] = [];
   const calls = { onError: 0, onCompleteAll: 0 };
   const c = new AbortController();
+  const afterAbort = new Promise<void>(resolve => {
+    if (!never) c.signal.addEventListener("abort", () => resolve(), { once: true });
+  });
   const source = () =>
     createMemo(() =>
-      never
-        ? new Promise<string>(() => {})
-        : sleep(100).then(() => {
-            if (rejectLate) throw new Error("late");
-            return "loaded";
-          })
+      afterAbort.then(() => {
+        if (rejectLate) throw new Error("late");
+        return "loaded";
+      })
     );
   const App = () => {
     const m = source();
