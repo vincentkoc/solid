@@ -595,6 +595,22 @@ export function createRenderer({
         disposed = false,
         mounted = [];
       const cleanup = cleanupNodes || defaultCleanupNodes;
+      function unmount() {
+        let failure;
+        try {
+          disposer?.();
+        } catch (error) {
+          failure = { error };
+        }
+        const nodes = mounted;
+        mounted = [];
+        try {
+          cleanup(element, nodes);
+        } catch (error) {
+          if (!failure) throw error;
+        }
+        if (failure) throw failure.error;
+      }
       try {
         root(dispose => {
           disposer = dispose;
@@ -616,16 +632,13 @@ export function createRenderer({
         // `@solidjs/web`'s `render`.
         flush();
       } catch (err) {
-        if (disposer) disposer();
-        cleanup(element, mounted);
+        unmount();
         throw err;
       }
       return () => {
         if (disposed) return;
         disposed = true;
-        disposer();
-        cleanup(element, mounted);
-        mounted = [];
+        unmount();
       };
     },
     insert,

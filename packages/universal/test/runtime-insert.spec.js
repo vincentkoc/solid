@@ -361,6 +361,41 @@ describe("universal render()", () => {
     expect(() => dispose()).not.toThrow();
   });
 
+  it("removes its mount nodes when an owner's cleanup throws", () => {
+    const parent = document.createElement("div");
+    const sibling = document.createElement("i");
+    const error = new Error("cleanup");
+    const dispose = r.render(() => {
+      onCleanup(() => {
+        throw error;
+      });
+      return document.createElement("b");
+    }, parent);
+    parent.appendChild(sibling);
+
+    expect(dispose).toThrow(error);
+    expect([...parent.childNodes]).toEqual([sibling]);
+    expect(dispose).not.toThrow();
+  });
+
+  it("preserves the owner's error when host removal also throws", () => {
+    const parent = document.createElement("div");
+    const ownerError = new Error("owner cleanup");
+    const dispose = r.render(() => {
+      onCleanup(() => {
+        throw ownerError;
+      });
+      return document.createElement("b");
+    }, parent);
+    const remove = vi.spyOn(parent, "removeChild").mockImplementation(() => {
+      throw new Error("host cleanup");
+    });
+
+    expect(dispose).toThrow(ownerError);
+    expect(dispose).not.toThrow();
+    expect(remove).toHaveBeenCalledTimes(1);
+  });
+
   it("removes array mount nodes when disposed", () => {
     const parent = document.createElement("div");
     const first = document.createElement("span");
