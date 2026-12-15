@@ -20,7 +20,8 @@ import {
   flush,
   isPending,
   latest,
-  refresh
+  refresh,
+  type SourceAccessor
 } from "../src/index.js";
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
@@ -294,7 +295,7 @@ it("two verdict memos into one async memo: grouped asks the questions split does
 type Hold = { land: (rounds?: number) => Promise<void>; release: () => void };
 async function heldShapes(
   f: (l: number, v: number) => number,
-  script: (setS: (v: number) => void, m0: () => number, hold: Hold) => Promise<void>
+  script: (setS: (v: number) => void, m0: SourceAccessor<number>, hold: Hold) => Promise<void>
 ) {
   const shown: Record<string, string[]> = {};
   const asked: Record<string, string[]> = {};
@@ -308,7 +309,7 @@ async function heldShapes(
       return fly(v);
     };
     const show = (v: string) => void (values.at(-1) !== v && values.push(v));
-    let m0!: () => number;
+    let m0!: SourceAccessor<number>;
     let release!: () => void;
     const dispose = createRoot(dispose => {
       m0 = createMemo(() => ask("m0", f(latest(s), s())));
@@ -693,7 +694,7 @@ for (const plain of [false, true])
     const [s, setS] = createSignal(1);
     const out: string[] = [];
     let release = () => {};
-    let m0!: () => number;
+    let m0!: SourceAccessor<number>;
     createRoot(() => {
       m0 = createMemo(() => fly(1 + latest(s) + s()));
       const m1 = createMemo(() => {

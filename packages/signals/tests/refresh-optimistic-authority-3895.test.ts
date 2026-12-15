@@ -7,7 +7,15 @@
  * landing. Here the refreshed target IS the optimistic accessor.
  */
 import { expect, test } from "vitest";
-import { action, createOptimistic, createRoot, flush, refresh, resolve } from "../src/index.js";
+import {
+  action,
+  createOptimistic,
+  createRoot,
+  flush,
+  refresh,
+  resolve,
+  type SourceAccessor
+} from "../src/index.js";
 
 function gate<T>() {
   let resolve!: (v: T) => void;
@@ -21,7 +29,7 @@ function gate<T>() {
 
 test("awaited refresh of an optimistic accessor returns the source, not the caller override (#3895)", async () => {
   let dispose!: () => void;
-  let value!: () => number;
+  let value!: SourceAccessor<number>;
   let setValue!: (v: number) => void;
   createRoot(d => {
     dispose = d;
@@ -46,7 +54,7 @@ test("awaited refresh of an optimistic accessor returns the source, not the call
 test("awaited refresh of an optimistic accessor delivers the re-ask, not the pre-refresh commit", async () => {
   const loads: ReturnType<typeof gate<number>>[] = [];
   let dispose!: () => void;
-  let value!: () => number;
+  let value!: SourceAccessor<number>;
   let setValue!: (v: number) => void;
   createRoot(d => {
     dispose = d;
@@ -84,7 +92,7 @@ test("awaited refresh of an optimistic accessor delivers the re-ask, not the pre
 test("awaited refresh settles when the re-ask confirms the override", async () => {
   const loads: ReturnType<typeof gate<number>>[] = [];
   let dispose!: () => void;
-  let value!: () => number;
+  let value!: SourceAccessor<number>;
   let setValue!: (v: number) => void;
   createRoot(d => {
     dispose = d;
@@ -117,7 +125,7 @@ test("awaited refresh settles when the re-ask confirms the override", async () =
 test("awaited refresh of an optimistic accessor rejects when the re-ask fails", async () => {
   const loads: ReturnType<typeof gate<number>>[] = [];
   let dispose!: () => void;
-  let value!: () => number;
+  let value!: SourceAccessor<number>;
   let setValue!: (v: number) => void;
   createRoot(d => {
     dispose = d;

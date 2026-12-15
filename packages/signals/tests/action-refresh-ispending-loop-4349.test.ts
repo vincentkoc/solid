@@ -28,7 +28,8 @@ import {
   createSignal,
   flush,
   isPending,
-  refresh
+  refresh,
+  type SourceAccessor
 } from "../src/index.js";
 
 const tick = async () => {
@@ -55,7 +56,7 @@ async function likeButton(shape: Shape) {
   const fetches: (() => void)[] = [];
   let saved: (() => void) | undefined;
   const frames: string[] = [];
-  let likes!: () => number;
+  let likes!: SourceAccessor<number>;
   const dispose = createRoot(dispose => {
     likes = createMemo(async () => {
       const v = server;
