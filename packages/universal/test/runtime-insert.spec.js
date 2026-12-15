@@ -190,6 +190,35 @@ describe("universal insert transitions", () => {
     dispose();
   });
 
+  it("reconciles a marked list after an old node moves to another parent", () => {
+    const parent = document.createElement("div");
+    const other = document.createElement("div");
+    const marker = parent.appendChild(document.createComment("end"));
+    const after = other.appendChild(document.createElement("i"));
+    const a = document.createElement("a");
+    const b = document.createElement("b");
+    const c = document.createElement("strong");
+    const [nodes, setNodes] = createSignal([a, b]);
+    const stop = createRoot(dispose => {
+      r.insert(parent, nodes, marker);
+      return dispose;
+    });
+    try {
+      flush();
+      other.insertBefore(a, after);
+      setNodes([b]);
+      flush();
+      expect([...parent.childNodes]).toEqual([b, marker]);
+      other.insertBefore(b, after);
+      setNodes([c]);
+      flush();
+      expect([...parent.childNodes]).toEqual([c, marker]);
+      expect([...other.childNodes]).toEqual([a, b, after]);
+    } finally {
+      stop();
+    }
+  });
+
   it("reconcileArrays: reverses elements", () => {
     const parent = document.createElement("div");
     const n1 = document.createElement("span");
