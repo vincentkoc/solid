@@ -833,9 +833,19 @@ export function linkedTo(c: Computed<any>, n: Signal<any>): boolean {
  * nodes above `c` can reach it, so the walk stops at `c`'s height (a signal
  * has no height and ends it too). */
 function feeds(n: Computed<any>, c: Computed<any>): boolean {
-  for (let l = n._deps; l; l = l._nextDep) {
-    const d: any = l._dep;
-    if (d === c || (d._height > c._height && feeds(d, c))) return true;
+  let current: Computed<any> | undefined = n;
+  let pending: Computed<any>[] | undefined;
+  let seen: Set<Computed<any>> | undefined;
+  while (current) {
+    for (let link = current._deps; link; link = link._nextDep) {
+      const dep = link._dep as Computed<any>;
+      if (dep === c) return true;
+      if (dep._height > c._height && !seen?.has(dep)) {
+        (seen ??= new Set()).add(dep);
+        (pending ??= []).push(dep);
+      }
+    }
+    current = pending?.pop();
   }
   return false;
 }

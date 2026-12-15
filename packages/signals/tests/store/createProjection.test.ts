@@ -13,6 +13,40 @@ import {
 } from "../../src/index.js";
 
 describe("Projection basics", () => {
+  it("reads a projection back through a deep chain of its inputs", () => {
+    const [enabled, setEnabled] = createSignal(false);
+    let store!: { x: number };
+    let observed: number | undefined;
+    let readError: unknown;
+    const stop = createRoot(dispose => {
+      let tip = createMemo((): number => {
+        if (!enabled()) return 7;
+        try {
+          return (observed = store.x);
+        } catch (error) {
+          readError = error;
+          return 7;
+        }
+      });
+      for (let i = 0; i < 65536; i++) {
+        const previous = tip;
+        tip = createMemo(() => previous());
+      }
+      store = createProjection(() => ({ x: tip() }), { x: 0 });
+      return dispose;
+    });
+    try {
+      expect(store.x).toBe(7);
+      setEnabled(true);
+      flush();
+      expect(readError).toBeUndefined();
+      expect(observed).toBe(7);
+      expect(store.x).toBe(7);
+    } finally {
+      stop();
+    }
+  });
+
   it("enumerates array indexes and ordinary length keys in a projection draft", () => {
     createRoot(dispose => {
       const view = createProjection(
