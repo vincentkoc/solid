@@ -47,7 +47,7 @@ import {
   watchAsyncTail
 } from "./dev.js";
 import { NotReadyError, StatusError } from "./error.js";
-import { trimStaleDeps, unobserved } from "./graph.js";
+import { canAutoRelease, trimStaleDeps, unobserved } from "./graph.js";
 import { enqueueSub } from "./heap.js";
 import { cleanup, disposeChildren } from "./owner.js";
 import {
@@ -163,13 +163,7 @@ function walkDependents(
 // already queued releases at its pass's tail, or it would miss the landing
 // it was queued for (D-22, #4474).
 export function releaseIfSettledUnobserved(node: Computed<any>): void {
-  if (
-    (node as any)._fn &&
-    node._config & CONFIG_AUTO_DISPOSE &&
-    !node._subs &&
-    !(node._flags & REACTIVE_ZOMBIE) &&
-    !(node._statusFlags & STATUS_PENDING)
-  )
+  if ((node as any)._fn && canAutoRelease(node) && !node._subs && !(node._flags & REACTIVE_ZOMBIE))
     node._flags & REACTIVE_IN_HEAP ? (node._flags |= REACTIVE_RELEASE_AFTER) : unobserved(node);
 }
 
@@ -562,7 +556,7 @@ export function handleAsync<T>(
   // A pending node's flight counts as an observer, so settling runs the
   // last-one-out check. Returns whether it released, so a stream stops (#2935).
   const settleAutodispose = (): boolean => {
-    if (el._config & CONFIG_AUTO_DISPOSE && !el._subs && !(el._statusFlags & STATUS_PENDING)) {
+    if (canAutoRelease(el) && !el._subs) {
       unobserved(el as Computed<unknown>);
       return true;
     }

@@ -88,6 +88,7 @@ import {
 } from "./constants.js";
 import { NotReadyError } from "./error.js";
 import {
+  canAutoRelease,
   clearDeps,
   deferReleases,
   deferredReleases,
@@ -2107,13 +2108,7 @@ export function read<T>(el: any): T {
   // A reader served the screen throws the shown error (D-41).
   if (committed || !c) throwShown(el);
   const value = serve(el, committed ? null : (c as Computed<any> | null)) as T;
-  if (
-    !c &&
-    isFunction(el._fn) &&
-    el._config & CONFIG_AUTO_DISPOSE &&
-    !(el._statusFlags & STATUS_PENDING) &&
-    !el._subs
-  ) {
+  if (!c && isFunction(el._fn) && canAutoRelease(el as Computed<any>) && !el._subs) {
     // Deferred: an inline unobserved() made consecutive untracked reads answer
     // differently with no write between (#3078). The flush sweep reclaims it.
     dormantNodes.add(el as Computed<unknown>);
