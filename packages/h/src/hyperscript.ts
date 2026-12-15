@@ -137,6 +137,18 @@ function h(...rawArgs: any[]): any {
   return thunk;
 }
 
+function isNode(value: object): value is Node {
+  const proto = Object.getPrototypeOf(value);
+  if (proto === null || proto === Object.prototype) return false;
+  if (proto === Node.prototype || proto instanceof Node) return true;
+  try {
+    // A node from another window has a different prototype chain.
+    return Reflect.get(Node.prototype, "nodeType", value) > 0;
+  } catch {
+    return false;
+  }
+}
+
 function materialize(args: any[]): ExpandableNode | ExpandableNode[] {
   let e: ExpandableNode | undefined;
   let classes: string[] = [];
@@ -160,7 +172,7 @@ function materialize(args: any[]): ExpandableNode | ExpandableNode[] {
       (e as Node).appendChild(document.createTextNode(l.toString()));
     } else if (Array.isArray(l)) {
       for (let i = 0; i < l.length; i++) item(l[i]);
-    } else if (l instanceof Node) {
+    } else if (type === "object" && isNode(l)) {
       insert(e as Element, l, multiExpression ? null : undefined);
     } else if ("object" === type) {
       let dynamic = false;
@@ -195,8 +207,7 @@ function materialize(args: any[]): ExpandableNode | ExpandableNode[] {
       if (!e) {
         const first = args[0];
         const src: Props | undefined =
-          first == null ||
-          (typeof first === "object" && !Array.isArray(first) && !(first instanceof Node))
+          first == null || (typeof first === "object" && !Array.isArray(first) && !isNode(first))
             ? args.shift() || undefined
             : undefined;
         // Resolve tagged thunks in the returned value, including arrays, so

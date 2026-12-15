@@ -148,6 +148,38 @@ describe("Test HyperScript", () => {
     expect(h(arr)).toBe(arr);
   });
 
+  test.each(["element", "component"])(
+    "preserves an iframe node passed as a child (parent=%s)",
+    path => {
+      const frame = document.body.appendChild(document.createElement("iframe"));
+      try {
+        const child = frame.contentDocument.createElement("em");
+        child.textContent = "from the iframe";
+        const parent = mount(() =>
+          path === "element" ? h("div", child) : h(props => h("div", props.children), child)
+        );
+        expect(parent.firstChild).toBe(child);
+        expect(child.ownerDocument).toBe(document);
+      } finally {
+        frame.remove();
+      }
+    }
+  );
+
+  test("recognizing a node leaves component prop getters unread", () => {
+    const props = Object.create({
+      get nodeType() {
+        throw Error("unexpected nodeType read");
+      },
+      get ownerDocument() {
+        throw Error("unexpected ownerDocument read");
+      }
+    });
+    expect(mount(() => h(p => h("div", p === props ? "same" : "changed"), props)).textContent).toBe(
+      "same"
+    );
+  });
+
   test("h.Fragment returns its children through createComponent", () => {
     const first = h("span", "A");
     const second = h("span", "B");
