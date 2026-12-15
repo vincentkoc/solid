@@ -93,112 +93,138 @@ export function rethrowCleanupError(drop?: boolean): void {
   if (error && !drop) throw error[0];
 }
 
-export function disposeChildren(node: Owner, self: boolean = false, zombie?: boolean): void {
-  const flags = (node as any)._flags;
-  if (flags & REACTIVE_DISPOSED) return;
-  // A parked frame dies with its owner (#3024): the commit that would retire
-  // it never comes once the node is DISPOSED, so it drains here or its
-  // cleanups never run and it stays subscribed, rerunning in a torn-down
-  // tree (#3561). Death only (`self`): a re-pass leaves the frame reacting
-  // until the commit.
-  if (self) {
-    if (
-      !zombie &&
-      node._x !== null &&
-      (node._x._pendingFirstChild !== null || node._x._pendingDisposal !== null)
-    )
-      disposeChildren(node, false, true);
-    (node as any)._flags = flags | REACTIVE_DISPOSED;
-    if (__OBSERVE__ && node._parent === null && (node as Root)._root) unregisterRoot(node);
-    if (__DEV__) clearSignals(node);
-    if ((node as any)._fn) {
-      clearInFlight(node as Computed<unknown>);
-      // A death that can unblock the future (L2, `futureBlocked`): a held
-      // flight's — a transaction's or a lane's (its `_x._transaction`) — or a
-      // stale reader's (REACTIVE_FRAME_READ — a frame that derived from one).
-      // An idle pending queue would also pin it until an unrelated flush.
-      // Nothing else re-examines a dead node, so make sure a seam comes.
-      if (
-        ((node as Computed<unknown>)._statusFlags & STATUS_PENDING &&
-          (node as Computed<unknown>)._x?._transaction != null) ||
-        flags & REACTIVE_FRAME_READ ||
-        pendingNodes.length
-      )
-        schedule();
+interface DisposalFrame {
+  _node: Owner;
+  _self: boolean;
+  _zombie: boolean | undefined;
+  _flags: number;
+  _outer: DisposalFrame | null;
+  _child: Computed<unknown> | null;
+}
+
+function disposalFrame(
+  node: Owner,
+  self: boolean,
+  zombie: boolean | undefined,
+  outer: DisposalFrame | null
+): DisposalFrame | null {
+  const flags = (node as Computed<unknown>)._flags;
+  if (flags & REACTIVE_DISPOSED) return outer;
+  const frame = {
+    _node: node,
+    _self: self,
+    _zombie: zombie,
+    _flags: flags,
+    _outer: outer,
+    _child: null
+  };
+  const extra = node._x;
+  if (self && !zombie && extra && (extra._pendingFirstChild || extra._pendingDisposal))
+    return disposalFrame(node, false, true, frame);
+  return frame;
+}
+
+export function disposeChildren(root: Owner, disposeSelf = false, parked?: boolean): void {
+  let frame = disposalFrame(root, disposeSelf, parked, null);
+  while (frame) {
+    const { _node: node, _self: self, _zombie: zombie, _flags: flags } = frame;
+    let child = frame._child;
+    if (!child) {
+      if (self) {
+        (node as any)._flags = flags | REACTIVE_DISPOSED;
+        if (__OBSERVE__ && node._parent === null && (node as Root)._root) unregisterRoot(node);
+        if (__DEV__) clearSignals(node);
+        if ((node as any)._fn) {
+          clearInFlight(node as Computed<unknown>);
+          // A death that can unblock the future (L2, `futureBlocked`): a held
+          // flight's — a transaction's or a lane's (its `_x._transaction`) — or a
+          // stale reader's (REACTIVE_FRAME_READ — a frame that derived from one).
+          // An idle pending queue would also pin it until an unrelated flush.
+          // Nothing else re-examines a dead node, so make sure a seam comes.
+          if (
+            ((node as Computed<unknown>)._statusFlags & STATUS_PENDING &&
+              (node as Computed<unknown>)._x?._transaction != null) ||
+            flags & REACTIVE_FRAME_READ ||
+            pendingNodes.length
+          )
+            schedule();
+        }
+      }
+      child = (zombie ? node._x!._pendingFirstChild : node._firstChild) as Computed<unknown> | null;
+      if (zombie) node._x!._pendingFirstChild = null;
+      else node._firstChild = null;
+    } else {
+      // A cleanup can splice a sibling off this chain and relink it at the fresh head.
+      child = child._nextSibling as Computed<unknown> | null;
     }
-  }
-  // Typed as a computed so the loop needs no cast alias (the minifier keeps one).
-  let child = (zombie ? node._x!._pendingFirstChild : node._firstChild) as Computed<unknown> | null;
-  if (zombie) node._x!._pendingFirstChild = null;
-  else node._firstChild = null;
-  while (child) {
-    // Owner teardown is death regardless of the child's own lifecycle
-    // (#3024): strip AUTO_DISPOSE so a post-disposal read freezes at the
-    // last committed value instead of reawakening in a torn-down tree.
-    // Runs before the recursion so already-dormant children (whose
-    // disposeChildren call early-returns on REACTIVE_DISPOSED) die too.
-    // Only unobserved()'s own node keeps its dormancy — it is never in
-    // this loop; its children are rebuilt fresh on reawaken.
-    child._config &= ~CONFIG_AUTO_DISPOSE;
-    // Heap removal must not be gated on `_deps`: a dependency-free
-    // computation queued by refresh() has a null dep list but still sits in
-    // the dirty heap, and left there the post-disposal flush recomputes it —
-    // recompute() rewriting `_flags` clears REACTIVE_DISPOSED and the node
-    // comes back to life (post-unmount runs, leaked cleanups, #2983).
-    // deleteFromHeap self-guards on the in-heap flags (and tolerates plain
-    // Owners, whose _flags is undefined), so no gate here.
-    deleteFromHeap(child, dirtyQueue);
-    clearDeps(child);
-    // The chain is detached above so a node a cleanup links mid-drain lands
-    // on the fresh head and survives. Pointing each drained child's prev at
-    // itself routes its later splice onto the detached chain, never the head,
-    // and keeps the dev owner-chain-head invariant honest for those children.
-    child._prevSibling = child;
-    disposeChildren(child, true);
-    // Read after, not before: a sibling this disposal made dormant spliced
-    // itself out of the detached chain, and a cleanup may then have linked
-    // it at the fresh head, which rewrote the `_nextSibling` a pre-read
-    // would still be holding.
-    child = child._nextSibling as Computed<unknown> | null;
-  }
-  if (!zombie) node._childCount = 0;
-  // O(1) splice out of parent's chain on individual dispose. Skipped during
-  // batch dispose (parent already disposed) and for a zombie (it sits on the
-  // parent's parked frame, drained whole by the commit). We leave
-  // node._nextSibling intact so outer walks that already advanced past us
-  // still reach later siblings.
-  if (
-    self &&
-    !zombie &&
-    !(flags & REACTIVE_ZOMBIE) &&
-    node._parent !== null &&
-    !((node._parent as any)._flags & REACTIVE_DISPOSED)
-  ) {
-    const prev = node._prevSibling;
-    const next = node._nextSibling;
-    // A node with no predecessor must be the chain's head; otherwise the
-    // write below would clobber the head with a stale `_nextSibling`,
-    // orphaning every live child ahead of it (#3543).
-    if (__DEV__)
-      assertInvariant(
-        prev !== null || node._parent._firstChild === node,
-        "owner-chain-head",
-        "head node is not parent._firstChild — a node was spliced while flagged live but not in the chain (see #3543)"
-      );
-    if (prev !== null) prev._nextSibling = next;
-    else node._parent._firstChild = next;
-    if (next !== null) next._prevSibling = prev;
-    node._prevSibling = null;
-  }
-  runDisposal(node, zombie);
-  // Final effect-returned cleanup fires at true disposal, after `_disposal`
-  // to mirror rerun ordering (compute-phase teardown first, cleanup last).
-  if (self && node._cleanup) {
-    const effectCleanup = node._cleanup;
-    node._cleanup = undefined;
-    const was = __DEV__ ? enterDisposal(false) : null;
-    runCleanup(effectCleanup);
-    if (__DEV__) exitDisposal(was);
+    if (child) {
+      // Owner teardown is death regardless of the child's own lifecycle
+      // (#3024): strip AUTO_DISPOSE so a post-disposal read freezes at the
+      // last committed value instead of reawakening in a torn-down tree.
+      // Runs before descending so already-dormant children (whose
+      // disposeChildren call early-returns on REACTIVE_DISPOSED) die too.
+      // Only unobserved()'s own node keeps its dormancy — it is never in
+      // this loop; its children are rebuilt fresh on reawaken.
+      child._config &= ~CONFIG_AUTO_DISPOSE;
+      // Heap removal must not be gated on `_deps`: a dependency-free
+      // computation queued by refresh() has a null dep list but still sits in
+      // the dirty heap, and left there the post-disposal flush recomputes it —
+      // recompute() rewriting `_flags` clears REACTIVE_DISPOSED and the node
+      // comes back to life (post-unmount runs, leaked cleanups, #2983).
+      // deleteFromHeap self-guards on the in-heap flags (and tolerates plain
+      // Owners, whose _flags is undefined), so no gate here.
+      deleteFromHeap(child, dirtyQueue);
+      clearDeps(child);
+      // The chain is detached above so a node a cleanup links mid-drain lands
+      // on the fresh head and survives. Pointing each drained child's prev at
+      // itself routes its later splice onto the detached chain, never the head,
+      // and keeps the dev owner-chain-head invariant honest for those children.
+      child._prevSibling = child;
+      frame._child = child;
+      frame = disposalFrame(child, true, false, frame);
+      continue;
+    }
+    if (!zombie) node._childCount = 0;
+    // O(1) splice out of parent's chain on individual dispose. Skipped during
+    // batch dispose (parent already disposed) and for a zombie (it sits on the
+    // parent's parked frame, drained whole by the commit). We leave
+    // node._nextSibling intact so outer walks that already advanced past us
+    // still reach later siblings.
+    const parent = node._parent;
+    if (
+      self &&
+      !zombie &&
+      !(flags & REACTIVE_ZOMBIE) &&
+      parent &&
+      !((parent as any)._flags & REACTIVE_DISPOSED)
+    ) {
+      const prev = node._prevSibling;
+      const next = node._nextSibling;
+      // A node with no predecessor must be the chain's head; otherwise the
+      // write below would clobber the head with a stale `_nextSibling`,
+      // orphaning every live child ahead of it (#3543).
+      if (__DEV__)
+        assertInvariant(
+          prev !== null || parent._firstChild === node,
+          "owner-chain-head",
+          "head node is not parent._firstChild — a node was spliced while flagged live but not in the chain (see #3543)"
+        );
+      if (prev !== null) prev._nextSibling = next;
+      else parent._firstChild = next;
+      if (next !== null) next._prevSibling = prev;
+      node._prevSibling = null;
+    }
+    runDisposal(node, zombie);
+    // Final effect-returned cleanup fires at true disposal, after `_disposal`
+    // to mirror rerun ordering (compute-phase teardown first, cleanup last).
+    if (self && node._cleanup) {
+      const effectCleanup = node._cleanup;
+      node._cleanup = undefined;
+      const was = __DEV__ ? enterDisposal(false) : null;
+      runCleanup(effectCleanup);
+      if (__DEV__) exitDisposal(was);
+    }
+    frame = frame._outer;
   }
 }
 

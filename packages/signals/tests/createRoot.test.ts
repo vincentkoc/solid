@@ -2,13 +2,16 @@ import { getNextChildId, peekNextChildId } from "../src/core/index.js";
 import {
   createEffect,
   createMemo,
+  createOwner,
   createRenderEffect,
   createRoot,
   createSignal,
   flush,
   getOwner,
+  isDisposed,
   onCleanup,
   refresh,
+  runWithOwner,
   type Accessor,
   type Owner,
   type Signal,
@@ -39,6 +42,31 @@ it("should dispose of inner computations", () => {
 
   // expect($y!).toThrow();
   expect(memo).toHaveBeenCalledTimes(1);
+});
+
+it("disposes a deeply nested owner tree in child-first order", () => {
+  const [source, setSource] = createSignal(0);
+  const seen: number[] = [];
+  const cleaned: number[] = [];
+  const { dispose, root } = createRoot(dispose => ({ dispose, root: getOwner()! }));
+  let leaf = root;
+  const depth = 32768;
+  for (let i = 0; i < depth; i++) {
+    leaf = runWithOwner(leaf, () => {
+      onCleanup(() => cleaned.push(i));
+      return createOwner();
+    });
+  }
+  runWithOwner(leaf, () => createEffect(source, value => void seen.push(value)));
+  flush();
+
+  dispose();
+  dispose();
+  setSource(1);
+  flush();
+  expect(cleaned).toEqual(Array.from({ length: depth }, (_, i) => depth - 1 - i));
+  expect(isDisposed(leaf)).toBe(true);
+  expect(seen).toEqual([0]);
 });
 
 it("should not resurrect a dependency-free computation queued before disposal (#2983)", () => {
