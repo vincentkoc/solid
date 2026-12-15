@@ -242,6 +242,16 @@ interface SSROwner {
 const defaultSSRContext: Record<symbol | string, unknown> = {};
 
 let currentOwner: SSROwner | null = null;
+const suspendedOwners: (SSROwner | null)[] = [];
+
+function enterOwner(owner: Owner | null): void {
+  suspendedOwners.push(currentOwner);
+  currentOwner = owner as unknown as SSROwner | null;
+}
+
+function leaveOwner(): void {
+  currentOwner = suspendedOwners.pop()!;
+}
 
 // SSR owner pool. SSR disposes the entire owner tree at end-of-render via
 // `createRoot`'s dispose hook, so we can reclaim every owner back into a
@@ -455,8 +465,7 @@ function allocateOwner(explicitId: string | undefined, transparent: boolean): SS
 }
 
 export function runWithOwner<T>(owner: Owner | null, fn: () => T): T {
-  const prev = currentOwner;
-  currentOwner = owner as unknown as SSROwner | null;
+  enterOwner(owner);
   // One handler frame, not two. V8 runs a `finally` as a catch-and-rethrow,
   // and a `NotReadyError` unwinds through every owner scope between the
   // suspended read and the boundary that catches it — each re-raise costs
@@ -466,11 +475,11 @@ export function runWithOwner<T>(owner: Owner | null, fn: () => T): T {
   try {
     result = fn();
   } catch (error) {
-    currentOwner = prev;
+    leaveOwner();
     stampThrower(error, owner);
     throw error;
   }
-  currentOwner = prev;
+  leaveOwner();
   return result;
 }
 
@@ -584,7 +593,13 @@ function recycleOwner(node: SSROwner): void {
   node._context = defaultSSRContext;
   node.id = undefined;
   // A reentrant disposal can retire an owner whose retry is still unwinding.
-  if (!runningOwnerCleanup && ownerPool.length < OWNER_POOL_MAX) ownerPool.push(node);
+  if (
+    !runningOwnerCleanup &&
+    node !== currentOwner &&
+    ownerPool.length < OWNER_POOL_MAX &&
+    !suspendedOwners.includes(node)
+  )
+    ownerPool.push(node);
 }
 
 function unlinkOwner(node: SSROwner): void {
@@ -1714,8 +1729,7 @@ function createSyncMemo<T>(
     // closure alloc that `runWithOwner(owner, fn)` would force. Hot for the
     // compiler-emitted `_$memo()` ternary wrap on conditional JSX, where one
     // memo + one pull is paid per row.
-    const prev = currentOwner;
-    currentOwner = owner as unknown as SSROwner;
+    enterOwner(owner);
     // A pull after `NotReadyError` re-runs the compute under the same owner.
     // Mirror the client's per-recompute child reset — otherwise every failed
     // pull leaks the child-id slots it consumed (e.g. the compiler-emitted
@@ -1725,7 +1739,7 @@ function createSyncMemo<T>(
     try {
       resetOwnerForRerun(owner);
     } catch (error) {
-      currentOwner = prev;
+      leaveOwner();
       throw error;
     }
     const reads = asyncReads;
@@ -1739,7 +1753,7 @@ function createSyncMemo<T>(
           : compute(value)
       ) as T;
     } catch (err) {
-      currentOwner = prev;
+      leaveOwner();
       if (asyncReads !== reads) moving = true;
       if (err instanceof NotReadyError) {
         // Don't latch a value — the engine re-pulls — but keep the signal
@@ -1754,7 +1768,7 @@ function createSyncMemo<T>(
       epoch = ctx?.commitEpoch?.();
       throw err;
     }
-    currentOwner = prev;
+    leaveOwner();
     if (asyncReads !== reads) moving = true;
     value = result;
     error = undefined;
@@ -3994,15 +4008,14 @@ export function runWithBoundaryErrorContext<T>(
   // the owner, the context and the boundary slot together (see
   // `runWithOwner` on why a `finally` is one raise too many on the NotReady
   // unwind), and no closure for the render.
-  const prevOwner = currentOwner;
-  currentOwner = owner as unknown as SSROwner;
-  const parentHandler = getContext(ErrorContext);
-  setContext(ErrorContext, (err, outcome) => onError(err, parentHandler, outcome));
+  enterOwner(owner);
   let result: T;
   try {
+    const parentHandler = getContext(ErrorContext);
+    setContext(ErrorContext, (err, outcome) => onError(err, parentHandler, outcome));
     result = render();
   } catch (error) {
-    currentOwner = prevOwner;
+    leaveOwner();
     if (context) {
       if (boundaryId !== undefined) {
         context._currentBoundaryId = prevBoundary;
@@ -4013,7 +4026,7 @@ export function runWithBoundaryErrorContext<T>(
     stampThrower(error, owner);
     throw error;
   }
-  currentOwner = prevOwner;
+  leaveOwner();
   if (context) {
     if (boundaryId !== undefined) {
       context._currentBoundaryId = prevBoundary;
