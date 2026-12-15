@@ -407,6 +407,20 @@ const a = (
   </div>
 );
 `,
+  "ECMAScript whitespace in JSX text and children": `
+import { Show } from "solid-js";
+const a = <p>A\uFEFFB</p>;
+const b = <p>A\u0085B</p>;
+const c = <p>{word()}\n\uFEFF</p>;
+const d = <p>{word()}\n\u0085</p>;
+const e = <p>A&#xFEFF;&lt;&amp;B</p>;
+const f = <Show when={value()}>\n\uFEFF{item => <b>{item()}</b>}</Show>;
+const g = <Show when={value()}>\n\u0085{item => <b>{item()}</b>}</Show>;
+export function View(){return <section><Show when={true}>\n&#xFEFF;{item => <b>{label(item())}</b>}</Show></section>;}
+const i = <Show when={value()}>&#10;&#32;{item => <b>{item()}</b>}</Show>;
+const j = <Show when={value()}>\n&nbsp;{item => <b>{item()}</b>}</Show>;
+const k = <Show when={value()}>\n&#133;{item => <b>{item()}</b>}</Show>;
+`,
   "trailing whitespace after a dynamic child keeps the insert anchor": `
 const a = (
   <div>
