@@ -547,11 +547,15 @@ export function createJSONDataTable(options) {
   // key -> { p, r, j }: the pending read for an undelivered key (`p.c` its
   // settle callbacks).
   const waits = new Map();
+  let closing = false;
   const settle = (w, s, value) => {
+    const deliver = s === 1 ? w.r : w.j;
+    if (!deliver) return;
+    w.r = w.j = undefined;
     const p = w.p;
     p.s = s;
     p.v = value;
-    s === 1 ? w.r(value) : w.j(value);
+    deliver(value);
     for (const c of p.c) c();
   };
   return {
@@ -583,15 +587,21 @@ export function createJSONDataTable(options) {
       return w.p;
     },
     close(error) {
-      for (const [key, w] of waits)
-        settle(
-          w,
-          2,
-          error === undefined
-            ? new Error(`Stream ended without delivering {$ref: "${key}"}`)
-            : error
-        );
-      waits.clear();
+      if (closing) return;
+      closing = true;
+      try {
+        for (const [key, w] of waits)
+          settle(
+            w,
+            2,
+            error === undefined
+              ? new Error(`Stream ended without delivering {$ref: "${key}"}`)
+              : error
+          );
+        waits.clear();
+      } finally {
+        closing = false;
+      }
     }
   };
 }

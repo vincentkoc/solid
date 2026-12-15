@@ -43,6 +43,8 @@ const slot = (ref: string) => ({
 const html = { type: "html", id: WIRE, version: 1, html: ARTICLE };
 const complete = { type: "complete", id: WIRE, version: 1 };
 
+type PendingRead = Promise<unknown> & { s: number; v: unknown; c: (() => void)[] };
+
 const disposers: (() => void)[] = [];
 afterEach(() => {
   for (const d of disposers.splice(0)) d();
@@ -159,6 +161,68 @@ describe("S-ref — the pending read is the table's", () => {
     expect(late.s).toBe(2);
     expect(late.v).toBe(reason);
     await expect(late).rejects.toBe(reason);
+  });
+
+  test("a close from a settlement callback leaves the original rejection on every read", async () => {
+    const table = createJSONDataTable();
+    const first = table.resolve<PendingRead>({ $ref: "first" });
+    const second = table.resolve<PendingRead>({ $ref: "second" });
+    const calls: string[] = [];
+    first.c.push(() => {
+      calls.push("first");
+      if (calls.length === 1) table.close("nested");
+    });
+    second.c.push(() => calls.push("second"));
+
+    table.close("outer");
+
+    expect(calls).toEqual(["first", "second"]);
+    for (const read of [first, second]) {
+      expect(read.s).toBe(2);
+      expect(read.v).toBe("outer");
+      await expect(read).rejects.toBe("outer");
+    }
+  });
+
+  test("retrying a close after a throwing callback skips the settled read", async () => {
+    const table = createJSONDataTable();
+    const first = table.resolve<PendingRead>({ $ref: "first" });
+    const failure = new Error("callback failed");
+    const callback = vi.fn(() => {
+      throw failure;
+    });
+    first.c.push(callback);
+
+    expect(() => table.close("original")).toThrow(failure);
+    const second = table.resolve<PendingRead>({ $ref: "second" });
+    table.close("retry");
+
+    expect(callback).toHaveBeenCalledTimes(1);
+    expect(first.v).toBe("original");
+    await expect(first).rejects.toBe("original");
+    expect(second.v).toBe("retry");
+    await expect(second).rejects.toBe("retry");
+  });
+
+  test("delivery during close fulfills a pending key and preserves an already rejected read", async () => {
+    const table = createJSONDataTable();
+    const first = table.resolve<PendingRead>({ $ref: "first" });
+    const second = table.resolve<PendingRead>({ $ref: "second" });
+    const records = createDataSource().chunks(WIRE, 1, { first: 4, second: 7 });
+    const callback = vi.fn(() => {
+      expect(table.resolve({ $ref: "first" })).toBe(first);
+      for (const record of records) table.apply(record);
+    });
+    first.c.push(callback);
+
+    table.close("original");
+
+    expect(callback).toHaveBeenCalledTimes(1);
+    expect(table.resolve({ $ref: "first" })).toBe(4);
+    expect(first.v).toBe("original");
+    await expect(first).rejects.toBe("original");
+    expect(second.v).toBe(7);
+    await expect(second).resolves.toBe(7);
   });
 
   test.each([false, 0, "", null])(
