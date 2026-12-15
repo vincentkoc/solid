@@ -25,7 +25,7 @@ import {
   STATUS_UNINITIALIZED
 } from "../core/constants.js";
 import { computed } from "../core/core.js";
-import { NotReadyError } from "../core/error.js";
+import { NotReadyError, isNotReadyError } from "../core/error.js";
 import {
   addPendingSource,
   forEachDependent,
@@ -418,7 +418,7 @@ export function runProjectionComputed<T extends object>(
     // they do not subscribe to the derive.
     // A synchronous error the same way (#3956: a rerun that finds the
     // entry failed throws): every live reader re-derives and meets it.
-    if (!first) e instanceof NotReadyError ? wakeFamily(fam) : errorFamily(fam, e);
+    if (!first) isNotReadyError(e) ? wakeFamily(fam) : errorFamily(fam, e);
     throw e;
   }
   // A pass that returned with a flight up (an iterator's sync first yield):

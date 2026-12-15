@@ -43,7 +43,7 @@ import {
   reportDiagnostic,
   watchAsyncTail
 } from "./dev.js";
-import { NotReadyError, StatusError } from "./error.js";
+import { NotReadyError, isNotReadyError, StatusError } from "./error.js";
 import { trimStaleDeps, unobserved } from "./graph.js";
 import { enqueueSub } from "./heap.js";
 import { cleanup, disposeChildren } from "./owner.js";
@@ -125,11 +125,9 @@ export function setPendingError(el: Computed<any>, source?: Computed<any>, error
     if (el._x !== null) el._x._error = null;
     return;
   }
-  const current = error instanceof NotReadyError && error.source === source ? error : el._x?._error;
+  const current = isNotReadyError(error) && error.source === source ? error : el._x?._error;
   ext(el)._error =
-    current instanceof NotReadyError && current.source === source
-      ? current
-      : new NotReadyError(source);
+    isNotReadyError(current) && current.source === source ? current : new NotReadyError(source);
 }
 
 export function forEachDependent(
@@ -450,7 +448,7 @@ export function handleAsync<T>(
     if (el._x?._inFlight !== result) return;
     // Dev: a rejection continues the read's throw; it is not a catch (D-42).
     if (__DEV__) caughtReadFlightSettled(el, result as object, false);
-    let stillPending = error instanceof NotReadyError;
+    let stillPending = isNotReadyError(error);
     // Dev: no edge means a first read after `await`, which can never settle and
     // would wedge the boundary (#2987). Checked before the loading-window park.
     if (__DEV__ && stillPending && !retryReaches(el, (error as NotReadyError).source)) {
@@ -727,14 +725,10 @@ function landStatus(el: Computed<any>, clearUninitialized: boolean = false): voi
 }
 
 export function notifyStatus(el: Computed<any>, status: number, error?: any): void {
-  if (
-    status === STATUS_ERROR &&
-    !(error instanceof StatusError) &&
-    !(error instanceof NotReadyError)
-  )
+  if (status === STATUS_ERROR && !(error instanceof StatusError) && !isNotReadyError(error))
     error = new StatusError(el, error);
 
-  const pendingSource = status === STATUS_PENDING && error instanceof NotReadyError && error.source;
+  const pendingSource = status === STATUS_PENDING && isNotReadyError(error) && error.source;
 
   if (pendingSource) {
     // A re-ask of a shown error keeps it on display (D-41).
@@ -775,7 +769,7 @@ export function notifyStatus(el: Computed<any>, status: number, error?: any): vo
 /** The dependents' half of `notifyStatus`. Also used alone for a store
  * family's leaves, which are not the derive's dependents. */
 export function propagateStatus(el: Computed<any>, status: number, error: any): void {
-  const pendingSource = status === STATUS_PENDING && error instanceof NotReadyError && error.source;
+  const pendingSource = status === STATUS_PENDING && isNotReadyError(error) && error.source;
   forEachDependent(el, (sub, link) => {
     sub._time = clock;
     // Re-derive instead of marking when:

@@ -40,7 +40,7 @@ import {
   STATUS_UNINITIALIZED,
   EVENT_HANDLER_READ
 } from "./constants.js";
-import { NotReadyError } from "./error.js";
+import { isNotReadyError } from "./error.js";
 import type { Computed, Link, Owner, Root, Signal } from "./types.js";
 
 export interface DevHooks {
@@ -1586,17 +1586,16 @@ function reportCaughtRead(el: Computed<any>, thrown: ThrownRead): void {
   const nodeName = (thrown.source as any)._name as string | undefined;
   const owner = ownerName ? `"${ownerName}"` : "A computation";
   const source = nodeName ? `"${nodeName}"` : "a reactive value";
-  const message =
-    thrown.error instanceof NotReadyError
-      ? `[CAUGHT_REACTIVE_READ] ${owner} caught the not-ready throw of ${source} and completed with a value. ` +
-        `A reactive read is not an await: the throw is how the read suspends to a <Loading> boundary or holds the change, ` +
-        `and when the source changes later this computation is marked pending and not re-run, so the catch will not fire again. ` +
-        `Branch on readiness with isPending(), show ahead with latest(), or let the read suspend.`
-      : `[CAUGHT_REACTIVE_READ] ${owner} caught the error of ${source} and completed with a value. ` +
-        `An error is the source's status, not a throw this computation owns: the computation is errored with it regardless, ` +
-        `and today's runtime may complete with the caught value until the source is retried, ` +
-        `when the error reaches <Errored> (or halts) and the catch does not fire again. ` +
-        `Handle errors with <Errored> or createEffect's error option.`;
+  const message = isNotReadyError(thrown.error)
+    ? `[CAUGHT_REACTIVE_READ] ${owner} caught the not-ready throw of ${source} and completed with a value. ` +
+      `A reactive read is not an await: the throw is how the read suspends to a <Loading> boundary or holds the change, ` +
+      `and when the source changes later this computation is marked pending and not re-run, so the catch will not fire again. ` +
+      `Branch on readiness with isPending(), show ahead with latest(), or let the read suspend.`
+    : `[CAUGHT_REACTIVE_READ] ${owner} caught the error of ${source} and completed with a value. ` +
+      `An error is the source's status, not a throw this computation owns: the computation is errored with it regardless, ` +
+      `and today's runtime may complete with the caught value until the source is retried, ` +
+      `when the error reaches <Errored> (or halts) and the catch does not fire again. ` +
+      `Handle errors with <Errored> or createEffect's error option.`;
   reportDiagnostic(
     emitDiagnostic(
       {

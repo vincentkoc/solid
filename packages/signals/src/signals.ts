@@ -1,3 +1,4 @@
+import { isNotReadyError } from "./core/error.js";
 import type { Computed, Disposable, Owner, Refreshable } from "./core/index.js";
 import {
   $REFRESH,
@@ -822,7 +823,7 @@ function watch<T>(
       try {
         v = fn();
       } catch (e) {
-        if (e instanceof NotReadyError) throw e;
+        if (isNotReadyError(e)) throw e;
         // An error is an answer (D-41): delivered by the same frame rule.
         // (D-42, dev: the runtime's catch, not a user's.)
         if (__DEV__) forgetThrownRead();

@@ -48,6 +48,10 @@ export class NotReadyError extends Error {
   }
 }
 
+export function isNotReadyError(value: unknown): value is NotReadyError {
+  return value instanceof NotReadyError;
+}
+
 export class StatusError extends Error {
   declare source: any;
   constructor(source: any, original: any) {
