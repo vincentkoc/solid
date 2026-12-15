@@ -52,6 +52,8 @@ import type {
 } from "./server.js";
 import type { TraceContext } from "./trace.js";
 
+const isFunction = (value: unknown): boolean => typeof value === "function";
+
 type MountableElement = Element | Document | ShadowRoot | DocumentFragment | Node;
 
 /**
@@ -306,7 +308,7 @@ export function takeHydrationValue(key) {
   if (!registry || !(key in registry)) return;
   const v = registry[key];
   delete registry[key];
-  if (v !== null && typeof v === "object" && typeof v.then === "function") {
+  if (v !== null && typeof v === "object" && isFunction(v.then)) {
     // Settled serialized promises are stamped `s`/`v` (see solid-js's
     // readHydratedValue).
     if (v.s === 1) return { status: "resolved", value: v.v };
@@ -971,7 +973,7 @@ export function setAttribute(node: Element, name: string, value: string): void;
 export function setAttribute(node, name, value) {
   if ("_SOLID_DEV_") {
     tagElement(node);
-    if (typeof value === "function" && name.startsWith("on")) lowercaseEventAttribute(name, node);
+    if (isFunction(value) && name.startsWith("on")) lowercaseEventAttribute(name, node);
   }
   if (isHydrating(node)) return;
   const selectMultiple = name === "multiple" && node.localName === "select";
@@ -1092,7 +1094,7 @@ export function addEvent(node, name, handler, delegate) {
     node.addEventListener(name, listener);
     return listener;
   }
-  if ("_SOLID_OBSERVE_" && typeof handler === "function") {
+  if ("_SOLID_OBSERVE_" && isFunction(handler)) {
     // Observe/dev wrap plain function listeners for provenance; the wrapper is
     // what the caller gets back, so removal by the returned identity still works.
     // Listener objects keep their identity (their options object rides along
@@ -1101,7 +1103,7 @@ export function addEvent(node, name, handler, delegate) {
     node.addEventListener(name, listener);
     return listener;
   }
-  node.addEventListener(name, handler, typeof handler !== "function" && handler);
+  node.addEventListener(name, handler, !isFunction(handler) && handler);
   return handler;
 } /** Compiler-emitted primitive; not for hand-written code. @internal */
 export function style(
@@ -1303,7 +1305,7 @@ export function spread(node, props, skipChildren, skip, name, loc) {
   let held = 0;
   const apply = newProps => {
     const r = newProps.ref;
-    if (r !== prevProps.ref && (typeof r === "function" || Array.isArray(r))) ref(() => r, node);
+    if (r !== prevProps.ref && (isFunction(r) || Array.isArray(r))) ref(() => r, node);
     spreadHeld = held;
     assign(node, newProps, true, prevProps, true);
     spreadHeld = 0;
@@ -1361,7 +1363,7 @@ export function spread(node, props, skipChildren, skip, name, loc) {
   effect(read(collect), apply);
   if ("_SOLID_DEV_") unscopedByDesign = node;
   if (!skipChildren && !(skip !== undefined && skip("children"))) {
-    if (typeof props !== "function" && props != null && hasStaticKeys(props)) {
+    if (!isFunction(props) && props != null && hasStaticKeys(props)) {
       // A plain object's key set can't change reactively — nor can a
       // merge/omit view's over plain objects, and its descriptor trap tells
       // the truth about the owning leaf: no `children` key means nothing to
@@ -1396,7 +1398,7 @@ function collectTable(out, table, skip) {
 }
 
 function resolveSource(s) {
-  return typeof s === "function" ? s() : s;
+  return isFunction(s) ? s() : s;
 }
 
 // `key in s` / `s[key]` for one resolved, non-null spread source: an omit()
@@ -1776,9 +1778,9 @@ export function insert(parent, accessor, marker, current, options) {
   const multi = marker !== undefined;
   if (multi && !current) current = [];
   if (hydrationRt !== null) current = hydrationRt.claimInitial(parent, multi, current);
-  if (typeof accessor !== "function") {
+  if (!isFunction(accessor)) {
     accessor = normalize(accessor, current, multi, true);
-    if (typeof accessor !== "function") {
+    if (!isFunction(accessor)) {
       insertExpression(parent, accessor, current, marker);
       hostRt !== null && options && options.host && hostRt(accessor, options.host);
       return;
@@ -1808,7 +1810,7 @@ export function insert(parent, accessor, marker, current, options) {
       if ("_SOLID_DEV_") checkUnscopedHole(devNext, accessor, parent);
       const again = ran;
       ran = true;
-      if (typeof value !== "function") return value;
+      if (!isFunction(value)) return value;
       // The child-resolution pass must track every row's resolved child, so
       // its width is the list's, not a coarse read: dev marks it `_wide`
       // (exempt from WIDE_SCOPE_DEPS, never from HUGE_FAN_IN). Dev only, like
@@ -2406,13 +2408,7 @@ function gateHeadResource(props) {
       // Claimed content is already visible; the server gated its reveal. A
       // fresh render under hydration (a rejected fragment's) gates like any
       // client render.
-      if (
-        gateable &&
-        !isHydrating() &&
-        entry.loadState === "pending" &&
-        typeof waitAsset === "function"
-      )
-        waitAsset(entry.loadPromise);
+      if (gateable && !isHydrating() && entry.loadState === "pending") waitAsset(entry.loadPromise);
     },
     () => acquireAsset(descriptor)
   );
@@ -2449,7 +2445,7 @@ export function useHead(tags) {
     () => {
       // The registration's node: behind a fallback, its tags are withdrawn.
       reg.node = getOwner();
-      let list = typeof tags === "function" ? tags() : tags;
+      let list = isFunction(tags) ? tags() : tags;
       if (!Array.isArray(list)) list = [list];
       const replaceable = [];
       const resources = [];
@@ -3142,9 +3138,8 @@ function assignProp(node, prop, value, prev, skipRef, nodeName) {
     if (!delegate && prev) {
       // prev is the exact attached listener. Tuple wrappers carry their
       // authored tuple so unrelated spread reruns retain that same listener.
-      if (Array.isArray(value) && typeof prev === "function" && prev[$$EVENT_TUPLE] === value)
-        return prev;
-      node.removeEventListener(name, prev, typeof prev !== "function" && prev);
+      if (Array.isArray(value) && isFunction(prev) && prev[$$EVENT_TUPLE] === value) return prev;
+      node.removeEventListener(name, prev, !isFunction(prev) && prev);
     }
     if (delegate || value) {
       const attached = addEvent(node, name, value, delegate);
@@ -3225,7 +3220,7 @@ function eventHandler(e, container, state) {
       const data = node[`${key}Data`];
       data !== undefined
         ? handler.call(node, data, e)
-        : typeof handler === "function"
+        : isFunction(handler)
           ? handler.call(node, e)
           : handler.handleEvent(e);
       if (e.cancelBubble) return;
@@ -3484,7 +3479,7 @@ function applySelectValue(p) {
 
 function normalize(value, current, multi, doNotUnwrap) {
   value = flatten(value, { skipNonRendered: true, doNotUnwrap });
-  if (doNotUnwrap && typeof value === "function") return value;
+  if (doNotUnwrap && isFunction(value)) return value;
   if (multi && !Array.isArray(value)) value = [value != null ? value : ""];
   // Before the text adoption below, so a waiting boundary's kept nodes hold
   // their positions (see keepPending).
