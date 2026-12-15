@@ -247,7 +247,7 @@ const $$EVENT_OWNER = "_$SOLID_EVENT_OWNER";
 const $$EVENT_TUPLE = Symbol();
 const hasOwn = Object.prototype.hasOwnProperty;
 const INNER_OWNED = {};
-const delegatedEvents = new Set();
+let delegatedEvents: Set<string> | undefined;
 const delegatedContainers = new Map();
 
 function voidFn() {}
@@ -541,6 +541,7 @@ export function template(html, flag) {
 export function delegateEvents(eventNames: string[]): void;
 
 export function delegateEvents(eventNames) {
+  delegatedEvents ||= new Set();
   for (const name of eventNames) {
     if (!delegatedEvents.has(name)) {
       delegatedEvents.add(name);
@@ -580,7 +581,7 @@ export function registerDelegatedContainer(container, owner = container) {
       })
     );
   state.owners.set(owner, (state.owners.get(owner) || 0) + 1);
-  delegatedEvents.forEach(name => attachDelegatedEvent(name, container, state));
+  delegatedEvents?.forEach(name => attachDelegatedEvent(name, container, state));
 } /** Event-delegation plumbing (Portal/custom-root wiring). Integration plumbing. @internal */
 export function unregisterDelegatedContainer(
   container: MountableElement,
@@ -590,10 +591,11 @@ export function unregisterDelegatedContainer(
 export function unregisterDelegatedContainer(container, owner = container) {
   const state = delegatedContainers.get(container);
   if (!state) return;
-  const count = state.owners.get(owner);
-  if (count > 1) state.owners.set(owner, count - 1);
-  else state.owners.delete(owner);
-  if (state.owners.size) return;
+  const owners = state.owners;
+  const count = owners.get(owner);
+  if (count > 1) owners.set(owner, count - 1);
+  else owners.delete(owner);
+  if (owners.size) return;
   state.handlers.forEach((handler, name) => {
     container.removeEventListener(name, resetDelegatedEvent, true);
     container.removeEventListener(name, handler);

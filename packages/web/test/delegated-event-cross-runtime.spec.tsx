@@ -173,6 +173,26 @@ describe("delegated events across two runtime instances", () => {
     expect(inner.mock.invocationCallOrder[0]).toBeLessThan(outer.mock.invocationCallOrder[0]);
   });
 
+  test("late delegation reaches mounted and future roots once", () => {
+    const name = "late-delegation";
+    const hits = vi.fn();
+    const mount = () => {
+      const button = document.createElement("button");
+      runtimeA.addEvent(button, name, hits, true);
+      cleanups.push(runtimeA.render(() => button, container()));
+      return button;
+    };
+
+    const before = mount();
+    runtimeA.delegateEvents([name]);
+    const after = mount();
+    runtimeA.delegateEvents([name]);
+    before.dispatchEvent(new Event(name, { bubbles: true }));
+    after.dispatchEvent(new Event(name, { bubbles: true }));
+
+    expect(hits.mock.contexts).toEqual([before, after]);
+  });
+
   test("stopPropagation in the inner instance stops the outer instance", () => {
     const outer = vi.fn();
     const outerRoot = container();
