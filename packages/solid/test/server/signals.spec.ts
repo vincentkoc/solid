@@ -84,6 +84,43 @@ describe("Server createSignal", () => {
 
 // === createMemo ===
 describe("Server createMemo", () => {
+  test("a throwing cleanup on a sync memo retry restores the caller's owner", async () => {
+    const failure = new Error("failed to release previous pass");
+    let attempts = 0;
+    const [read, stop] = createRoot(
+      dispose =>
+        [
+          createMemo(
+            () => {
+              if (++attempts > 1) return 7;
+              onCleanup(() => {
+                throw failure;
+              });
+              throw new NotReadyError(Promise.resolve());
+            },
+            { sync: true, lazy: true }
+          ),
+          dispose
+        ] as const
+    );
+    try {
+      expect(read).toThrow(NotReadyError);
+      await Promise.resolve();
+      createRoot(dispose => {
+        const caller = getOwner();
+        try {
+          expect(read).toThrow(failure);
+          expect(getOwner()).toBe(caller);
+          expect(read()).toBe(7);
+        } finally {
+          dispose();
+        }
+      });
+    } finally {
+      stop();
+    }
+  });
+
   test("creates and reads a memo", () => {
     createRoot(
       () => {
