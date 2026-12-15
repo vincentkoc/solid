@@ -244,6 +244,130 @@ describe("@solidjs/signals artifacts", () => {
     expect(error).toHaveProperty("source", source);
   });
 
+  test.each(["stackTraceLimit", "prepareStackTrace"] as const)(
+    "the dev async diagnostic respects a read-only %s outside the owner",
+    async key => {
+      const { createRoot, createMemo, NotReadyError } = await import("../dist/dev.js");
+      const limit = Object.getOwnPropertyDescriptor(Error, "stackTraceLimit");
+      const formatter = Object.getOwnPropertyDescriptor(Error, "prepareStackTrace");
+      const pending = new Promise<number>(() => {});
+      let read!: () => number;
+      const stop = createRoot((dispose: () => void) => {
+        read = createMemo(() => pending);
+        return dispose;
+      });
+      await Promise.resolve();
+      let caught: unknown;
+      let before: PropertyDescriptor | undefined;
+      let after: PropertyDescriptor | undefined;
+      try {
+        const value = key === "stackTraceLimit" ? 10 : () => "host formatter";
+        Object.defineProperty(Error, key, { value, writable: false, configurable: true });
+        before = Object.getOwnPropertyDescriptor(Error, "prepareStackTrace");
+        try {
+          read();
+        } catch (error) {
+          caught = error;
+        }
+        after = Object.getOwnPropertyDescriptor(Error, "prepareStackTrace");
+      } finally {
+        if (limit) Object.defineProperty(Error, "stackTraceLimit", limit);
+        else Reflect.deleteProperty(Error, "stackTraceLimit");
+        if (formatter) Object.defineProperty(Error, "prepareStackTrace", formatter);
+        else Reflect.deleteProperty(Error, "prepareStackTrace");
+        stop();
+      }
+      expect(caught).toBeInstanceOf(NotReadyError);
+      expect(after).toEqual(before);
+    }
+  );
+
+  test("the dev async diagnostic restores the formatter when the host limit setter throws", async () => {
+    const { createRoot, createMemo } = await import("../dist/dev.js");
+    const pending = new Promise<number>(() => {});
+    let read!: () => number;
+    const stop = createRoot((dispose: () => void) => {
+      read = createMemo(() => pending);
+      return dispose;
+    });
+    await Promise.resolve();
+    const formatter = Object.getOwnPropertyDescriptor(Error, "prepareStackTrace");
+    const limit = Object.getOwnPropertyDescriptor(Error, "stackTraceLimit");
+    const host = () => "host";
+    let current: unknown = host;
+    const writes: unknown[] = [];
+    const sentinel = new Error("host limit setter");
+    let caught: unknown;
+    try {
+      Object.defineProperty(Error, "prepareStackTrace", {
+        configurable: true,
+        get: () => current,
+        set(value) {
+          current = value;
+          writes.push(value);
+        }
+      });
+      Object.defineProperty(Error, "stackTraceLimit", {
+        configurable: true,
+        get: () => 10,
+        set(value) {
+          if (value === 50) throw sentinel;
+        }
+      });
+      try {
+        read();
+      } catch (error) {
+        caught = error;
+      }
+    } finally {
+      if (formatter) Object.defineProperty(Error, "prepareStackTrace", formatter);
+      else Reflect.deleteProperty(Error, "prepareStackTrace");
+      if (limit) Object.defineProperty(Error, "stackTraceLimit", limit);
+      else Reflect.deleteProperty(Error, "stackTraceLimit");
+      stop();
+    }
+    expect(caught).toBe(sentinel);
+    expect(writes).toEqual([expect.any(Function), host]);
+    expect(current).toBe(host);
+  });
+
+  test("the dev async diagnostic restores a host formatter installed by an inherited setter", () => {
+    const entry = new URL("../dist/dev.js", import.meta.url).href;
+    const actual = execFileSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `const { createRoot, createMemo, NotReadyError } = await import(process.argv[1]);
+       const pending = new Promise(() => {});
+       let read;
+       const stop = createRoot(dispose => { read = createMemo(() => pending); return dispose; });
+       await Promise.resolve();
+       let current = () => "host stack";
+       Reflect.deleteProperty(Error, "prepareStackTrace");
+       Reflect.deleteProperty(Error, "stackTraceLimit");
+       Object.setPrototypeOf(Error, Object.create(Object.getPrototypeOf(Error), {
+         prepareStackTrace: {
+           get() {
+             if (!("stackTraceLimit" in Error)) Error.stackTraceLimit = 17;
+             return current;
+           },
+           set(value) {
+             current = value;
+             Object.defineProperty(this, "prepareStackTrace", { value, writable: true, configurable: true });
+           }
+         }
+       }));
+       try { read(); } catch (error) { if (!(error instanceof NotReadyError)) throw error; }
+       stop();
+       process.stdout.write(JSON.stringify([Error.stackTraceLimit, new Error().stack]));`,
+        entry
+      ],
+      { encoding: "utf8" }
+    );
+    expect(JSON.parse(actual)).toEqual([17, "host stack"]);
+  });
+
   test("the three tiers export the same surface", async () => {
     const prod = await import("../dist/prod/index.js");
     const observe = await import("../dist/observe/index.js");

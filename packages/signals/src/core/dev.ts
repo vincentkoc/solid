@@ -1637,6 +1637,16 @@ function healDisposalDepth(): void {
   if (disposalDepth !== 0) resetDisposalDepth();
 }
 
+function restoreStackOption(
+  host: { prepareStackTrace?: unknown; stackTraceLimit?: unknown },
+  key: "prepareStackTrace" | "stackTraceLimit",
+  existed: boolean,
+  value: unknown
+) {
+  if (!existed && value === undefined && Reflect.deleteProperty(host, key)) return;
+  host[key] = value;
+}
+
 /** The innermost tail flight on the async stack, or 0. Reads V8 call sites, skipping `.stack` formatting. */
 function attributedFlight(): number {
   const V8Error = Error as {
@@ -1647,9 +1657,12 @@ function attributedFlight(): number {
   if (!V8Error.captureStackTrace) return 0;
   const prevPrepare = V8Error.prepareStackTrace;
   const prevLimit = V8Error.stackTraceLimit;
+  const hadPrepare = "prepareStackTrace" in V8Error;
+  const hadLimit = "stackTraceLimit" in V8Error;
   const target: { stack?: unknown } = {};
   let sites: unknown;
-  V8Error.prepareStackTrace = (_: unknown, callSites: unknown) => callSites;
+  if (!Reflect.set(V8Error, "prepareStackTrace", (_: unknown, callSites: unknown) => callSites))
+    return 0;
   // The tail frame sits BELOW every synchronous frame between the read and
   // the continuation (helpers, array callbacks, the store trap, read() and
   // this function itself), plus one async frame per awaited helper on the way
@@ -1657,13 +1670,25 @@ function attributedFlight(): number {
   // chain; 50 covers a deep one without paying for the frame walk in the
   // common case, where the stack is far shorter and the limit is never
   // reached. A read more than ~40 synchronous frames deep is a false negative.
-  V8Error.stackTraceLimit = 50;
+  let changedLimit = false;
   try {
+    changedLimit = Reflect.set(V8Error, "stackTraceLimit", 50);
     V8Error.captureStackTrace(target, attributedFlight);
     sites = target.stack;
   } finally {
-    V8Error.prepareStackTrace = prevPrepare;
-    V8Error.stackTraceLimit = prevLimit;
+    const restoreLimit = () => {
+      if (changedLimit) restoreStackOption(V8Error, "stackTraceLimit", hadLimit, prevLimit);
+    };
+    try {
+      restoreStackOption(V8Error, "prepareStackTrace", hadPrepare, prevPrepare);
+    } catch (firstError) {
+      try {
+        restoreLimit();
+      } finally {
+        throw firstError;
+      }
+    }
+    restoreLimit();
   }
   if (!Array.isArray(sites)) return 0;
   for (const site of sites) {
