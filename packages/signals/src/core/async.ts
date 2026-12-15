@@ -229,6 +229,7 @@ function stageMark(node: Computed<any>, el: Computed<any>): void {
     // (F-1, F-11, D-34; #4751, #4841).
     for (let d = node._deps; d; d = d._nextDep)
       if (
+        d._gen === node._depGen &&
         d._dep._config & CONFIG_STAGED_ERROR &&
         !(
           laneStageHook &&
