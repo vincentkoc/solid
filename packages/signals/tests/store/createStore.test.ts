@@ -1423,6 +1423,67 @@ describe("Proxy invariant correctness", () => {
     expect(Object.keys(list).filter(k => k !== "length")).not.toContain("2");
   });
 
+  test("a tracked accessor is released without reading it again after deletion", () => {
+    let allowed = true;
+    const getter = vi.fn(() => {
+      if (!allowed) throw new Error("retired getter");
+      return 7;
+    });
+    const source: { value?: number } = {};
+    Object.defineProperty(source, "value", { configurable: true, get: getter });
+    const [store, setStore] = createStore(source);
+    const values: (number | undefined)[] = [];
+    const stop = createRoot(dispose => {
+      createRenderEffect(
+        () => store.value,
+        value => {
+          values.push(value);
+        }
+      );
+      return dispose;
+    });
+    flush();
+    expect(values).toEqual([7]);
+    allowed = false;
+    setStore(draft => {
+      delete draft.value;
+    });
+    flush();
+    stop();
+    expect(values).toEqual([7, undefined]);
+    expect(getter).toHaveBeenCalledTimes(1);
+  });
+
+  test("truncating a tracked array accessor preserves the shown getter until flush", () => {
+    let reads = 0;
+    const raw = [0];
+    Object.defineProperty(raw, 0, {
+      configurable: true,
+      enumerable: true,
+      get(): number {
+        if (this !== rows) throw new Error("unexpected getter receiver");
+        return ++reads;
+      }
+    });
+    const [rows, set] = createStore(raw);
+    const [read, dispose] = createRoot(stop => [createMemo(() => rows[0]), stop] as const);
+    try {
+      flush();
+      expect(read()).toBe(1);
+      set(draft => {
+        draft.length = 0;
+      });
+      expect(reads).toBe(1);
+      expect(rows[0]).toBe(2);
+      expect(read()).toBe(1);
+      flush();
+      expect(read()).toBeUndefined();
+      expect(reads).toBe(2);
+    } finally {
+      dispose();
+    }
+  });
+
   test("getOwnPropertyDescriptor reports the written value, not the stale base value", () => {
     const [state, setState] = createStore({ count: 1 });
     setState(s => {

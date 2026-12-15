@@ -773,7 +773,13 @@ function write(t: Target, key: PropertyKey, v: any, cur: any = write): void {
   }
   // No write has moved this target off its raw: every node holds the seed.
   const n0 = t.n?.[key];
-  if ((!t.w || n0 === undefined) && Object.is(seed(t, key), v)) return;
+  if (
+    (!t.w || n0 === undefined) &&
+    (v === ABSENT && n0 !== undefined && t._fam === null && t.c === null
+      ? !hasOwn.call(t.v, key)
+      : Object.is(seed(t, key), v))
+  )
+    return;
   if (v === ABSENT) t.gone = true;
   const node = n0 ?? nodeOf(t, key);
   let prev = cur !== write ? cur : peek(node, t);
