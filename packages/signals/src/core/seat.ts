@@ -54,6 +54,7 @@ import {
   CONFIG_VERDICT,
   EFFECT_RENDER,
   NOT_PENDING,
+  REACTIVE_DISPOSED,
   REACTIVE_JOINED,
   REACTIVE_MISSED_WAKE,
   REACTIVE_RECOMPUTING_DEPS,
@@ -550,7 +551,7 @@ export function slot(
     tracked &&
     c !== null &&
     (el as Computed<any>)._time < clock &&
-    !((el as Computed<any>)._flags & REACTIVE_ZOMBIE);
+    !((el as Computed<any>)._flags & (REACTIVE_DISPOSED | REACTIVE_ZOMBIE));
 
   // ── U: no pass ──────────────────────────────────────────────────────────
   if (posture === POSTURE_U) {

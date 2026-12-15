@@ -2090,7 +2090,7 @@ export function read<T>(el: any): T {
     if (
       reread &&
       (el as Computed<any>)._time < clock &&
-      !((el as Computed<any>)._flags & REACTIVE_ZOMBIE)
+      !((el as Computed<any>)._flags & (REACTIVE_DISPOSED | REACTIVE_ZOMBIE))
     ) {
       recompute(el as Computed<unknown>);
       if (__TEST__) shadowActual(SLOT_E);
