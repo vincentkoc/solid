@@ -933,11 +933,12 @@ function createSharedSource(source: AsyncIterable<any>): SharedSource {
   const pull = () => {
     if (pulling) return;
     pulling = true;
-    const finish = () => {
-      for (const drain of waiting) if (drain()) waiting.delete(drain);
-      pulling = false;
-      if (waiting.size) pull();
-    };
+    const finish = () =>
+      queueMicrotask(() => {
+        for (const drain of waiting) if (drain()) waiting.delete(drain);
+        pulling = false;
+        if (waiting.size) pull();
+      });
     const reject = (error: unknown) => {
       if (!done) {
         failure = { error };
@@ -991,35 +992,41 @@ function createSharedSource(source: AsyncIterable<any>): SharedSource {
           }
         } else trim();
       };
-      const readers = new Set<() => boolean>();
+      const read = (): Promise<IteratorResult<any>> | undefined => {
+        if (finished) return Promise.resolve({ done: true, value: undefined });
+        if (cursor.i - base < log.length) {
+          const value = log[cursor.i++ - base];
+          trim();
+          return Promise.resolve({ done: false, value });
+        }
+        if (done) {
+          leave();
+          return failure
+            ? Promise.reject(failure.error)
+            : Promise.resolve({ done: true, value: undefined });
+        }
+      };
+      const readers = new Set<(result: Promise<IteratorResult<any>>) => void>();
       const drain = () => {
-        for (const read of readers) {
-          if (!read()) return false;
-          readers.delete(read);
+        for (const reply of readers) {
+          const result = read();
+          if (!result) return false;
+          reply(result);
+          readers.delete(reply);
         }
         return true;
       };
-      const next = (): Promise<IteratorResult<any>> =>
-        new Promise((resolve, reject) => {
-          const read = () => {
-            if (finished) resolve({ done: true, value: undefined });
-            else if (cursor.i - base < log.length) {
-              const value = log[cursor.i++ - base];
-              trim();
-              resolve({ done: false, value });
-            } else if (done) {
-              leave();
-              if (failure) reject(failure.error);
-              else resolve({ done: true, value: undefined });
-            } else return false;
-            return true;
-          };
-          if (!read()) {
-            readers.add(read);
-            waiting.add(drain);
-            pull();
-          }
+      const next = (): Promise<IteratorResult<any>> => {
+        if (!readers.size || finished) {
+          const result = read();
+          if (result) return result;
+        }
+        return new Promise(resolve => {
+          readers.add(resolve);
+          waiting.add(drain);
+          pull();
         });
+      };
       return {
         next,
         return(value?: any) {

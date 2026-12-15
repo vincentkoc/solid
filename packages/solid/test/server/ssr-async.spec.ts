@@ -6374,6 +6374,26 @@ describe("Promise-of-AsyncIterable flattening", () => {
       ]);
     });
 
+    test("a producer settlement reaction cannot consume an earlier reader's value", async () => {
+      let send!: (step: IteratorResult<number>) => void;
+      const firstStep = new Promise<IteratorResult<number>>(resolve => (send = resolve));
+      let first = true;
+      const seat = shareAsyncIterable({
+        [Symbol.asyncIterator]: () => ({
+          next() {
+            if (!first) return Promise.resolve({ done: true as const, value: undefined });
+            first = false;
+            return firstStep;
+          }
+        })
+      })[Symbol.asyncIterator]();
+      const earlier = seat.next();
+      const later = firstStep.then(() => seat.next());
+      send({ done: false, value: 11 });
+      expect(await earlier).toEqual({ done: false, value: 11 });
+      expect(await later).toEqual({ done: true, value: undefined });
+    });
+
     test("replays a throwing result accessor once to each seat", async () => {
       const error = new Error("value");
       let pulls = 0;
