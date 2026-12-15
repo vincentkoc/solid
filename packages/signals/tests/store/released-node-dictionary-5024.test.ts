@@ -2,7 +2,14 @@
 // dictionaries, so a store the app still holds keeps no per-target residue
 // after its readers are disposed.
 import { test, expect } from "vitest";
-import { createEffect, createRoot, createStore, flush } from "../../src/index.js";
+import {
+  createEffect,
+  createOptimisticStore,
+  createRoot,
+  createStore,
+  flush,
+  markRaw
+} from "../../src/index.js";
 import { targetOf } from "../_thin/target.js";
 
 test("#5024 releasing the last node of a target drops its dictionaries", () => {
@@ -38,4 +45,146 @@ test("#5024 releasing the last node of a target drops its dictionaries", () => {
   );
   flush();
   expect(seen).toEqual([1]);
+});
+for (const chained of [false, true]) {
+  for (const membership of [false, true]) {
+    test(`last reader releases an untouched accessor (chained=${chained}, membership=${membership})`, () => {
+      let reads = 0;
+      const [base] = createStore({
+        get x(): number {
+          if (this !== base) throw new Error("getter lost its receiver");
+          return ++reads;
+        }
+      });
+      const store = chained ? createOptimisticStore(base)[0] : base;
+      const track = () =>
+        createRoot(stop => {
+          createEffect(
+            () => (membership ? "x" in store : store.x),
+            () => {}
+          );
+          return stop;
+        });
+      const first = track();
+      const last = track();
+      flush();
+      expect(reads).toBe(membership ? 0 : 2);
+      first();
+      last();
+      expect(reads).toBe(membership ? 0 : 2);
+      expect(targetOf(base).n).toBe(null);
+      expect(targetOf(base).h).toBe(null);
+      expect(store.x).toBe(membership ? 1 : 3);
+    });
+  }
+}
+
+test("disposing the reader keeps a data override of an equally valued getter", () => {
+  let answer = 8;
+  const [store, setStore] = createStore({
+    get x() {
+      return answer;
+    }
+  });
+  const stop = createRoot(dispose => {
+    createEffect(
+      () => store.x,
+      () => {}
+    );
+    return dispose;
+  });
+  flush();
+  setStore(draft => {
+    Object.defineProperty(draft, "x", {
+      value: 7,
+      configurable: true,
+      enumerable: true,
+      writable: true
+    });
+  });
+  flush();
+  answer = 7;
+  stop();
+  answer = 9;
+  expect(store.x).toBe(7);
+});
+
+test("a data write that differs from a proxy's get result survives disposal", () => {
+  const raw = new Proxy(
+    { x: 1 },
+    {
+      get(target, key, receiver) {
+        return key === "x" ? 2 : Reflect.get(target, key, receiver);
+      }
+    }
+  );
+  const [store, setStore] = createStore(raw);
+  const stop = createRoot(dispose => {
+    createEffect(
+      () => store.x,
+      () => {}
+    );
+    return dispose;
+  });
+  setStore(draft => {
+    draft.x = 1;
+  });
+  flush();
+  expect(store.x).toBe(1);
+  stop();
+  expect(store.x).toBe(1);
+});
+
+test("disposing a reader after deletion leaves the raw value unread", () => {
+  let retired = false;
+  const raw = new Proxy({ x: 1 } as { x?: number }, {
+    get(target, key, receiver) {
+      if (key === "x" && retired) throw new Error("get after deletion");
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  const [store, setStore] = createStore(raw);
+  const stop = createRoot(dispose => {
+    createEffect(
+      () => store.x,
+      () => {}
+    );
+    return dispose;
+  });
+  flush();
+  setStore(draft => {
+    delete draft.x;
+  });
+  flush();
+  retired = true;
+  expect(stop).not.toThrow();
+  expect("x" in store).toBe(false);
+});
+
+test("releasing a data override leaves its revoked value opaque", () => {
+  const { proxy, revoke } = Proxy.revocable({}, {});
+  const [store, setStore] = createStore<{ x: object | number }>({
+    get x() {
+      return 2;
+    }
+  });
+  const stop = createRoot(dispose => {
+    createEffect(
+      () => store.x,
+      () => {}
+    );
+    return dispose;
+  });
+  setStore(draft => {
+    Object.defineProperty(draft, "x", {
+      value: markRaw(proxy),
+      writable: true,
+      configurable: true,
+      enumerable: true
+    });
+  });
+  flush();
+  expect(store.x).toBe(proxy);
+  revoke();
+  expect(stop).not.toThrow();
 });

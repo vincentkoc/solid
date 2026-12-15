@@ -138,14 +138,17 @@ function release(node: any, settled?: boolean): void {
     if (t.dv !== node) return;
     t.dv = null;
   } else if (t.n?.[key] === node) {
-    if (node._value === ABSENT && t.c === null) {
-      if (hasOwn.call(t.v, key)) return;
-    } else if (!Object.is(node._value, seed(t, key))) return;
+    if (!matchesSeed(t, key, node._value)) return;
     delete t.n![key];
     t.q!--;
   } else if (t.h?.[key] === node) {
     // A chained target's presence is the chain's: not released here.
-    if (t.c !== null || node._value !== (valueOf(t, key) !== ABSENT)) return;
+    if (t.c !== null) return;
+    const present =
+      t.n?.[key] !== undefined || (t.l && L!.ix(key) !== -2)
+        ? valueOf(t, key) !== ABSENT
+        : hasOwn.call(t.v, key);
+    if (node._value !== present) return;
     delete t.h![key];
     t.q!--;
   } else return;
@@ -443,6 +446,14 @@ function peek(node: Signal<any>, t: Target, mode = 0): any {
   // Dev: a read after an await is reported by the trap, once per store
   // (core's per-node report is skipped under untrack).
   return tracking || (__DEV__ && asyncTailFlights !== 0) ? untrack(() => read(node)) : read(node);
+}
+function matchesSeed(t: Target, key: PropertyKey, value: any): boolean {
+  if (t.c !== null) return value === DELEGATE;
+  if (value === ABSENT) return !hasOwn.call(t.v, key);
+  const d = Object.getOwnPropertyDescriptor(t.v, key);
+  if (d === undefined) return false;
+  if ("value" in d) return Object.is(value, t.v[key]);
+  return Box.matchesAccessor(value, d);
 }
 function seed(t: Target, key: PropertyKey): any {
   return t.c !== null ? DELEGATE : hasOwn.call(t.v, key) ? t.v[key] : ABSENT;
@@ -1006,6 +1017,20 @@ function famGuessing(fam: any): boolean {
 /** A property defined through a draft with a getter or non-default attributes. */
 class Box {
   constructor(public d: PropertyDescriptor) {}
+
+  static matchesAccessor(value: unknown, d: PropertyDescriptor): boolean {
+    return isObject(value) && #matches in value && value.#matches(d);
+  }
+
+  #matches(d: PropertyDescriptor): boolean {
+    return (
+      !("value" in this.d) &&
+      d.get === this.d.get &&
+      d.set === this.d.set &&
+      d.enumerable === this.d.enumerable &&
+      d.configurable === this.d.configurable
+    );
+  }
 }
 const carries = (n: any): boolean => n != null && (n._config & CONFIG_OVERRIDE) !== 0;
 function hasGuess(t: Target): boolean {
