@@ -103,7 +103,7 @@ describe("a plain store holding another store: one identity, shared state (CS-R2
     // A gate, not a timer: three settle() ticks can outlast a short timer on
     // a loaded machine, and the action would land before the first check.
     const gate = new Promise<void>(r => (release = r));
-    const flags: boolean[][] = [];
+    const flags: (readonly boolean[])[] = [];
     createRoot(() => {
       const [person] = createStore({ name: "Alice" });
       const [list] = createStore({ people: [person] });

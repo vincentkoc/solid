@@ -106,7 +106,7 @@ describe("a mainline mount over a foreign hold — what L2 already gives of #376
     const [b, setB] = createSignal(0);
     const first = hold(() => setA(1));
     const second = hold(() => setB(2));
-    const shown: number[][] = [];
+    const shown: (readonly number[])[] = [];
     const dispose = createRoot(dispose => {
       createRenderEffect(
         () => [a(), b()],

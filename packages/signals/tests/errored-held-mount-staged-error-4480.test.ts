@@ -68,7 +68,7 @@ it("#4480: a held pass mounting an error boundary over a staged error settles (D
         )()
       ],
       {
-        effect: (v: unknown[]) => void log.push(v[1]),
+        effect: (v: readonly unknown[]) => void log.push(v[1]),
         error: (e: unknown) => void log.push(e)
       }
     );

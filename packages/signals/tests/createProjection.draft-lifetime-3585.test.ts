@@ -71,7 +71,7 @@ describe("#3585 draft lifetime: valid until superseded or disposed", () => {
           return id();
         }
       };
-      const seen: number[][] = [];
+      const seen: (readonly number[])[] = [];
       let data!: number[];
       const dispose = createRoot(dispose => {
         data = createProjection<number[]>(draft => {
@@ -450,7 +450,7 @@ describe("#3585 draft lifetime: valid until superseded or disposed", () => {
     it("after an async derive has LANDED, a subscription it set up keeps writing (and flushing)", async () => {
       const feed = makeFeed();
       let proj!: number[];
-      const seen: number[][] = [];
+      const seen: (readonly number[])[] = [];
       const dispose = createRoot(dispose => {
         proj = createProjection<number[]>(async draft => {
           await tick();
