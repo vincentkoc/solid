@@ -195,9 +195,6 @@ describe("#4672 own __proto__ data removed", () => {
     expect(seen.map((v: any) => v[0])).toEqual([0, 0, 0, 0, undefined]);
   });
 
-  // The reverse direction is outside #4672: a tracked reader of an absent
-  // `__proto__` gets no node (the get trap answers it before subscribing), so
-  // own data landing later reaches untracked reads only. Pinned as it stands.
   it("reverse, untracked: own __proto__ data landing reads as data", () => {
     const [q, setQ] = createStore<any>({ id: "a" });
     setQ(reconcile(withOwn("__proto__", 0), () => undefined) as any);
@@ -205,13 +202,16 @@ describe("#4672 own __proto__ data removed", () => {
     expect(q["__proto__"]).toBe(0);
   });
 
-  it.fails("reverse, tracked: own __proto__ data landing reaches the tracked reader (R12)", () => {
-    const [q, setQ] = createStore<any>({ id: "a" });
-    const seen = track(() => q["__proto__"]);
-    setQ(reconcile(withOwn("__proto__", 0), () => undefined) as any);
-    flush();
-    expect(seen).toEqual([undefined, 0]);
-  });
+  it.each(["__proto__", "prototype"])(
+    "tracks own %s data landing after an absent read (F-10)",
+    key => {
+      const [q, setQ] = createStore<any>({ id: "a" });
+      const seen = track(() => q[key]);
+      setQ(reconcile(withOwn(key, 0), () => undefined) as any);
+      flush();
+      expect(seen).toEqual([undefined, 0]);
+    }
+  );
 
   // Pins for the sibling keys (#4674 ruling): a removed own `constructor`
   // reads the inherited class, as an object that never had one does; own

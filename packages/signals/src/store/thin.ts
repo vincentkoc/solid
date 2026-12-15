@@ -1144,11 +1144,10 @@ const BASE: ProxyHandler<any> = {
     }
     if (node === undefined) {
       const own = hasOwn.call(t.v, key);
-      // Pollution guard; `constructor` withheld from drafts only (#4670).
-      if (!own && polluting(t, key)) return undefined;
       // Accessors and prototype members run against the proxy.
       let pr: any = t.v;
-      if (!own && !t.r && (t.o || protoOf(t.v) !== Object.prototype))
+      if (!own && polluting(t, key)) pr = NONE;
+      else if (!own && !t.r && (t.o || protoOf(t.v) !== Object.prototype))
         pr = (tracked ? read(protoNode(t)) : protoNow(t)) ?? NONE;
       if (own ? !tracked && lookupGetter.call(t.v, key) !== undefined : key in pr) {
         const v = Reflect.get(pr, key, receiver);
