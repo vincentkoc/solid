@@ -131,6 +131,7 @@ import {
   inheritId,
   linkChild,
   markDisposal,
+  walkDescendants,
   setAncestorEntry
 } from "./owner.js";
 // Reader-seat shadow: `__TEST__` only (documentation/archive/plans/reader-seat-rebuild.md §3).
@@ -323,17 +324,8 @@ export function markSnapshotScope(owner: Owner, served?: unknown): void {
 
 export function releaseSnapshotScope(owner: Owner): void {
   owner._snapshotScope = false;
-  releaseSubtree(owner);
-  schedule();
-}
-
-function releaseSubtree(owner: Owner): void {
-  let child = owner._firstChild;
-  while (child) {
-    if (child._snapshotScope) {
-      child = child._nextSibling;
-      continue;
-    }
+  walkDescendants(owner, child => {
+    if (child._snapshotScope) return null;
     if ((child as any)._fn) {
       const comp = child as Computed<any>;
       comp._config &= ~CONFIG_IN_SNAPSHOT_SCOPE;
@@ -343,9 +335,9 @@ function releaseSubtree(owner: Owner): void {
         enqueueSub(comp);
       }
     }
-    releaseSubtree(child);
-    child = child._nextSibling;
-  }
+    return child._firstChild;
+  });
+  schedule();
 }
 
 export function clearSnapshots(): void {

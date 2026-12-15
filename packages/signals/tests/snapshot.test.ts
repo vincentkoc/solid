@@ -2,6 +2,7 @@ import {
   clearSnapshots,
   createErrorBoundary,
   createMemo,
+  createOwner,
   createProjection,
   createRenderEffect,
   createRoot,
@@ -1031,4 +1032,31 @@ describe("pending projection skips snapshot capture", () => {
     expect($name()).toBe("resolved");
     clearSnapshots();
   });
+});
+
+it("releases deep snapshot descendants without releasing a nested snapshot scope", () => {
+  const root = createOwner();
+  const [value, setValue] = createSignal(1);
+  setSnapshotCapture(true);
+  markSnapshotScope(root);
+  try {
+    let leaf = root;
+    for (let i = 0; i < 32_768; i++) leaf = runWithOwner(leaf, () => createOwner());
+    const read = runWithOwner(leaf, () => createMemo(value));
+    const inner = runWithOwner(leaf, () => createOwner());
+    markSnapshotScope(inner);
+    const held = runWithOwner(inner, () => createMemo(value));
+    expect([read(), held()]).toEqual([1, 1]);
+    setValue(2);
+    flush();
+    expect([read(), held()]).toEqual([1, 1]);
+    releaseSnapshotScope(root);
+    flush();
+    expect([read(), held()]).toEqual([2, 1]);
+    releaseSnapshotScope(inner);
+    flush();
+    expect(held()).toBe(2);
+  } finally {
+    root.dispose();
+  }
 });
