@@ -1,6 +1,12 @@
 /** @vitest-environment node */
 import { afterEach, describe, expect, test } from "vitest";
-import { createMemo, createRoot, from, NotReadyError } from "../../src/server/index.js";
+import {
+  createMemo,
+  createRoot,
+  from,
+  NotReadyError,
+  runWithOwner
+} from "../../src/server/index.js";
 import { sharedConfig } from "../../src/server/shared.js";
 
 const tick = () => new Promise<void>(r => setTimeout(r, 0));
@@ -52,6 +58,84 @@ function streamingContext(async = true) {
 afterEach(() => {
   sharedConfig.context = undefined;
 });
+
+test("closes a source that disposes its server owner while opening", async () => {
+  const log: string[] = [];
+  let stop!: () => void;
+  const iterable = createRoot(dispose => {
+    stop = dispose;
+    return from<number>(next => {
+      log.push("open");
+      stop();
+      next(7);
+      return () => {
+        log.push("close");
+      };
+    });
+  });
+  const iterator = iterable[Symbol.asyncIterator]();
+  expect(log).toEqual(["open", "close"]);
+  expect((await iterator.next()).done).toBe(true);
+  await iterator.return!();
+  expect(log).toEqual(["open", "close"]);
+});
+
+test("a disposed server source stays closed when another root starts", async () => {
+  const log: string[] = [];
+  const [old, dispose] = createRoot(stop => [from<number>(source(log)), stop] as const);
+  dispose();
+  const [iterator, disposeNext] = createRoot(stop => [old[Symbol.asyncIterator](), stop] as const);
+  try {
+    expect(log).toEqual([]);
+    expect((await iterator.next()).done).toBe(true);
+  } finally {
+    await iterator.return!();
+    disposeNext();
+  }
+  expect(log).toEqual([]);
+});
+
+test.each(["brand", "subscribe"] as const)(
+  "disposal during %s lookup cannot adopt a replacement root",
+  async lookup => {
+    let replacement: (() => void) | undefined;
+    const log: string[] = [];
+    const stream = createRoot(stop => {
+      function recycle() {
+        if (replacement) return;
+        stop();
+        replacement = runWithOwner(null, () => createRoot(dispose => dispose));
+      }
+      const observable = {
+        get [LIVE_SOURCE]() {
+          if (lookup === "brand") recycle();
+          return false;
+        },
+        get subscribe() {
+          if (lookup === "subscribe") recycle();
+          return (observer: { next(v: number): void }) => {
+            log.push("open");
+            observer.next(7);
+            return {
+              unsubscribe() {
+                log.push("close");
+              }
+            };
+          };
+        }
+      };
+      return from<number>(observable);
+    });
+    try {
+      const iterator = stream[Symbol.asyncIterator]();
+      expect((await iterator.next()).done).toBe(true);
+      expect(log).toEqual([]);
+      await iterator.return!();
+    } finally {
+      replacement?.();
+    }
+  }
+);
 
 test("forwards omitted, undefined, and supplied next arguments to an async iterable", async () => {
   const calls: unknown[][] = [];
