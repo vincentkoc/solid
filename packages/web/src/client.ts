@@ -249,7 +249,7 @@ const hasOwn = Object.prototype.hasOwnProperty;
 const INNER_OWNED = {};
 let delegatedEvents: Set<string> | undefined;
 class DelegatedOwners extends Map {
-  handlers = new Map();
+  handlers: Map<string, EventListener> | null = null;
 }
 const delegatedContainers = new Map();
 
@@ -593,10 +593,12 @@ export function unregisterDelegatedContainer(container, owner = container) {
   if (count > 1) state.set(owner, count - 1);
   else state.delete(owner);
   if (state.size) return;
-  state.handlers.forEach((handler, name) => {
-    container.removeEventListener(name, resetDelegatedEvent, true);
-    container.removeEventListener(name, handler);
-  });
+  if (delegatedEvents) {
+    state.handlers?.forEach((handler, name) => {
+      container.removeEventListener(name, resetDelegatedEvent, true);
+      container.removeEventListener(name, handler);
+    });
+  }
   delegatedContainers.delete(container);
 }
 
@@ -607,11 +609,12 @@ function resetDelegatedEvent(e) {
 }
 
 function attachDelegatedEvent(name, container, state) {
-  if (state.handlers.has(name)) return;
+  const handlers = (state.handlers ||= new Map());
+  if (handlers.has(name)) return;
   const handler = "_SOLID_OBSERVE_"
     ? e => dispatchAsInteraction(e, () => eventHandler(e, container, state))
     : e => eventHandler(e, container, state);
-  state.handlers.set(name, handler);
+  handlers.set(name, handler);
   container.addEventListener(name, resetDelegatedEvent, true);
   container.addEventListener(name, handler);
 }
@@ -2943,7 +2946,8 @@ export function runHydrationEvents() {
         const target = origin || e.target;
         const matches = [];
         for (const [container, state] of delegatedContainers) {
-          if (!state.handlers.has(e.type)) continue;
+          const type = e.type;
+          if (!state.handlers?.has(type)) continue;
           const distance = findOwner(target, state, true);
           if (distance != null) matches.push([distance, container, state]);
         }

@@ -90,16 +90,19 @@ describe("#5302: hydration clears event queue even with no delegated events", ()
     const button = rootB.querySelector("button")!;
     const record = (event: Event) => hy.events.push([button, event]);
     button.addEventListener("click", record, true);
-    button.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 }));
     button.removeEventListener("click", record, true);
 
-    let clicks = 0;
+    const clicks: number[] = [];
     disposers.push(hydrate(() => null, rootA));
-    disposers.push(hydrate(() => <button onClick={() => clicks++}>+</button>, rootB));
+    disposers.push(
+      hydrate(() => <button onClick={event => clicks.push(event.detail)}>+</button>, rootB)
+    );
     flush();
     await macrotask();
 
-    expect(clicks).toBe(1);
+    expect(clicks).toEqual([1, 2]);
     expect(sharedConfig.events).toBeNull();
     expect(hy.events).toBeNull();
   });
