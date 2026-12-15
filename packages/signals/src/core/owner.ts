@@ -14,6 +14,7 @@ import {
 import {
   assertNotInEffectCallback,
   context,
+  creatorPass,
   enterDisposal,
   exitDisposal,
   PRIMITIVE_IN_FORBIDDEN_SCOPE_MESSAGE,
@@ -460,7 +461,7 @@ export function createOwner(options?: { id?: string; transparent?: boolean }) {
         // was 12 KB and most of disposal's time.
         _flags: REACTIVE_NONE,
         _root: true,
-        _parentComputed: (parent as Root)?._root ? (parent as Root)._parentComputed : parent,
+        _parentComputed: creatorPass(parent),
         _firstChild: null,
         _nextSibling: null,
         _prevSibling: null,
@@ -482,7 +483,7 @@ export function createOwner(options?: { id?: string; transparent?: boolean }) {
         // was 12 KB and most of disposal's time.
         _flags: REACTIVE_NONE,
         _root: true,
-        _parentComputed: (parent as Root)?._root ? (parent as Root)._parentComputed : parent,
+        _parentComputed: creatorPass(parent),
         _firstChild: null,
         _nextSibling: null,
         _prevSibling: null,

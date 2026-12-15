@@ -1175,7 +1175,7 @@ function readsFresh(c: Computed<any>, el: Signal<any> | Computed<any>): unknown 
 
 /** The computed a creation under `owner` belongs to, or null. */
 export function creatorPass(owner: Owner | null): Computed<any> | null {
-  return owner !== null && (owner as Root)._root
+  return (owner as Root | null)?._root
     ? (owner as Root)._parentComputed
     : (owner as Computed<any> | null);
 }
@@ -1322,9 +1322,7 @@ const lazyOptions = { lazy: true } as const;
 
 function setupComputedNode<T>(self: Computed<T>, options: NodeOptions<T> | undefined): void {
   self._prevHeap = self;
-  const parent = (context as Root)?._root
-    ? (context as Root)._parentComputed
-    : (context as Computed<any> | null);
+  const parent = creatorPass(context);
   if (__DEV__ && context && context._config & CONFIG_CHILDREN_FORBIDDEN) {
     emitDiagnostic({
       code: "PRIMITIVE_IN_FORBIDDEN_SCOPE",
@@ -1810,8 +1808,7 @@ export function read<T>(el: any): T {
   if (__TEST__ && !shadowConsumeBypass()) return shadowRead(el);
   if (__DEV__) devRead(el);
 
-  let c = context;
-  if ((c as Root)?._root) c = (c as Root)._parentComputed;
+  const c = creatorPass(context);
 
   // The verdict windows' read (verdict.ts), off this path. It wakes a lazy or
   // dormant memo outside the window (#4366).
