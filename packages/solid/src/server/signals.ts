@@ -3518,7 +3518,11 @@ function proxySource(read: Accessor<any>) {
       return property in (read() || {});
     },
     ownKeys() {
-      return Object.keys(read() || {});
+      const source = Object(read());
+      const ownKeys = globalThis.Reflect?.ownKeys;
+      return typeof ownKeys === "function"
+        ? ownKeys(source).filter(key => Object.getOwnPropertyDescriptor(source, key)?.enumerable)
+        : Object.keys(source);
     },
     getOwnPropertyDescriptor(_, property) {
       const source = Object(read() || {});

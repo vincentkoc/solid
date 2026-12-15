@@ -520,6 +520,37 @@ describe("Server owner ID parity for SSR helpers", () => {
     );
   });
 
+  test("merge preserves enumerable symbols from function sources on the server", () => {
+    createRoot(() => {
+      const visible = Symbol("visible");
+      const hidden = Symbol("hidden");
+      const source = Object.defineProperty({ [visible]: 42 }, hidden, { value: 7 });
+      const merged = merge({ name: "example" }, () => source);
+      expect(Reflect.get(merged, hidden)).toBe(7);
+      expect(Reflect.ownKeys(merged)).toEqual(["name", visible]);
+      expect({ ...merged }).toEqual({ name: "example", [visible]: 42 });
+    });
+  });
+
+  test("merge enumerates function source strings with limited reflection", () => {
+    const reflection = globalThis.Reflect;
+    for (const limited of [
+      undefined,
+      Object.create(reflection, { ownKeys: { value: undefined } })
+    ]) {
+      const keys = createRoot(dispose => {
+        try {
+          Object.defineProperty(globalThis, "Reflect", { value: limited });
+          return Object.keys(merge(() => ({ x: 1 })));
+        } finally {
+          globalThis.Reflect = reflection;
+          dispose();
+        }
+      });
+      expect(keys).toEqual(["x"]);
+    }
+  });
+
   test("mapArray consumes client-aligned row owner and computed slots", () => {
     createRoot(
       () => {
