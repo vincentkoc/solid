@@ -226,6 +226,10 @@ export function createRevealOrder<T>(
     options?.order || SEQUENTIAL_ACCESSOR,
     options?.collapsed || FALSE_ACCESSOR
   );
+  if (parent) {
+    controller._gated = true;
+    controller._collapsed = true;
+  }
   owner._context = { ...owner._context, [REVEAL]: controller };
   return runWithOwner(owner, () => {
     const value = fn();
