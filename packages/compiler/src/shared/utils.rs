@@ -480,7 +480,10 @@ pub(crate) fn is_void_element(tag_name: &str) -> bool {
 /// drop the space after `;`/`:`), mirroring Babel's static-branch
 /// `trimWhitespace` treatment. Other attributes serialize as-is.
 pub(crate) fn normalize_static_attribute_value(name: &str, value: &str) -> String {
-    if name != "style" && name != "class" {
+    if name == "style" {
+        return trim_jsx_text(value).replace("; ", ";").replace(": ", ":");
+    }
+    if name != "class" {
         return value.to_string();
     }
 
@@ -498,11 +501,7 @@ pub(crate) fn normalize_static_attribute_value(name: &str, value: &str) -> Strin
         }
     }
 
-    if name == "style" {
-        normalized.replace("; ", ";").replace(": ", ":")
-    } else {
-        normalized
-    }
+    normalized
 }
 
 pub(crate) fn is_identifier_key(name: &str) -> bool {

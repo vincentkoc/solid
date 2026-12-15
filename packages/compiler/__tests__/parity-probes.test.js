@@ -421,6 +421,11 @@ const i = <Show when={value()}>&#10;&#32;{item => <b>{item()}</b>}</Show>;
 const j = <Show when={value()}>\n&nbsp;{item => <b>{item()}</b>}</Show>;
 const k = <Show when={value()}>\n&#133;{item => <b>{item()}</b>}</Show>;
 `,
+  "ECMAScript whitespace in static style attributes": `
+const a = <p style="color:\uFEFFred;\uFEFFdisplay:block"/>;
+const b = <p style="color:\u0085red;\u0085display:block"/>;
+const c = <p style="\n color: red;\n\n    display: block\n" data-style="color:\uFEFFred"/>;
+`,
   "trailing whitespace after a dynamic child keeps the insert anchor": `
 const a = (
   <div>
