@@ -4,6 +4,7 @@
  */
 import { describe, expect, test } from "vitest";
 import { createRoot, createSignal, flush } from "solid-js";
+import { className } from "@solidjs/web";
 
 describe("class primitive values (#3189)", () => {
   test("dynamic numeric class matches the static form", () => {
@@ -57,5 +58,39 @@ describe("class primitive values (#3189)", () => {
       expect(div.classList.contains("1")).toBe(true);
       expect(div.classList.contains("active")).toBe(true);
     });
+  });
+
+  test("diffs truthy fields of a callable class record", () => {
+    const element = document.createElement("div");
+    const fields: Record<string, boolean | undefined> = { inactive: false, active: true };
+    const classes = Object.assign(() => 0, fields);
+    className(element, classes);
+    expect([...element.classList]).toEqual(["active"]);
+    classes.active = false;
+    classes.inactive = true;
+    className(element, classes, classes);
+    expect([...element.classList]).toEqual(["inactive"]);
+  });
+
+  test.each([false, true])("keeps an own __proto__ class through updates (array=%s)", array => {
+    const [enabled, setEnabled] = createSignal(true);
+    let element!: HTMLDivElement;
+    const dispose = createRoot(d => {
+      const value = () => {
+        const classes = { ["__proto__"]: enabled(), ordinary: true };
+        return array ? [classes] : classes;
+      };
+      element = (<div class={value()} />) as HTMLDivElement;
+      return d;
+    });
+    try {
+      flush();
+      expect([...element.classList]).toEqual(["__proto__", "ordinary"]);
+      setEnabled(false);
+      flush();
+      expect([...element.classList]).toEqual(["ordinary"]);
+    } finally {
+      dispose();
+    }
   });
 });

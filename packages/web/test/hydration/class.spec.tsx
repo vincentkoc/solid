@@ -22,20 +22,24 @@ describe("class hydration", () => {
     container.innerHTML = "";
   });
 
-  test("updates an object value after an in-place mutation", () => {
-    const classes = { before: true, after: false };
-    const [value, setValue] = createSignal(classes, { equals: false });
-    container.innerHTML = '<div class="before" _hk="0"></div>';
+  test.each([false, true])(
+    "updates an object value after an in-place mutation (callable=%s)",
+    callable => {
+      const fields: Record<string, boolean> = { before: true, after: false };
+      const classes = callable ? Object.assign(() => 0, fields) : fields;
+      const [value, setValue] = createSignal({ classes });
+      container.innerHTML = '<div class="before" _hk="0"></div>';
 
-    dispose = hydrate(() => <div class={value()} />, container);
-    const element = container.firstElementChild as HTMLDivElement;
-    element.classList.add("external");
+      dispose = hydrate(() => <div class={value().classes} />, container);
+      const element = container.firstElementChild as HTMLDivElement;
+      element.classList.add("external");
 
-    classes.before = false;
-    classes.after = true;
-    setValue(classes);
-    flush();
+      classes.before = false;
+      classes.after = true;
+      setValue({ classes });
+      flush();
 
-    expect(element.className).toBe("external after");
-  });
+      expect(element.className).toBe("external after");
+    }
+  );
 });

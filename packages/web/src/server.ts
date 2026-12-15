@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { flattenClassList } from "./class-list.js";
 import {
   COMPOSED_BODY_FRAMING,
   ChildProperties,
@@ -5330,7 +5331,7 @@ export function ssrClassName(value) {
   if (typeof value === "number") return "" + value;
   if (!value) return "";
   if (typeof value === "string") return escape(value, true);
-  value = classListToObject(value);
+  if (Array.isArray(value)) value = flattenClassList(value);
   let classKeys = Object.keys(value),
     result = "";
   for (let i = 0, len = classKeys.length; i < len; i++) {
@@ -6401,26 +6402,6 @@ function replacePlaceholder(html, key, value) {
   const last = html.indexOf(close, first + marker.length);
 
   return html.slice(0, first) + value + html.slice(last + close.length);
-}
-
-function classListToObject(classList) {
-  if (Array.isArray(classList)) {
-    const result = {};
-    flattenClassList(classList, result);
-    return result;
-  }
-  return classList;
-}
-
-function flattenClassList(list, result) {
-  for (let i = 0, len = list.length; i < len; i++) {
-    const item = list[i];
-    if (Array.isArray(item)) flattenClassList(item, result);
-    else if (typeof item === "object" && item != null) Object.assign(result, item);
-    // clsx-style composition: standalone booleans are ignored so guard
-    // expressions like `cond && "active"` never emit a "true" class (#3189).
-    else if (typeof item !== "boolean" && (item || item === 0)) result[item] = true;
-  }
 }
 
 // Best-effort sync resolution. Returns a string when the entire `node`

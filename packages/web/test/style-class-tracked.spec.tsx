@@ -181,4 +181,12 @@ describe("readShallow()", () => {
     expect(out[1]).toEqual({ a: true });
     expect(out[1]).not.toBe(state.s);
   });
+  test("copies the proxy's own __proto__ value as data", () => {
+    const value = { named: true };
+    const [store] = createStore({ classes: { ["__proto__"]: value } });
+    const copy = readShallow(store.classes) as Record<string, unknown>;
+    expect(Object.hasOwn(copy, "__proto__")).toBe(true);
+    expect(copy["__proto__"]).toBe(store.classes["__proto__"]);
+    expect(Object.getPrototypeOf(copy)).toBe(Object.prototype);
+  });
 });

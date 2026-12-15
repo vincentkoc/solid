@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { flattenClassList } from "./class-list.js";
 import { ChildProperties, Namespaces, DelegatedEvents, $$SLOT, $$HOST } from "./constants.js";
 import {
   getOwner,
@@ -1026,7 +1027,10 @@ export function className(node, value, prev) {
   if (isHydrating(node)) {
     // Seed applied state without touching the claimed DOM so later in-place
     // mutations can still be diffed after hydration completes.
-    node._$classes = value && typeof value === "object" ? classListToObject(value) : undefined;
+    node._$classes =
+      value && (typeof value === "object" || isFunction(value))
+        ? classListToObject(value)
+        : undefined;
     return;
   }
   if (value == null || value === false) {
@@ -1049,19 +1053,11 @@ export function className(node, value, prev) {
     node.removeAttribute("class");
   } else applied = node._$classes || classListToObject(prev || {});
   value = classListToObject(value);
-  const classKeys = Object.keys(value);
-  const prevKeys = Object.keys(applied);
-  let i, len;
-  for (i = 0, len = prevKeys.length; i < len; i++) {
-    const key = prevKeys[i];
-    if (!key || key === "undefined" || hasOwn.call(value, key)) continue;
-    node.classList.remove(key);
+  for (const key of Object.keys(applied)) {
+    if (key !== "undefined" && !hasOwn.call(value, key)) node.classList.remove(key);
   }
-  for (i = 0, len = classKeys.length; i < len; i++) {
-    const key = classKeys[i],
-      classValue = !!value[key];
-    if (!key || key === "undefined" || applied[key] === classValue || !classValue) continue;
-    node.classList.add(key);
+  for (const key of Object.keys(value)) {
+    if (key !== "undefined" && !hasOwn.call(applied, key)) node.classList.add(key);
   }
   node._$classes = value;
 } /** Compiler-emitted primitive; not for hand-written code. @internal */
@@ -1180,25 +1176,24 @@ export function style(node, value, prev) {
  * read per key; a clsx-style class array is re-mapped element-wise (className
  * allocates for an array anyway; measured at parity).
  *
- * The proxy's keys are read with `Reflect.ownKeys` directly — the keys
- * `sourceKeys(value, SOURCE_PROXY)` returns by definition (`leafOf` is
- * the identity for a proxy kind; `leafKeys` answers a proxy with one
- * `ownKeys` trap) — rather than through `sourceKeys`, whose kind argument is
- * a runtime value: calling it here retained the merge/omit view walkers
- * (`collectKeys`, `mergeKeysOf`, `hiddenByAny`, …, ≈ 1.1 KB minified) on
- * every compiled page with a dynamic `class`/`style`, reached by nothing
- * (hydration-split-measured.md, candidate (e)). `spread()` still reads its
- * sources through `sourceKeys`, so a page with an element spread keeps them. */
+ * Reading the proxy's own string keys directly keeps the merge/omit view
+ * walkers out of pages that only bind a dynamic class or style. Spread
+ * bindings still reach those walkers through `sourceKeys`. */
 export function readShallow(value: unknown): unknown;
 export function readShallow(value) {
   if (value === null || typeof value !== "object") return value;
   if (Array.isArray(value)) return value.map(readShallow);
   if (value[$PROXY] !== value) return value;
-  const keys = Reflect.ownKeys(value);
   const out = {};
-  for (let i = 0; i < keys.length; i++) {
-    const k = keys[i];
-    if (typeof k === "string") out[k] = value[k];
+  for (const key of Object.getOwnPropertyNames(value)) {
+    if (key in out)
+      Object.defineProperty(out, key, {
+        value: value[key],
+        writable: true,
+        enumerable: true,
+        configurable: true
+      });
+    else out[key] = value[key];
   }
   return out;
 }
@@ -3082,35 +3077,15 @@ export function installServerComponentHydration() {
 }
 
 function classListToObject(classList) {
-  if (Array.isArray(classList)) {
-    const result = {};
-    flattenClassList(classList, result);
-    classList = result;
-  }
-  if (classList && typeof classList === "object") {
-    const result = {},
-      keys = Object.keys(classList);
-    for (let i = 0, len = keys.length; i < len; i++) {
-      const key = keys[i];
-      if (!classList[key]) continue;
-      const classNames = key.trim().split(/\s+/);
-      for (let j = 0, nameLen = classNames.length; j < nameLen; j++)
-        classNames[j] && (result[classNames[j]] = true);
+  if (Array.isArray(classList)) classList = flattenClassList(classList);
+  const result = Object.create(null);
+  for (const key of Object.keys(classList)) {
+    if (!classList[key]) continue;
+    for (const name of key.trim().split(/\s+/)) {
+      if (name) result[name] = true;
     }
-    return result;
   }
-  return classList;
-}
-
-function flattenClassList(list, result) {
-  for (let i = 0, len = list.length; i < len; i++) {
-    const item = list[i];
-    if (Array.isArray(item)) flattenClassList(item, result);
-    else if (typeof item === "object" && item != null) Object.assign(result, item);
-    // clsx-style composition: standalone booleans are ignored so guard
-    // expressions like `cond && "active"` never emit a "true" class (#3189).
-    else if (typeof item !== "boolean" && (item || item === 0)) result[item] = true;
-  }
+  return result;
 }
 
 /** The running spread read past a held write (#4872, `spread`). */
