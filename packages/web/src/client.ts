@@ -2988,7 +2988,10 @@ export function runHydrationEvents() {
           // Replay innermost-first so queued hydration events follow the same
           // root-boundary handoff as live native bubbling.
           matches.sort((a, b) => a.distance - b.distance);
-          for (let i = 0; i < matches.length; i++) replay(matches[i].container, matches[i].state);
+          for (const match of matches) {
+            replay(match.container, match.state);
+            if (e.cancelBubble) break;
+          }
         } else if (matchContainer) replay(matchContainer, matchState);
         // A replay that stopped early leaves the defined target behind.
         delete e.target;
