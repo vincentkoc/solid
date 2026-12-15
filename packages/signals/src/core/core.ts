@@ -2,6 +2,7 @@ import { checkForeignRead, enterCopy, exitCopy } from "./copies.js";
 import {
   clearInFlight,
   clearStatus,
+  finishSync,
   handleAsync,
   notifyStatus,
   parkLoadingWindow,
@@ -571,7 +572,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
     // The sync fast arm is prod-only, so dev checks sync nodes too (D-42).
     if (!__DEV__ && el._config & CONFIG_SYNC) {
       value = el._fn(value);
-      if (el._x !== null) el._x._inFlight = null;
+      clearInFlight(el);
       el._loading = false;
     } else {
       // A projection self-registers its flight; its undefined return is not an answer.
@@ -580,14 +581,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       const isAsyncResult = isObject(fnResult);
       const selfRegistered = el._x?._inFlight !== prevInFlight;
       value = selfRegistered || !isAsyncResult ? fnResult : handleAsync(el, fnResult);
-      if (!selfRegistered && !isAsyncResult) {
-        if (el._x !== null) {
-          el._x._inFlight = null;
-          if (holdWorkHook) el._config &= ~CONFIG_ASYNC;
-        }
-        // A sync return is the first real answer.
-        el._loading = false;
-      }
+      if (!selfRegistered && !isAsyncResult) finishSync(el);
       if (__DEV__) checkCaughtRead(el, el._x?._inFlight);
     }
     // No `_x` means no status to clear. Lane work served the committed value of a
