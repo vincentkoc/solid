@@ -837,6 +837,70 @@ describe("Tagged JSX Integration Tests", () => {
         dispose();
       }));
 
+    it("uses HTML children for HTML-encoded MathML annotations", () =>
+      createRoot(dispose => {
+        const view = () =>
+          html`<math>
+            <annotation-xml encoding="tExt&#47;HTML"><button>one</button></annotation-xml>
+            <annotation-xml encoding="APPLICATION/XHTML+XML"><button>two</button></annotation-xml>
+            <annotation-xml encoding="text/html; charset=utf-8"
+              ><button>three</button></annotation-xml
+            >
+            <annotation-xml><button>four</button></annotation-xml>
+          </math>` as Element;
+        for (const math of [view(), view()]) {
+          const buttons = math.querySelectorAll("button");
+          expect(buttons).toHaveLength(4);
+          expect(buttons[0]).toBeInstanceOf(HTMLButtonElement);
+          expect(buttons[1]).toBeInstanceOf(HTMLButtonElement);
+          expect(buttons[2].namespaceURI).toBe(math.namespaceURI);
+          expect(buttons[3].namespaceURI).toBe(math.namespaceURI);
+        }
+        dispose();
+      }));
+
+    it("preserves the HTML context below foreign integration points", () =>
+      createRoot(dispose => {
+        const view = () =>
+          html`<math
+            ><annotation-xml encoding="text/html">
+              <section><font></font><mrow></mrow></section>
+              <svg>
+                <foreignObject><font></font></foreignObject>
+              </svg>
+              <math><mrow></mrow></math> </annotation-xml
+          ></math>` as Element;
+        for (const math of [view(), view()]) {
+          const [htmlFont, nestedFont] = math.querySelectorAll("font");
+          const [htmlRow, mathRow] = math.querySelectorAll("mrow");
+          expect(htmlFont.namespaceURI).toBe("http://www.w3.org/1999/xhtml");
+          expect(htmlRow.namespaceURI).toBe(htmlFont.namespaceURI);
+          expect(nestedFont.namespaceURI).toBe(htmlFont.namespaceURI);
+          expect(math.querySelector("svg")!.namespaceURI).toBe("http://www.w3.org/2000/svg");
+          expect(mathRow.namespaceURI).toBe(math.namespaceURI);
+        }
+        dispose();
+      }));
+
+    it("walks foreign elements named template through their ordinary children", () =>
+      createRoot(dispose => {
+        const view = (value: string) =>
+          html`<math
+            ><annotation-xml encoding="text/html">
+              <svg>
+                <template><g data-value=${value}></g></template>
+              </svg>
+              <template><button data-value=${value}></button></template> </annotation-xml
+          ></math>` as Element;
+        for (const value of ["first", "second"]) {
+          const [foreign, htmlTemplate] = view(value).querySelectorAll("template");
+          expect(foreign.namespaceURI).toBe("http://www.w3.org/2000/svg");
+          expect(foreign.firstElementChild!.getAttribute("data-value")).toBe(value);
+          expect(htmlTemplate.content.firstElementChild!.getAttribute("data-value")).toBe(value);
+        }
+        dispose();
+      }));
+
     it("handles mathml elements", () =>
       createRoot(dispose => {
         const Frac = () =>
