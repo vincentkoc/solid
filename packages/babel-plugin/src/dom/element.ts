@@ -624,7 +624,7 @@ function transformAttributes(
     //NOTE: can't be checked at compile time so add to compiled output
     hasHydratableEvent = true;
   } else {
-    const seenAttributes: Record<string, JSXAttributeOnlyPath> = {};
+    const seenAttributes: Record<string, JSXAttributeOnlyPath> = Object.create(null);
     const duplicates: JSXAttributeOnlyPath[] = [];
     path
       .get("openingElement")
