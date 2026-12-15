@@ -40,12 +40,12 @@ const seqs = (m: Mapped[]) => m.map(x => x.seq);
 /** Drive one source through BOTH paths: `fast` (arity-1 mapper, eligible)
  * and `oracle` (arity-2 mapper → index signals → general path always). */
 function pair(initial: Item[]) {
-  let seq = 0;
+  const nextOwner = { fast: 0, oracle: 0 };
   const disposed: { fast: number[]; oracle: number[] } = { fast: [], oracle: [] };
   const mk =
     (side: "fast" | "oracle") =>
     (item: Item): Mapped => {
-      const m = { item, seq: seq++ };
+      const m = { item, seq: nextOwner[side]++ };
       onCleanup(() => disposed[side].push(m.seq));
       return m;
     };
@@ -70,13 +70,10 @@ function pair(initial: Item[]) {
    * ORDER of owners (seq) equals the oracle's (duplicate pairing). */
   const agree = () => {
     expect(ids(fast())).toEqual(ids(oracle()));
-    // Owners created on the two sides interleave in seq; compare RELATIVE order.
-    const rank = (m: Mapped[]) => {
-      const sorted = [...m].map(x => x.seq).sort((a, b) => a - b);
-      return m.map(x => sorted.indexOf(x.seq));
-    };
-    expect(rank(fast())).toEqual(rank(oracle()));
-    expect(disposed.fast.length).toBe(disposed.oracle.length);
+    expect(seqs(fast())).toEqual(seqs(oracle()));
+    expect([...disposed.fast].sort((a, b) => a - b)).toEqual(
+      [...disposed.oracle].sort((a, b) => a - b)
+    );
   };
   return { set, fast, oracle, agree, disposed, dispose };
 }
@@ -319,7 +316,10 @@ describe("mapArray small-move fast path — duplicate identities", () => {
 
   it("random duplicate-heavy reorders: 200 rounds, fast path always agrees with the general path", () => {
     let s = 12345;
-    const rnd = (n: number) => (s = (s * 1103515245 + 12345) >>> 0) % n;
+    const rnd = (n: number) => {
+      s = (Math.imul(s, 1103515245) + 12345) >>> 0;
+      return Math.floor((s / 2 ** 32) * n);
+    };
     const base = items(120); // 120 identities, some used twice → duplicates everywhere
     const p = pair([...base, ...base.slice(0, 30)]);
     for (let round = 0; round < 200; round++) {
@@ -335,6 +335,8 @@ describe("mapArray small-move fast path — duplicate identities", () => {
       p.set(next);
       p.agree();
     }
+    expect(p.disposed.fast.length).toBeGreaterThan(0);
+    expect(p.fast().length).toBeGreaterThan(0);
     p.dispose();
   });
 });
