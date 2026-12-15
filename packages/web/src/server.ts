@@ -3151,6 +3151,7 @@ export function renderToStream(code, options = {}) {
         html.slice(last + placeholder.length + 1);
     },
     serialize(id, p, deferStream, errorRecord) {
+      if (dead) return defuse(p);
       // The channels the runtime opens to the client — an async source's
       // promise, a live source's iterable — reject or throw with the RAW
       // failure, and seroval encodes that reason as a value for the client
