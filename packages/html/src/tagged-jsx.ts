@@ -164,7 +164,7 @@ function createHtml() {
           node.name === "annotation-xml" && elem.getAttribute("encoding")?.toLowerCase();
         const childNs =
           elem.namespaceURI === SVG_NS
-            ? node.name === "foreignObject"
+            ? node.name === "foreignObject" || node.name === "desc"
               ? HTML_NS
               : SVG_NS
             : elem.namespaceURI === MATHML_NS

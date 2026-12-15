@@ -930,6 +930,28 @@ describe("Tagged JSX Integration Tests", () => {
         dispose();
       }));
 
+    it("switches the children of SVG desc to HTML", () =>
+      createRoot(dispose => {
+        const view = () =>
+          html`<svg>
+            <desc>
+              <button>description</button>
+              <font>details</font>
+              <svg><g></g></svg>
+            </desc>
+            <g><font></font></g>
+          </svg>` as Element;
+        for (const svg of [view(), view()]) {
+          expect(svg.querySelector("desc")!.namespaceURI).toBe(svg.namespaceURI);
+          expect(svg.querySelector("button")).toBeInstanceOf(HTMLButtonElement);
+          const [description, sibling] = svg.querySelectorAll("font");
+          expect(description.namespaceURI).toBe("http://www.w3.org/1999/xhtml");
+          expect(sibling.namespaceURI).toBe(svg.namespaceURI);
+          expect(svg.querySelector("desc g")!.namespaceURI).toBe(svg.namespaceURI);
+        }
+        dispose();
+      }));
+
     it("handles mathml elements", () =>
       createRoot(dispose => {
         const Frac = () =>
