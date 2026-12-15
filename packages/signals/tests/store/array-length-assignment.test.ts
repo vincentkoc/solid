@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import {
   createOptimisticStore,
+  createProjection,
   createRenderEffect,
   createRoot,
   createStore,
@@ -148,3 +149,141 @@ it.each(["set", "define"] as const)("reads array length before a %s metadata wri
   expect(reads).toBe(1);
   expect(view.note).toBe(0);
 });
+
+it.each([false, true])(
+  "preserves the attributes of an explicitly defined array length (chained=%s)",
+  chained => {
+    const { view, setView, seen, dispose } = mount(chained);
+    try {
+      flush();
+      setView(draft => {
+        Object.defineProperty(draft, "length", { enumerable: false });
+        expect(draft.length).toBe(3);
+        Object.defineProperty(draft, "length", {
+          value: 2,
+          writable: true,
+          enumerable: false,
+          configurable: false
+        });
+        expect(2 in draft).toBe(false);
+      });
+      flush();
+      expect(Object.getOwnPropertyDescriptor(view, "length")).toEqual({
+        value: 2,
+        writable: true,
+        enumerable: false,
+        configurable: false
+      });
+      expect(seen).toEqual([
+        [3, true, 30],
+        [2, false, undefined]
+      ]);
+    } finally {
+      dispose();
+    }
+  }
+);
+
+it("validates the length value before rejecting incompatible descriptors", () => {
+  const [view, set] = createStore([10, 20, 30]);
+  const calls: string[] = [];
+  set(draft => {
+    expect(() => Reflect.defineProperty(draft, "length", { value: 1.5, enumerable: true })).toThrow(
+      RangeError
+    );
+    expect(
+      Reflect.defineProperty(draft, "length", {
+        enumerable: true,
+        value: {
+          [Symbol.toPrimitive](hint: string) {
+            calls.push(hint);
+            return 1;
+          }
+        }
+      })
+    ).toBe(false);
+    expect(Reflect.defineProperty(draft, "length", { get: undefined })).toBe(false);
+    expect(() => Object.defineProperty(draft, "length", { value: 0, configurable: true })).toThrow(
+      TypeError
+    );
+  });
+  flush();
+  expect(calls).toEqual(["number", "number"]);
+  expect(Array.from(view)).toEqual([10, 20, 30]);
+});
+
+it("rejects incompatible length flags even when the descriptor requests a lock", () => {
+  const [view, set] = createStore([10, 20, 30]);
+  let calls = 0;
+  set(draft => {
+    expect(
+      Reflect.defineProperty(draft, "length", {
+        value: {
+          valueOf() {
+            calls++;
+            return 1;
+          }
+        },
+        writable: false,
+        enumerable: true
+      })
+    ).toBe(false);
+    expect(() =>
+      Object.defineProperty(draft, "length", {
+        value: 1.5,
+        configurable: true,
+        writable: false
+      })
+    ).toThrow(RangeError);
+  });
+  flush();
+  expect(calls).toBe(2);
+  expect(Array.from(view)).toEqual([10, 20, 30]);
+});
+
+it("forwards a rejected length descriptor through a projection draft", () => {
+  let accepted: boolean | undefined;
+  const view = createProjection(
+    draft => {
+      accepted = Reflect.defineProperty(draft, "length", { value: 1, enumerable: true });
+    },
+    [10, 20, 30]
+  );
+  expect(Array.from(view)).toEqual([10, 20, 30]);
+  expect(accepted).toBe(false);
+});
+
+it.each([
+  ["get", undefined],
+  ["set", undefined],
+  ["value", 1],
+  ["enumerable", true],
+  ["configurable", true],
+  ["writable", false]
+] as const)(
+  "uses only supplied length descriptor fields when %s is inherited",
+  (field, inherited) => {
+    const descriptor: PropertyDescriptor = Object.create(null);
+    if (field !== "value") descriptor.value = "2";
+    const [view, set] = createStore([10, 20, 30]);
+    const results: boolean[] = [];
+    const define = (draft: number[]) => {
+      const previous = Object.getOwnPropertyDescriptor(Object.prototype, field);
+      Object.defineProperty(Object.prototype, field, { value: inherited, configurable: true });
+      try {
+        results.push(Reflect.defineProperty(draft, "length", descriptor));
+      } finally {
+        Reflect.deleteProperty(Object.prototype, field);
+        if (previous) Object.defineProperty(Object.prototype, field, previous);
+      }
+    };
+    set(define);
+    const projection = createProjection(define, [10, 20, 30]);
+    flush();
+    for (const rows of [view, projection]) {
+      expect(rows.length).toBe(field === "value" ? 3 : 2);
+      expect(2 in rows).toBe(field === "value");
+    }
+    expect(results).toEqual([true, true]);
+  }
+);

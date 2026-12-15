@@ -974,9 +974,13 @@ export function thinRunDirect(fn: () => void): void {
   }
 }
 
-function writeLength(t: Target, value: any): void {
+function arrayLength(value: any): number {
   const length = value >>> 0;
   if (length !== +value) throw new RangeError("Invalid array length");
+  return length;
+}
+
+function writeLength(t: Target, length: number): void {
   for (let i = length, end = valueOf(t, "length"); i < end; i++) write(t, i, ABSENT);
   write(t, "length", length);
 }
@@ -1291,13 +1295,19 @@ const BASE: ProxyHandler<any> = {
     const t: Target = _[$S];
     if (!inDraft(t)) return (__DEV__ && warnOutside(t, key, "defineProperty"), true);
     if (key === "__proto__") return true;
-    // A plain data property is a write; anything else is boxed whole into
-    // the slot (staged with the frame like any value).
-    if (!d.get && !d.set && d.enumerable !== false && d.writable !== false) {
-      if (t.r && key === "length") {
-        if ("value" in d) writeLength(t, d.value);
-      } else writeSlot(t, key, held(t, d.value));
-    } else write(t, key, new Box(d.get || d.set ? d : { ...d, value: unwrapThin(d.value) }));
+    if (t.r && key === "length") {
+      d = Object.assign(Object.create(null), d);
+      const incompatible = d.configurable || d.enumerable || "get" in d || "set" in d;
+      if (incompatible || d.writable !== false) {
+        const length = "value" in d ? arrayLength(d.value) : undefined;
+        if (incompatible) return false;
+        if (length !== undefined) writeLength(t, length);
+        return true;
+      }
+    }
+    if (!d.get && !d.set && d.enumerable !== false && d.writable !== false)
+      writeSlot(t, key, held(t, d.value));
+    else write(t, key, new Box(d.get || d.set ? d : { ...d, value: unwrapThin(d.value) }));
     return true;
   },
   set(_, key, value) {
@@ -1308,7 +1318,7 @@ const BASE: ProxyHandler<any> = {
     // is dropped, as a write to that store is (A25); the chain stays.
     if (t.c !== null && t.c[$THIN]._fam?.node?._statusFlags & STATUS_UNINITIALIZED)
       return (__DEV__ && devWriteThroughLoading(subKeys!.get(t)), true);
-    if (t.r && key === "length") return (writeLength(t, value), true);
+    if (t.r && key === "length") return (writeLength(t, arrayLength(value)), true);
     if (t.s) return (rawThin(value), writeSlot(t, key, value), true);
     // #4845: a derive's draft write of another store's proxy chains the
     // key to it, as the return form does (CS-R3/CS-R5).

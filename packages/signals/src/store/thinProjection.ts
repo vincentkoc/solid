@@ -150,10 +150,15 @@ function wrapDraft(
       }
       return d;
     },
-    defineProperty: (_, prop, desc) =>
+    defineProperty(target, prop, desc) {
+      let accepted = true;
       mutate(() => {
-        Reflect.defineProperty(inner, prop, desc);
-      })
+        if (prop === "length" && Array.isArray(target))
+          desc = Object.assign(Object.create(null), desc);
+        accepted = Reflect.defineProperty(inner, prop, desc);
+      });
+      return accepted;
+    }
   };
   return new Proxy(Array.isArray(inner) ? [] : {}, traps);
 }
