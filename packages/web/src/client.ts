@@ -3224,47 +3224,56 @@ function eventHandler(e, container, state) {
       configurable: true,
       value
     });
-  let path,
-    index = 0;
-  if (resumeNode) {
-    // If the inner root handled its own node, resume above it.
-    if (resumeNode === e.target) node = parentOf(resumeNode);
-    if (node === owner) node = undefined;
-  } else if (e.composedPath) {
-    path = e.composedPath();
-    if (path.length) define("target", path[0]);
-    else path = undefined;
-  }
-
-  while (path ? index < path.length : node) {
-    if (path) node = path[index++];
-    const handler = node[key];
-    if (handler && !node.disabled) {
-      // A per-event getter can be retained in the event type's shape.
-      define("currentTarget", node);
-      const data = node[`${key}Data`];
-      data !== undefined
-        ? handler.call(node, data, e)
-        : typeof handler === "function"
-          ? handler.call(node, e)
-          : handler.handleEvent(e);
-      if (e.cancelBubble) break;
+  let completed = false;
+  try {
+    let path,
+      index = 0;
+    if (resumeNode) {
+      // If the inner root handled its own node, resume above it.
+      if (resumeNode === e.target) node = parentOf(resumeNode);
+      if (node === owner) node = undefined;
+    } else if (e.composedPath) {
+      path = e.composedPath();
+      if (path.length) define("target", path[0]);
+      else path = undefined;
     }
-    const host = shadowHost(node);
-    host && !host._$host && node.contains(e.target) && define("target", host);
 
-    if (path && node._$host) {
-      // A portal bubbles through its mount host even at the physical root.
-      node = node._$host;
-      path = undefined;
-    } else {
-      if (node === owner || node.parentNode === owner) break;
-      if (!path) node = parentOf(node);
+    while (path ? index < path.length : node) {
+      if (path) node = path[index++];
+      const handler = node[key];
+      if (handler && !node.disabled) {
+        // A per-event getter can be retained in the event type's shape.
+        define("currentTarget", node);
+        const data = node[`${key}Data`];
+        data !== undefined
+          ? handler.call(node, data, e)
+          : typeof handler === "function"
+            ? handler.call(node, e)
+            : handler.handleEvent(e);
+        if (e.cancelBubble) break;
+      }
+      const host = shadowHost(node);
+      host && !host._$host && node.contains(e.target) && define("target", host);
+
+      if (path && node._$host) {
+        // A portal bubbles through its mount host even at the physical root.
+        node = node._$host;
+        path = undefined;
+      } else {
+        if (node === owner || node.parentNode === owner) break;
+        if (!path) node = parentOf(node);
+      }
     }
+    completed = true;
+  } finally {
+    // Later native listeners (document, window, outer roots) see the real getters.
+    const restore = field => {
+      if (completed) delete e[field];
+      else Reflect.deleteProperty(e, field);
+    };
+    restore("target");
+    restore("currentTarget");
   }
-  // Later native listeners (document, window, outer roots) see the real getters.
-  delete e.target;
-  delete e.currentTarget;
 }
 
 // A boundary still waiting to resume (on its module or its fragment) claims

@@ -28,6 +28,80 @@ describe("delegated dispatch restores the native Event", () => {
     expect(seen[0]).toBe(document);
   });
 
+  test("a throwing handler restores the native target and currentTarget", () => {
+    const root = document.createElement("div");
+    const host = document.createElement("div");
+    document.body.append(host);
+    host.attachShadow({ mode: "open" }).append(root);
+    const failure = new Error("delegated handler failed");
+    const event = new MouseEvent("click", { bubbles: true, composed: true });
+    const targets: (EventTarget | null)[] = [];
+    const listener = (e: Event) => targets.push(e.target, e.currentTarget);
+    const onError = (e: ErrorEvent) => {
+      if (e.error === failure) e.preventDefault();
+    };
+    let btn!: HTMLButtonElement;
+    const dispose = render(
+      () => (
+        <button
+          ref={btn}
+          onClick={() => {
+            throw failure;
+          }}
+        />
+      ),
+      root
+    );
+    try {
+      window.addEventListener("error", onError);
+      document.addEventListener("click", listener);
+      btn.dispatchEvent(event);
+      expect(targets).toEqual([host, document]);
+      expect(event.currentTarget).toBe(null);
+      expect(Object.hasOwn(event, "target")).toBe(false);
+      expect(Object.hasOwn(event, "currentTarget")).toBe(false);
+    } finally {
+      document.removeEventListener("click", listener);
+      window.removeEventListener("error", onError);
+      dispose();
+      host.remove();
+    }
+  });
+
+  test("a locked target cannot mask a handler error or strand currentTarget", () => {
+    const root = document.body.appendChild(document.createElement("div"));
+    const failure = new Error("delegated handler failed");
+    const event = new MouseEvent("click", { bubbles: true });
+    let reported: unknown;
+    const onError = (e: ErrorEvent) => {
+      reported = e.error;
+      e.preventDefault();
+    };
+    let btn!: HTMLButtonElement;
+    const dispose = render(
+      () => (
+        <button
+          ref={btn}
+          onClick={e => {
+            Object.defineProperty(e, "target", { configurable: false });
+            throw failure;
+          }}
+        />
+      ),
+      root
+    );
+    try {
+      window.addEventListener("error", onError);
+      btn.dispatchEvent(event);
+      expect(reported).toBe(failure);
+      expect(event.currentTarget).toBe(null);
+    } finally {
+      window.removeEventListener("error", onError);
+      dispose();
+      root.remove();
+    }
+  });
+
   test("a native listener on the root's ancestor sees its own currentTarget", () => {
     const outer = document.createElement("div");
     const root = document.createElement("div");
