@@ -88,27 +88,41 @@ function compatible(a, b) {
   return a.nodeType === TEXT_NODE || a.nodeType === COMMENT_NODE;
 }
 
+function attributesOf(el) {
+  // Form controls can shadow the element getter.
+  return Reflect.get(Object.getPrototypeOf(el), "attributes", el);
+}
+
 export function morphAttributes(oldEl, newEl, claim) {
   let reclaim = false;
   let changed = false;
   const keepOpen = preservesOpen(oldEl);
-  const oldAttrs = oldEl.attributes;
+  const oldAttrs = attributesOf(oldEl);
+  const source = newEl.attributes;
+  const parsed = !Array.isArray(source);
+  const newAttrs = parsed ? attributesOf(newEl) : source;
   for (let i = oldAttrs.length - 1; i >= 0; i--) {
-    const name = oldAttrs[i].name;
+    const { name, namespaceURI, localName } = oldAttrs[i];
     if (keepOpen && name === "open") continue;
-    if (!newEl.hasAttribute(name)) {
-      oldEl.removeAttribute(name);
+    if (
+      parsed
+        ? newAttrs.getNamedItemNS(namespaceURI, localName)?.name !== name
+        : namespaceURI || !newEl.hasAttribute(name)
+    ) {
+      oldAttrs.removeNamedItemNS(namespaceURI, localName);
       changed = true;
       reclaim ||= claimedAttr(name);
     }
   }
-  const newAttrs = newEl.attributes;
   for (let i = 0; i < newAttrs.length; i++) {
-    const attr = newAttrs[i];
-    const name = attr.name;
+    const { name, value, namespaceURI, localName } = newAttrs[i];
     if (keepOpen && name === "open") continue;
-    if (oldEl.getAttribute(name) !== attr.value) {
-      oldEl.setAttribute(name, attr.value);
+    const previous = namespaceURI
+      ? oldEl.getAttributeNS(namespaceURI, localName)
+      : oldEl.getAttribute(name);
+    if (previous !== value) {
+      if (namespaceURI) oldEl.setAttributeNS(namespaceURI, name, value);
+      else oldEl.setAttribute(name, value);
       changed = true;
       reclaim ||= claimedAttr(name);
     }
@@ -135,7 +149,15 @@ function morphNode(oldNode, newNode, claim, ranges, grafts) {
     // An identical subtree has nothing to morph: one native compare instead
     // of walking it. Not while slot ranges are indexed for relocation — a
     // skipped subtree would leave its ranges looking unmatched.
-    if (!ranges?.size && oldNode.isEqualNode(newNode)) return;
+    // DOM equality ignores attribute prefixes inside SVG and MathML.
+    if (
+      !ranges?.size &&
+      oldNode.isEqualNode(newNode) &&
+      newNode.namespaceURI === "http://www.w3.org/1999/xhtml" &&
+      (!newNode.firstElementChild ||
+        !Object.getPrototypeOf(newNode).querySelector.call(newNode, "svg, math"))
+    )
+      return;
     morphAttributes(oldNode, newNode, claim);
     reconcileChildren(oldNode, newNode, null, null, claim, ranges, grafts);
   } else if (oldNode.data !== newNode.data) {
