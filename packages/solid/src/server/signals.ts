@@ -1722,7 +1722,12 @@ function createSyncMemo<T>(
     // inner memo of `{cond && <jsx>}`) and the hydration keys of everything
     // created by the eventual successful pull drift ahead of the client's
     // (#2801, generalized to all retry paths in #2900).
-    resetOwnerForRerun(owner);
+    try {
+      resetOwnerForRerun(owner);
+    } catch (error) {
+      currentOwner = prev;
+      throw error;
+    }
     const reads = asyncReads;
     // One handler frame (see `runWithOwner`): the normal path restores
     // inline, the catch restores and re-raises.
