@@ -15,7 +15,7 @@
  * (as hydration/loading-lazy-resume-3749.spec.tsx builds its preload).
  */
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { createSignal, flush } from "solid-js";
+import { createEffect, createRoot, createSignal, flush } from "solid-js";
 import { hydrate } from "@solidjs/web";
 import {
   bootHy,
@@ -81,6 +81,43 @@ describe("GH5 — hydration-done counts a root's module preload (C3)", () => {
       );
     return { hy, land, A, B, serverA, startA, startB, clicks: () => ({ a: aClicks, b: bClicks }) };
   }
+
+  test("waits for a root opened by an effect during the hydration-end flush", async () => {
+    const hy = bootHy({
+      r: { a_assets: { a: "/a.js" }, b_assets: { b: "/b.js" } },
+      loading: {},
+      modules: {}
+    });
+    const landA = pendingPreload(hy, "a");
+    const landB = pendingPreload(hy, "b");
+    const a = document.createElement("div");
+    const b = document.createElement("div");
+    document.body.append(a, b);
+    const [ready, setReady] = createSignal(false);
+    const ended: string[] = [];
+    disposers.push(
+      createRoot(dispose => {
+        createEffect(ready, start => {
+          if (!start) return;
+          disposers.push(hydrate(() => undefined, b, { renderId: "b" }));
+          onHydrationEnd(() => ended.push("b"));
+        });
+        return dispose;
+      })
+    );
+    flush();
+    const closeA = hydrate(() => undefined, a, { renderId: "a" });
+    onHydrationEnd(() => ended.push("a"));
+    setReady(true);
+    closeA();
+    expect(hydrationInProgress()).toBe(true);
+    expect(ended).toEqual([]);
+    landA();
+    landB();
+    await macrotask();
+    expect(hydrationInProgress()).toBe(false);
+    expect(ended).toEqual(["a", "b"]);
+  });
 
   // B finishes before A starts, in the same tick: B's drain has queued its
   // cleanup (mark done, clear the registry). A's start reopens the phase and

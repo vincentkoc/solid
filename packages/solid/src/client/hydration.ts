@@ -463,6 +463,7 @@ function drainHydrationCallbacks() {
   clearSnapshots();
   setSnapshotCapture(false);
   flush();
+  if (!_hydrationDone) return;
   const cbs = _hydrationEndCallbacks;
   _hydrationEndCallbacks = null;
   let failure: [unknown] | undefined;
