@@ -837,6 +837,29 @@ describe("Server owner tree", () => {
     expect(cleanups).toBe(1);
   });
 
+  test("expired root disposers leave a later owner tree alive", () => {
+    let stopChild!: () => void;
+    const stopParent = createRoot(stop => {
+      createRoot(dispose => {
+        stopChild = dispose;
+      });
+      return stop;
+    });
+    stopParent();
+
+    const cleanups: string[] = [];
+    const stopNext = createRoot(stop => {
+      onCleanup(() => cleanups.push("parent"));
+      createRoot(() => onCleanup(() => cleanups.push("child")));
+      return stop;
+    });
+    stopChild();
+    stopParent();
+    expect(cleanups).toEqual([]);
+    stopNext();
+    expect(cleanups).toEqual(["child", "parent"]);
+  });
+
   test("disposing a parent does not dispose an owner recycled into another root", () => {
     let disposeParent!: () => void;
     let disposeChild!: () => void;

@@ -191,6 +191,7 @@ interface SSROwner {
   _firstChild: SSROwner | null;
   _nextSibling: SSROwner | null;
   _disposed: boolean;
+  _rootDisposer?: () => void;
   /**
    * A reserved-but-unformatted hole slot (`ssrScope`), or -1. While a hole
    * scope is swapped onto this owner, its id is the pair (`id` = the
@@ -554,6 +555,7 @@ export function setContext<T>(
  * the dispose walk.
  */
 function recycleOwner(node: SSROwner): void {
+  if (node._rootDisposer) node._rootDisposer = undefined;
   node.id = undefined;
   node._context = defaultSSRContext;
   if (ownerPool.length < OWNER_POOL_MAX) ownerPool.push(node);
@@ -671,12 +673,21 @@ export function resetOwnerForRerun(owner: Owner): void {
   node._scopeSlot = -1;
 }
 
+function rootDisposer(owner: Owner): () => void {
+  const node = owner as unknown as SSROwner;
+  const dispose = () => {
+    if (node._rootDisposer === dispose) disposeOwner(owner);
+  };
+  node._rootDisposer = dispose;
+  return dispose;
+}
+
 export function createRoot<T>(
   init: ((dispose: () => void) => T) | (() => T),
   options?: { id?: string; transparent?: boolean }
 ): T {
   const owner = createOwner(options);
-  return runWithOwner(owner, () => init(() => disposeOwner(owner)));
+  return runWithOwner(owner, () => init(rootDisposer(owner)));
 }
 
 /**
