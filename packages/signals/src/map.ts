@@ -812,9 +812,12 @@ function updateRepeatRows<MappedItem>(
   // windows are disjoint or when coming from empty/fallback.
   const keepStart = Math.max(from, this._offset);
   const keepEnd = Math.min(to, prevTo);
-  // Fractional windows can share some rounded indexes even when their offsets differ by less than a slot.
   const compareSlots =
-    this._len > 0 && (!Number.isInteger(from) || !Number.isInteger(this._offset));
+    this._len > 0 &&
+    (!Number.isSafeInteger(from) ||
+      !Number.isSafeInteger(this._offset) ||
+      !Number.isSafeInteger(to) ||
+      !Number.isSafeInteger(prevTo));
   const oldSlots = compareSlots ? repeatIndexSlots(this._offset, this._len) : undefined;
   const nextSlots = oldSlots && repeatIndexSlots(from, newLen);
 
