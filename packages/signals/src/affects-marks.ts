@@ -22,7 +22,7 @@ import {
 import { ext } from "./core/core.js";
 import { enqueueSub } from "./core/heap.js";
 import { GlobalQueue } from "./core/scheduler.js";
-import type { Computed, Signal } from "./core/types.js";
+import type { Computed, Link, Signal } from "./core/types.js";
 
 export type Marked = Signal<any> | Computed<any>;
 
@@ -66,23 +66,43 @@ export function repoll(
  * outranks an inherited mark (D-23): coverage does not flow through an
  * errored node (a direct mark on one still reads pending). Mid-recompute,
  * only the validated prefix of the dependency list is this pass's. */
-function marked(el: Marked, seen: Set<Marked>): boolean {
-  if (el._x !== null && el._x._marks !== 0) return true;
-  const c = el as Computed<any>;
-  if (c._statusFlags & STATUS_ERROR || seen.has(el)) return false;
-  seen.add(el);
-  if (c._config & CONFIG_SLOT_NODE) {
-    const derive: Marked | null | undefined = (c as any)._host?._fam?.node;
-    return derive != null && marked(derive, seen);
-  }
-  const tail = c._flags & REACTIVE_RECOMPUTING_DEPS ? c._depsTail : undefined;
-  if (tail !== null)
-    for (let d = c._deps ?? null; d !== null; d = d._nextDep) {
-      if (marked(d._dep, seen)) return true;
-      if (d === tail) break;
+export function findSource(
+  node: Marked,
+  matches: (node: Marked) => boolean,
+  stopFlags = 0
+): Marked | undefined {
+  const seen = new Set<Marked>();
+  const siblings: { link: Link; tail: Link | undefined }[] = [];
+  for (;;) {
+    if (matches(node)) return node;
+    const c = node as Computed<any>;
+    let link: Link | null = null;
+    let tail: Link | null | undefined;
+    if (!(c._statusFlags & stopFlags) && !seen.has(node)) {
+      seen.add(node);
+      if (c._config & CONFIG_SLOT_NODE) {
+        const derive: Marked | undefined = (c as any)._host?._fam?.node;
+        if (derive) {
+          node = derive;
+          continue;
+        }
+      } else {
+        tail = c._flags & REACTIVE_RECOMPUTING_DEPS ? c._depsTail : undefined;
+        if (tail !== null) link = c._deps ?? null;
+      }
     }
-  return false;
+    if (link === null) {
+      const next = siblings.pop();
+      if (!next) return;
+      ({ link, tail } = next);
+    }
+    if (link !== tail && link._nextDep !== null)
+      siblings.push({ link: link._nextDep, tail: tail ?? undefined });
+    node = link._dep;
+  }
 }
+
+const hasMark = (node: Marked) => node._x !== null && node._x._marks !== 0;
 
 /** One mark on `node`. The declarer repolls once its bookkeeping is done. */
 export function mark(node: Marked): void {
@@ -99,5 +119,5 @@ export function unmark(node: Marked, readers?: number): boolean {
   return true;
 }
 
-GlobalQueue._marked = el => active !== 0 && marked(el, new Set());
+GlobalQueue._marked = el => active !== 0 && findSource(el, hasMark, STATUS_ERROR) !== undefined;
 GlobalQueue._mark = mark;

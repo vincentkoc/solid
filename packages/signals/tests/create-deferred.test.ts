@@ -34,6 +34,38 @@ function gated() {
 }
 
 describe("createDeferred (D-40)", () => {
+  it("reports a pending deferred source through a deep memo chain", async () => {
+    const [waiting, setWaiting] = createSignal(false);
+    const { source, stop } = createRoot(stop => ({
+      source: createDeferred(() => (waiting() ? new Promise<number>(() => {}) : 1)),
+      stop
+    }));
+    expect(source()).toBe(1);
+    setWaiting(true);
+    flush();
+    const { tip, release } = createRoot(release => {
+      let tip = source;
+      for (let i = 0; i < 65536; i++) {
+        const previous = tip;
+        tip = createMemo(() => previous());
+      }
+      return { tip, release };
+    });
+    try {
+      expect(tip()).toBe(1);
+      expect(isPending(source)).toBe(true);
+      expect(isPending(tip)).toBe(true);
+      const controller = new AbortController();
+      const answer = until(tip, { signal: controller.signal }).catch(error => error);
+      await tick();
+      controller.abort("still waiting");
+      expect(await answer).toBe("still waiting");
+    } finally {
+      release();
+      stop();
+    }
+  });
+
   it("panels: the write commits now, each panel lags to its own landing, isPending per panel", async () => {
     const [period, setPeriod] = createSignal(1);
     const fast = gated();

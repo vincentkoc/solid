@@ -30,11 +30,9 @@ import {
   CONFIG_HELD,
   CONFIG_LAGS,
   CONFIG_REDERIVE,
-  CONFIG_SLOT_NODE,
   NOT_PENDING,
   REACTIVE_DISPOSED,
   REACTIVE_REASK,
-  REACTIVE_RECOMPUTING_DEPS,
   STATUS_UNINITIALIZED
 } from "./core/constants.js";
 import { isNotReadyError } from "./core/error.js";
@@ -42,28 +40,15 @@ import { handleAsync, isThenable } from "./core/async.js";
 import { cleanup, computed, getOwner } from "./core/index.js";
 import { GlobalQueue, holdNode, schedule, txOf } from "./core/scheduler.js";
 import type { Computed } from "./core/types.js";
-import { mark, repoll, unmark } from "./affects-marks.js";
+import { findSource, mark, repoll, unmark, type Marked } from "./affects-marks.js";
 import { accessor, type MemoOptions, type SourceAccessor } from "./signals.js";
 
 /** Deferred nodes with a flight up. */
 const lagging = new Set<Computed<any>>();
 
-/** The deferred node with a flight up that `c`'s value derives from, if
- * any: `c` itself, or one reached through its current dependencies. */
-function lagOf(c: Computed<any>, seen: Set<Computed<any>>): Computed<any> | undefined {
-  if (lagging.has(c)) return c;
-  if (seen.has(c)) return;
-  seen.add(c);
-  if (c._config & CONFIG_SLOT_NODE) return lagOf((c as any)._host?._fam?.node ?? c, seen);
-  const tail = c._flags & REACTIVE_RECOMPUTING_DEPS ? c._depsTail : undefined;
-  if (tail !== null)
-    for (let d = c._deps ?? null; d !== null; d = d._nextDep) {
-      const l = lagOf(d._dep as Computed<any>, seen);
-      if (l) return l;
-      if (d === tail) break;
-    }
-}
-GlobalQueue._lagging = c => (lagging.size !== 0 ? lagOf(c, new Set()) : undefined);
+const hasFlight = (node: Marked) => lagging.has(node as Computed<any>);
+GlobalQueue._lagging = c =>
+  lagging.size !== 0 ? (findSource(c, hasFlight) as Computed<any> | undefined) : undefined;
 
 /**
  * Creates an async memo that may lag, but never leads. Before its first
