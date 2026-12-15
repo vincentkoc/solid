@@ -968,6 +968,37 @@ describe("Server owner tree", () => {
     expect(cleanups).toEqual(["next child", "next root"]);
   });
 
+  test.each([false, true])(
+    "a disposed initializer cannot resume in another root (detached disposal: %s)",
+    detached => {
+      const cleanups: string[] = [];
+      createRoot(dispose => {
+        const original = getOwner()!;
+        if (detached) runWithOwner(null, dispose);
+        else dispose();
+        const [foreign, stopForeign] = runWithOwner(null, () =>
+          createRoot(stop => {
+            onCleanup(() => {
+              cleanups.push("foreign");
+            });
+            return [getOwner(), stop] as const;
+          })
+        );
+        try {
+          expect(getOwner()).toBe(original);
+          expect(original).not.toBe(foreign);
+          expect(isDisposed(original)).toBe(true);
+          onCleanup(() => {
+            cleanups.push("late");
+          });
+        } finally {
+          stopForeign();
+        }
+      });
+      expect(cleanups).toEqual(["foreign"]);
+    }
+  );
+
   test("disposing a parent does not dispose an owner recycled into another root", () => {
     let disposeParent!: () => void;
     let disposeChild!: () => void;
