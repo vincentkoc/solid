@@ -136,7 +136,8 @@ function wrapDraft(
       mutate(() => {
         inner[prop] = value;
       }),
-    deleteProperty: (_, prop) =>
+    deleteProperty: (target, prop) =>
+      (prop !== "length" || !Array.isArray(target)) &&
       mutate(() => {
         delete inner[prop];
       }),

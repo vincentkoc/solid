@@ -1373,9 +1373,11 @@ const BASE: ProxyHandler<any> = {
   },
   deleteProperty(_, key) {
     const t: Target = _[$S];
-    if (inDraft(t)) write(t, key, ABSENT);
-    else if (__DEV__) warnOutside(t, key, "deleteProperty");
-    return true;
+    const removable = !t.r || key !== "length";
+    if (inDraft(t)) {
+      if (removable) write(t, key, ABSENT);
+    } else if (__DEV__) warnOutside(t, key, "deleteProperty");
+    return removable;
   },
   getPrototypeOf: _ => protoNow(_[$S]),
   setPrototypeOf: () => false
