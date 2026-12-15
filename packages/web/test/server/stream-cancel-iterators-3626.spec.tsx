@@ -4,7 +4,8 @@
 import { describe, expect, test } from "vitest";
 import { Loading, renderToStream, type ServerErrorContext } from "@solidjs/web";
 import { createHydrationSerializer } from "@solidjs/web/serialization";
-import { NotReadyError, createMemo, createProjection } from "solid-js";
+import { NotReadyError, createMemo, createProjection, onCleanup } from "solid-js";
+import { sharedConfig } from "solid-js/internal";
 
 const TICK = 10;
 
@@ -89,6 +90,50 @@ async function readToEnd(code: () => any) {
 }
 
 describe("renderToStream closes serialized async iterators once the response is abandoned (#3626)", () => {
+  test.each(["cleanup", "after cancel"])(
+    "leaves streams supplied during %s unlocked",
+    async when => {
+      let pulls = 0;
+      let cleaned = false;
+      let serialize!: (id: string, value: unknown) => void;
+      const source = new ReadableStream(
+        {
+          pull: () => {
+            pulls++;
+          }
+        },
+        { highWaterMark: 0 }
+      );
+      const lateWrite = () => {
+        serialize("late:stream", source);
+        serialize("late:promise", Promise.reject(new Error("late rejection")));
+      };
+      const Pending = () => {
+        const wait = createMemo(() => new Promise<string>(() => {}));
+        return <b>{wait()}</b>;
+      };
+      const reader = renderToStream(() => {
+        serialize = (sharedConfig.context as any).serialize;
+        onCleanup(() => {
+          cleaned = true;
+          if (when === "cleanup") lateWrite();
+        });
+        return (
+          <Loading fallback="waiting">
+            <Pending />
+          </Loading>
+        );
+      }).readable.getReader();
+      await reader.read();
+      await reader.cancel();
+      expect(cleaned).toBe(true);
+      if (when === "after cancel") lateWrite();
+      await Promise.resolve();
+      expect(source.locked).toBe(false);
+      expect(pulls).toBe(0);
+    }
+  );
+
   test("an iterable memo", async () => {
     const { counts, tokens } = makeSource();
     const Stream = () => {
