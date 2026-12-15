@@ -165,6 +165,24 @@ describe("expectNoSilentHolds", () => {
     });
   });
 
+  it("retains every silent hold when a capture exceeds the argument limit", async () => {
+    const artifact = await capturePageTurn(false);
+    const holds = artifact.attribution!.holds;
+    const short = { ...holds[0], holdMs: 1 };
+    holds.length = 131_072;
+    holds.fill(short);
+    holds[holds.length - 1] = { ...short, holdMs: 42 };
+    let error: unknown;
+    try {
+      expectNoSilentHolds(artifact);
+    } catch (e) {
+      error = e;
+    }
+    expect(error).toBeInstanceOf(DiagnosticsAssertionError);
+    expect((error as DiagnosticsAssertionError).message).toContain("131072 (worst 42ms)");
+    expect((error as DiagnosticsAssertionError).evidence).toHaveLength(holds.length);
+  });
+
   it("passes once an affordance answers the hold", async () => {
     const artifact = await capturePageTurn(true);
     expect(artifact.attribution!.holds[0].acknowledgements).toMatchObject([

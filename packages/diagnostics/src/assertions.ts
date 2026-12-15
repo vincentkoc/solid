@@ -217,7 +217,7 @@ export function expectNoSilentHolds(
   const maxMs = options.maxSilentMs ?? 0;
   const silent = holds.filter(hold => isSilent(hold) && hold.holdMs > maxMs);
   if (silent.length > 0) {
-    const worst = Math.max(...silent.map(hold => hold.holdMs));
+    const worst = silent.reduce((max, hold) => Math.max(max, hold.holdMs), -Infinity);
     throw new DiagnosticsAssertionError(
       `Expected no silent holds${maxMs > 0 ? ` over ${maxMs}ms` : ""} but attribution recorded ` +
         `${silent.length} (worst ${worst.toFixed(0)}ms) — a held write the screen never ` +
