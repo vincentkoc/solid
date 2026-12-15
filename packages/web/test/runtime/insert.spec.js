@@ -506,6 +506,64 @@ describe("r.render error handling", () => {
     expect(cleanup).toHaveBeenCalledTimes(1);
   });
 
+  it("does not tear down a later mount when an old disposer runs again", () => {
+    const container = document.createElement("div");
+    const first = r.render(() => "first", container);
+    first();
+    const button = document.createElement("button");
+    const second = r.render(() => button, container);
+    try {
+      first();
+      expect(container.firstChild).toBe(button);
+      expect(r.getDelegatedRoot(button)).toBe(container);
+    } finally {
+      second();
+    }
+  });
+
+  it("releases the delegated root and mount when owner cleanup throws", () => {
+    const container = document.createElement("div");
+    const error = new Error("owner cleanup");
+    const dispose = r.render(() => {
+      onCleanup(() => {
+        throw error;
+      });
+      return document.createElement("b");
+    }, container);
+
+    expect(dispose).toThrow(error);
+    expect(container.firstChild).toBeNull();
+    expect(r.getDelegatedRoot(container)).toBeUndefined();
+    expect(dispose).not.toThrow();
+  });
+
+  it.each([undefined, new Error("owner")])(
+    "keeps an owner failure if host cleanup throws",
+    error => {
+      const container = document.createElement("div");
+      const dispose = r.render(() => {
+        onCleanup(() => {
+          throw error;
+        });
+        return document.createElement("b");
+      }, container);
+      const clear = vi.fn(() => {
+        throw new Error("host");
+      });
+      Object.defineProperty(container, "textContent", { set: clear });
+      let thrown = false;
+      try {
+        dispose();
+      } catch (caught) {
+        thrown = true;
+        expect(caught).toBe(error);
+      }
+      expect(thrown).toBe(true);
+      expect(dispose).not.toThrow();
+      expect(clear).toHaveBeenCalledTimes(1);
+    }
+  );
+
   it("unregisters the delegated root when init throws", () => {
     const container = document.createElement("div");
     expect(() =>
@@ -514,6 +572,21 @@ describe("r.render error handling", () => {
       }, container)
     ).toThrow("boom");
     expect(r.getDelegatedRoot(container)).toBeUndefined();
+  });
+
+  it("unregisters a failed mount when its owner cleanup also throws", () => {
+    const container = document.createElement("div");
+    container.textContent = "fallback";
+    expect(() =>
+      r.render(() => {
+        onCleanup(() => {
+          throw new Error("owner cleanup");
+        });
+        throw new Error("init");
+      }, container)
+    ).toThrow("owner cleanup");
+    expect(r.getDelegatedRoot(container)).toBeUndefined();
+    expect(container.textContent).toBe("fallback");
   });
 
   it("does not wipe pre-existing element content on failed init", () => {

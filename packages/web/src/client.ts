@@ -251,6 +251,9 @@ const $$EVENT_TUPLE = Symbol();
 const hasOwn = Object.prototype.hasOwnProperty;
 const INNER_OWNED = {};
 const delegatedEvents = new Set();
+class DelegatedOwners extends Map {
+  handlers = new Map();
+}
 const delegatedContainers = new Map();
 
 function voidFn() {}
@@ -421,7 +424,23 @@ export function render(code, element, init, options = {}) {
   if ("_SOLID_DEV_") resetErrorHalt();
   if ("_SOLID_DEV_") enforceLoadingBoundary(true);
   let disposer;
-  registerDelegatedRoot(element);
+  function unmount(clear) {
+    const dispose = disposer;
+    disposer = undefined;
+    let failure;
+    try {
+      dispose?.();
+    } catch (error) {
+      failure = { error };
+    }
+    try {
+      unregisterDelegatedContainer(element);
+      if (clear) element.textContent = "";
+    } finally {
+      if (failure) throw failure.error;
+    }
+  }
+  registerDelegatedContainer(element);
   try {
     root(
       dispose => {
@@ -446,16 +465,13 @@ export function render(code, element, init, options = {}) {
     );
     flush();
   } catch (err) {
-    if (disposer) disposer();
-    unregisterDelegatedRoot(element);
+    unmount(false);
     throw err;
   } finally {
     if ("_SOLID_DEV_") enforceLoadingBoundary(false);
   }
   return () => {
-    disposer();
-    unregisterDelegatedRoot(element);
-    element.textContent = "";
+    if (disposer) unmount(true);
   };
 }
 
@@ -557,7 +573,7 @@ export function registerDelegatedRoot(root: MountableElement): void;
 
 export function registerDelegatedRoot(root) {
   // A root is a container that owns itself: `getDelegatedRoot` reads that
-  // off `owners` (which already counts the registrations), so a mount pays
+  // from the owner map (which already counts the registrations), so a mount pays
   // for no second counter.
   registerDelegatedContainer(root, root);
 } /** Event-delegation plumbing (Portal/custom-root wiring). Integration plumbing. @internal */
@@ -574,15 +590,8 @@ export function registerDelegatedContainer(
 export function registerDelegatedContainer(container, owner = container) {
   if (!container || !owner) return;
   let state = delegatedContainers.get(container);
-  if (!state)
-    delegatedContainers.set(
-      container,
-      (state = {
-        owners: new Map(),
-        handlers: new Map()
-      })
-    );
-  state.owners.set(owner, (state.owners.get(owner) || 0) + 1);
+  if (!state) delegatedContainers.set(container, (state = new DelegatedOwners()));
+  state.set(owner, (state.get(owner) || 0) + 1);
   delegatedEvents.forEach(name => attachDelegatedEvent(name, container, state));
 } /** Event-delegation plumbing (Portal/custom-root wiring). Integration plumbing. @internal */
 export function unregisterDelegatedContainer(
@@ -593,10 +602,10 @@ export function unregisterDelegatedContainer(
 export function unregisterDelegatedContainer(container, owner = container) {
   const state = delegatedContainers.get(container);
   if (!state) return;
-  const count = state.owners.get(owner);
-  if (count > 1) state.owners.set(owner, count - 1);
-  else state.owners.delete(owner);
-  if (state.owners.size) return;
+  const count = state.get(owner);
+  if (count > 1) state.set(owner, count - 1);
+  else state.delete(owner);
+  if (state.size) return;
   state.handlers.forEach((handler, name) => {
     container.removeEventListener(name, resetDelegatedEvent, true);
     container.removeEventListener(name, handler);
@@ -699,7 +708,7 @@ export function getDelegatedRoot(node: MountableElement): MountableElement | und
 
 export function getDelegatedRoot(node) {
   while (node) {
-    if (delegatedContainers.get(node)?.owners.has(node)) return node;
+    if (delegatedContainers.get(node)?.has(node)) return node;
     node = parentOf(node);
   }
 }
@@ -715,7 +724,7 @@ const parentOf = node => node._$host || node.parentNode || shadowHost(node);
 function findOwner(node, state) {
   let distance = 0;
   while (node) {
-    if (state.owners.has(node)) return { owner: node, distance };
+    if (state.has(node)) return { owner: node, distance };
     distance++;
     node = parentOf(node);
   }
@@ -3168,9 +3177,7 @@ function eventHandler(e, container, state) {
   // Every dispatch carries its container's state (`attachDelegatedEvent`,
   // hydration's replay), so a dispatch always has an owner — or stops here.
   const owner =
-    state.owners.size === 1 && state.owners.has(container)
-      ? container
-      : findOwner(e.target, state)?.owner;
+    state.size === 1 && state.has(container) ? container : findOwner(e.target, state)?.owner;
   if (!owner) return;
   // Same owner as the walk that already completed: nothing remains. This is a
   // portal container sharing its app root's ownership (registerDelegatedContainer
