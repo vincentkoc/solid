@@ -1659,25 +1659,15 @@ export function installHydrationRuntime() {
       // A swap can take a middle node of the region, past a live head (#4807).
       if (Array.isArray(current) ? current.every(n => !n || n.isConnected) : current.isConnected)
         return current;
-      let nodes;
-      if (marker) {
-        nodes = [];
-        let node = marker.previousSibling,
-          depth = 0;
-        while (node) {
-          if (node.nodeType === 8) {
-            const v = node.nodeValue;
-            if (v === "/") depth++;
-            else if (v === "$") {
-              if (depth === 0) break;
-              depth--;
-            }
-          }
-          nodes.unshift(node);
-          node = node.previousSibling;
-        }
-      } else return collectClaimNodes(parent.childNodes, true);
-      return collectClaimNodes(nodes);
+      if (!marker) return collectClaimNodes(parent.childNodes, true);
+      const nodes = [];
+      for (let node = marker.previousSibling, depth = 0; node; node = node.previousSibling) {
+        const value = node.nodeType === 8 && node.nodeValue;
+        if (value === "/") depth++;
+        else if (value === "$" && depth-- === 0) break;
+        nodes.push(node);
+      }
+      return collectClaimNodes(nodes.reverse());
     },
     // eventHandler(): replayed server events are deduped against the live
     // event queue during hydration.
@@ -3341,9 +3331,13 @@ function insertExpression(parent, value, current, marker) {
   if (hydrationRt !== null && sharedConfig.hydrating && value && value.length !== 0) {
     const tracked = [].concat(current ?? []);
     const items = [].concat(value);
+    let matched = 0;
     if (
-      items.every(n => (n === tracked[0] && tracked.shift(), n?.parentNode === parent)) &&
-      !tracked.length
+      items.every(n => {
+        if (matched < tracked.length && n === tracked[matched]) matched++;
+        return n?.parentNode === parent;
+      }) &&
+      matched === tracked.length
     )
       return value;
   }
