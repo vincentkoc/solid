@@ -116,6 +116,13 @@ function wrapDraft(
     if (afterWrite) afterWrite();
     return true;
   };
+  const reflect = (op: () => boolean) => {
+    let accepted = true;
+    mutate(() => {
+      accepted = op();
+    });
+    return accepted;
+  };
   const read = <T>(op: () => T): T => {
     setWriteOverride(true);
     try {
@@ -136,10 +143,9 @@ function wrapDraft(
       mutate(() => {
         inner[prop] = value;
       }),
-    deleteProperty: (_, prop) =>
-      mutate(() => {
-        delete inner[prop];
-      }),
+    deleteProperty: (target, prop) =>
+      (prop !== "length" || !Array.isArray(target)) &&
+      reflect(() => Reflect.deleteProperty(inner, prop)),
     ownKeys: () => read(() => Reflect.ownKeys(inner)),
     getPrototypeOf: () => protoOf(inner),
     getOwnPropertyDescriptor(target, prop) {
@@ -150,13 +156,7 @@ function wrapDraft(
       }
       return d;
     },
-    defineProperty(_, prop, desc) {
-      let accepted = true;
-      mutate(() => {
-        accepted = Reflect.defineProperty(inner, prop, desc);
-      });
-      return accepted;
-    }
+    defineProperty: (_, prop, desc) => reflect(() => Reflect.defineProperty(inner, prop, desc))
   };
   return new Proxy(Array.isArray(inner) ? [] : {}, traps);
 }

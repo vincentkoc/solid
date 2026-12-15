@@ -220,3 +220,34 @@ it("forwards a rejected length descriptor through a projection draft", () => {
   expect(Array.from(view)).toEqual([10, 20, 30]);
   expect(accepted).toBe(false);
 });
+
+it.each([false, true])("rejects length deletion without staging it (chained=%s)", chained => {
+  const { view, setView, dispose } = mount(chained);
+  try {
+    const keys = Object.keys(view);
+    setView(draft => {
+      expect(Reflect.deleteProperty(draft, "length")).toBe(false);
+      expect(() => delete (draft as any).length).toThrow(TypeError);
+      expect(draft.length).toBe(3);
+      expect(Reflect.ownKeys(draft)).toContain("length");
+    });
+    flush();
+    expect(view.length).toBe(3);
+    expect(Object.keys(view)).toEqual(keys);
+    expect(Reflect.ownKeys(view)).toContain("length");
+  } finally {
+    dispose();
+  }
+});
+
+it("forwards a rejected length deletion through a projection draft", () => {
+  let accepted: boolean | undefined;
+  const view = createProjection(
+    draft => {
+      accepted = Reflect.deleteProperty(draft, "length");
+    },
+    [10, 20, 30]
+  );
+  expect(Array.from(view)).toEqual([10, 20, 30]);
+  expect(accepted).toBe(false);
+});
