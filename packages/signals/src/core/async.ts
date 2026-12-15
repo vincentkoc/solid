@@ -216,10 +216,13 @@ export function stageError(el: Computed<any>, error: any, inPass?: boolean): boo
 /** A derivation of a staged error carries it with the same frame, marked
  * rather than re-run, so the frame its content owns is kept (D-41). */
 function stageMark(node: Computed<any>, el: Computed<any>): void {
+  if (!(freshHook || holdWorkHook) || !(el._config & CONFIG_STAGED_ERROR)) return;
+  if (node._config & CONFIG_REDERIVE) {
+    if (freshHook && node._pendingValue !== NOT_PENDING) enqueueSub(node);
+    return;
+  }
   if (
-    (freshHook || holdWorkHook) &&
-    el._config & CONFIG_STAGED_ERROR &&
-    !(node._config & (CONFIG_REDERIVE | CONFIG_STAGED_ERROR)) &&
+    !(node._config & CONFIG_STAGED_ERROR) &&
     !(node as any)._type &&
     // A boundary keeps its output until reveal, but a staged content value can be superseded (D-41).
     (!(node._config & CONFIG_FRAME) || node._pendingValue !== NOT_PENDING)

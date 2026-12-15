@@ -417,7 +417,10 @@ function caughtBelow(b: Boundary, r: Computed<any>, s: Computed<any>): boolean {
  * size, not its paths. */
 function reads(n: Computed<any>, s: Computed<any>, seen?: Set<any>): any {
   for (let l = n._deps, h; l; l = l._nextDep)
-    if ((h = l._dep) === s || ((seen ||= new Set()).size < seen.add(h).size && reads(h, s, seen)))
+    if (
+      (!(s._config & CONFIG_STAGED_ERROR) || l._gen === n._depGen) &&
+      ((h = l._dep) === s || ((seen ||= new Set()).size < seen.add(h).size && reads(h, s, seen)))
+    )
       return 1;
 }
 
@@ -441,9 +444,9 @@ export function prune(b: Boundary, pass?: boolean | 0): number {
       // commit (D-41, #4364). Nor a verdict reader queued to re-derive: its pass,
       // not its source's settling, is its answer (F-9, #4568).
       if (
-        ((r._statusFlags & k || (s._statusFlags & k && reads(r, s))) &&
-          !(mask & STATUS_ERROR && caughtBelow(b, r, s))) ||
-        (mask & STATUS_ERROR && s._config & CONFIG_STAGED_ERROR) ||
+        (r._statusFlags & k && !(mask & STATUS_ERROR && caughtBelow(b, r, s))) ||
+        ((s._statusFlags & k || (mask & STATUS_ERROR && s._config & CONFIG_STAGED_ERROR)) &&
+          (s === r || reads(r, s))) ||
         (r._config & CONFIG_VERDICT && r._flags & REACTIVE_IN_HEAP)
       ) {
         if (pass === 0) break;
