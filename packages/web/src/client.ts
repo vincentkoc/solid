@@ -450,9 +450,11 @@ export function render(code, element, init, options = {}) {
     if ("_SOLID_DEV_") enforceLoadingBoundary(false);
   }
   return () => {
+    if (!disposer) return;
     disposer();
     unregisterDelegatedRoot(element);
     element.textContent = "";
+    disposer = undefined;
   };
 }
 

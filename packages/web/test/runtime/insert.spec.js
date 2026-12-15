@@ -573,6 +573,48 @@ describe("r.render error handling", () => {
     expect(cleanup).toHaveBeenCalledTimes(1);
   });
 
+  it("does not tear down a later mount when an old disposer runs again", () => {
+    const container = document.createElement("div");
+    const first = r.render(() => "first", container);
+    first();
+    const button = document.createElement("button");
+    const second = r.render(() => button, container);
+    try {
+      first();
+      expect(container.firstChild).toBe(button);
+      expect(r.getDelegatedRoot(button)).toBe(container);
+    } finally {
+      second();
+    }
+  });
+
+  it("retries teardown when listener removal throws before unmount completes", () => {
+    const container = document.createElement("div");
+    r.delegateEvents(["render-retry"]);
+    const button = document.createElement("button");
+    const dispose = r.render(() => button, container);
+    const failure = new Error("remove listener");
+    const remove = vi.spyOn(container, "removeEventListener").mockImplementationOnce(() => {
+      throw failure;
+    });
+    try {
+      expect(dispose).toThrow(failure);
+      expect(container.firstChild).toBe(button);
+      dispose();
+      expect(container.firstChild).toBeNull();
+      const add = vi.spyOn(container, "addEventListener");
+      try {
+        r.delegateEvents(["render-retry-after-unmount"]);
+        expect(add).not.toHaveBeenCalled();
+      } finally {
+        add.mockRestore();
+      }
+    } finally {
+      remove.mockRestore();
+      dispose();
+    }
+  });
+
   it("unregisters the delegated root when init throws", () => {
     const container = document.createElement("div");
     expect(() =>
