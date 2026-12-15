@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { findSource } from "../src/affects-marks.js";
+import { computed, read, setSignal, signal } from "../src/core/core.js";
 import {
   action,
   createDeferred,
@@ -34,6 +36,76 @@ function gated() {
 }
 
 describe("createDeferred (D-40)", () => {
+  it.each([true, false])(
+    "resumes the source probe at the live sibling (initially present: %s)",
+    initial => {
+      const gate = signal(initial);
+      const sibling = signal(7);
+      const { tip, stop } = createRoot(stop => ({
+        tip: computed(() => (read(gate) ? read(sibling) : 0)),
+        stop
+      }));
+      try {
+        const source = findSource(tip, node => {
+          if (node === gate) {
+            setSignal(gate, !initial);
+            flush();
+            expect(read(tip)).toBe(initial ? 0 : 7);
+          }
+          return node === sibling;
+        });
+        expect(source).toBe(initial ? undefined : sibling);
+      } finally {
+        stop();
+      }
+    }
+  );
+
+  it("skips error status when probing for a flight", () => {
+    const source = signal(1);
+    let reads = 0;
+    Object.defineProperty(source, "_statusFlags", {
+      get() {
+        reads++;
+        return 0;
+      }
+    });
+    expect(findSource(source, () => false)).toBeUndefined();
+    expect(reads).toBe(0);
+  });
+
+  it("reports a pending deferred source through a deep memo chain", async () => {
+    const [waiting, setWaiting] = createSignal(false);
+    const { source, stop } = createRoot(stop => ({
+      source: createDeferred(() => (waiting() ? new Promise<number>(() => {}) : 1)),
+      stop
+    }));
+    expect(source()).toBe(1);
+    setWaiting(true);
+    flush();
+    const { tip, release } = createRoot(release => {
+      let tip = source;
+      for (let i = 0; i < 65536; i++) {
+        const previous = tip;
+        tip = createMemo(() => previous());
+      }
+      return { tip, release };
+    });
+    try {
+      expect(tip()).toBe(1);
+      expect(isPending(source)).toBe(true);
+      expect(isPending(tip)).toBe(true);
+      const controller = new AbortController();
+      const answer = until(tip, { signal: controller.signal }).catch(error => error);
+      await tick();
+      controller.abort("still waiting");
+      expect(await answer).toBe("still waiting");
+    } finally {
+      release();
+      stop();
+    }
+  });
+
   it("panels: the write commits now, each panel lags to its own landing, isPending per panel", async () => {
     const [period, setPeriod] = createSignal(1);
     const fast = gated();

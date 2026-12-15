@@ -22,7 +22,7 @@ import {
 import { ext } from "./core/core.js";
 import { enqueueSub } from "./core/heap.js";
 import { GlobalQueue } from "./core/scheduler.js";
-import type { Computed, Signal } from "./core/types.js";
+import type { Computed, Link, Signal } from "./core/types.js";
 
 export type Marked = Signal<any> | Computed<any>;
 
@@ -59,30 +59,54 @@ export function repoll(
   }
 }
 
-/** A node is covered by a live mark iff it carries one, or derives — through
- * its current dependencies — from one that does. A store slot derives from
- * its family's derive (a derived store's leaves are not the derive's
- * dependents, store/projection.ts), so coverage hops there. A real error
- * outranks an inherited mark (D-23): coverage does not flow through an
- * errored node (a direct mark on one still reads pending). Mid-recompute,
- * only the validated prefix of the dependency list is this pass's. */
-function marked(el: Marked, seen: Set<Marked>): boolean {
-  if (el._x !== null && el._x._marks !== 0) return true;
-  const c = el as Computed<any>;
-  if (c._statusFlags & STATUS_ERROR || seen.has(el)) return false;
-  seen.add(el);
-  if (c._config & CONFIG_SLOT_NODE) {
-    const derive: Marked | null | undefined = (c as any)._host?._fam?.node;
-    return derive != null && marked(derive, seen);
-  }
-  const tail = c._flags & REACTIVE_RECOMPUTING_DEPS ? c._depsTail : undefined;
-  if (tail !== null)
-    for (let d = c._deps ?? null; d !== null; d = d._nextDep) {
-      if (marked(d._dep, seen)) return true;
-      if (d === tail) break;
-    }
-  return false;
+interface SourceCursor {
+  link: Link;
+  tail: Link | null | undefined;
+  parent: SourceCursor | undefined;
 }
+
+export function findSource(
+  node: Marked,
+  matches: (node: Marked) => boolean,
+  stopFlags = 0
+): Marked | undefined {
+  const seen = new Set<Marked>();
+  let cursor: SourceCursor | undefined;
+  for (;;) {
+    if (matches(node)) return node;
+    const c = node as Computed<any>;
+    if ((!stopFlags || !(c._statusFlags & stopFlags)) && !seen.has(node)) {
+      seen.add(node);
+      if (c._config & CONFIG_SLOT_NODE) {
+        const derive: Marked | undefined = (c as any)._host?._fam?.node;
+        if (derive) {
+          node = derive;
+          continue;
+        }
+      } else {
+        const tail = c._flags & REACTIVE_RECOMPUTING_DEPS ? c._depsTail : undefined;
+        const link = tail === null ? null : c._deps;
+        if (link) {
+          cursor = { link, tail, parent: cursor };
+          node = link._dep;
+          continue;
+        }
+      }
+    }
+    for (;;) {
+      if (!cursor) return;
+      const next: Link | null = cursor.link === cursor.tail ? null : cursor.link._nextDep;
+      if (next) {
+        cursor.link = next;
+        node = next._dep;
+        break;
+      }
+      cursor = cursor.parent;
+    }
+  }
+}
+
+const hasMark = (node: Marked) => node._x !== null && node._x._marks !== 0;
 
 /** One mark on `node`. The declarer repolls once its bookkeeping is done. */
 export function mark(node: Marked): void {
@@ -99,5 +123,12 @@ export function unmark(node: Marked, readers?: number): boolean {
   return true;
 }
 
-GlobalQueue._marked = el => active !== 0 && marked(el, new Set());
+/** A node is covered by a live mark iff it carries one, or derives — through
+ * its current dependencies — from one that does. A store slot derives from
+ * its family's derive (a derived store's leaves are not the derive's
+ * dependents, store/projection.ts), so coverage hops there. A real error
+ * outranks an inherited mark (D-23): coverage does not flow through an
+ * errored node (a direct mark on one still reads pending). Mid-recompute,
+ * only the validated prefix of the dependency list is this pass's. */
+GlobalQueue._marked = el => active !== 0 && findSource(el, hasMark, STATUS_ERROR) !== undefined;
 GlobalQueue._mark = mark;
