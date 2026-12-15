@@ -88,7 +88,6 @@ import {
 import { NotReadyError, isNotReadyError } from "./error.js";
 import {
   canAutoRelease,
-  clearDeps,
   deferReleases,
   deferredReleases,
   dormantNodes,
@@ -688,7 +687,10 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
   // A node that died during its own pass is void: unlink the reads made after
   // `dispose()`, retire its flight, and publish nothing (#3024, #3621).
   if (el._flags & REACTIVE_DISPOSED) {
-    clearDeps(el);
+    if (el._deps) {
+      el._depsTail = null;
+      trimStaleDeps(el);
+    }
     clearInFlight(el);
     if (__OBSERVE__ && attrHooks !== null)
       attrHooks.recomputeEnd(el, create, false, "plain", false);

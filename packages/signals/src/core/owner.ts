@@ -32,7 +32,7 @@ import {
   unregisterRoot
 } from "./dev.js";
 import { clearInFlight } from "./async.js";
-import { clearDeps, unobserved } from "./graph.js";
+import { nextRelease } from "./graph.js";
 import { deleteFromHeap } from "./heap.js";
 import { globalQueue, pendingNodes, schedule } from "./scheduler.js";
 import type { Computed, Disposable, NodeExtension, Owner, Root } from "./types.js";
@@ -101,21 +101,32 @@ export function rethrowCleanupError(drop?: boolean): void {
   else if (error) throw error[0];
 }
 
+interface DependencyFrame {
+  _node: Computed<any>;
+  _self: undefined;
+  _outer: Frame | null;
+  _child: null;
+}
+
+type Frame = DisposalFrame | DependencyFrame;
+
 interface DisposalFrame {
   _node: Owner;
   _self: boolean;
   _zombie: boolean | undefined;
   _flags: number;
-  _outer: DisposalFrame | null;
+  _outer: Frame | null;
   _child: Computed<unknown> | null;
 }
 
 function disposalFrame(
   node: Owner,
-  self: boolean,
-  zombie: boolean | undefined,
-  outer: DisposalFrame | null
-): DisposalFrame | null {
+  outer: Frame | null,
+  self = true,
+  zombie?: boolean
+): Frame | null {
+  // A cleanup may have relinked a sibling while this detached child was releasing its inputs (#3543).
+  if (outer?._child === node) node._prevSibling = node;
   const flags = (node as Computed<unknown>)._flags;
   if (flags & REACTIVE_DISPOSED) return outer;
   const frame = {
@@ -126,13 +137,32 @@ function disposalFrame(
     _outer: outer,
     _child: null
   };
-  if (self && !zombie && hasParkedFrame(node._x)) return disposalFrame(node, false, true, frame);
+  if (self && !zombie && hasParkedFrame(node._x)) return disposalFrame(node, frame, false, true);
   return frame;
 }
 
+function releaseNode(node: Computed<any>, outer: Frame | null): Frame | null {
+  deleteFromHeap(node);
+  if (!node._deps) return disposalFrame(node, outer);
+  node._depsTail = null;
+  return { _node: node, _self: undefined, _outer: outer, _child: null };
+}
+
+export function unobserved(node: Computed<unknown>): void {
+  drain(releaseNode(node, null));
+}
+
 export function disposeChildren(root: Owner, disposeSelf = false, parked?: boolean): void {
-  let frame = disposalFrame(root, disposeSelf, parked, null);
+  drain(disposalFrame(root, null, disposeSelf, parked));
+}
+
+function drain(frame: Frame | null): void {
   while (frame) {
+    if (frame._self === undefined) {
+      const release = nextRelease(frame._node);
+      frame = release ? releaseNode(release, frame) : disposalFrame(frame._node, frame._outer);
+      continue;
+    }
     const { _node: node, _self: self, _zombie: zombie, _flags: flags } = frame;
     let child = frame._child;
     if (!child) {
@@ -179,15 +209,8 @@ export function disposeChildren(root: Owner, disposeSelf = false, parked?: boole
       // comes back to life (post-unmount runs, leaked cleanups, #2983).
       // deleteFromHeap self-guards on the in-heap flags (and tolerates plain
       // Owners, whose _flags is undefined), so no gate here.
-      deleteFromHeap(child);
-      clearDeps(child);
-      // The chain is detached above so a node a cleanup links mid-drain lands
-      // on the fresh head and survives. Pointing each drained child's prev at
-      // itself routes its later splice onto the detached chain, never the head,
-      // and keeps the dev owner-chain-head invariant honest for those children.
-      child._prevSibling = child;
       frame._child = child;
-      frame = disposalFrame(child, true, false, frame);
+      frame = releaseNode(child, frame);
       continue;
     }
     if (!zombie) node._childCount = 0;

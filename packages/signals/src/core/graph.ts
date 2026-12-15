@@ -7,8 +7,7 @@ import {
   STATUS_PENDING,
   NewSet
 } from "./constants.js";
-import { deleteFromHeap } from "./heap.js";
-import { disposeChildren, runCleanup } from "./owner.js";
+import { runCleanup, unobserved } from "./owner.js";
 import { bumpNotifyEpoch } from "./scheduler.js";
 import type { Computed, Link, Signal } from "./types.js";
 
@@ -71,45 +70,21 @@ export function unlinkSubs(link: Link): Link | null {
   return next;
 }
 
-interface ReleaseParent {
-  _node: Computed<any>;
-  _outer: ReleaseParent | undefined;
-}
-
-export function trimStaleDeps(el: Computed<any>): void {
-  let parent: ReleaseParent | undefined;
+export function nextRelease(node: Computed<any>): Computed<any> | undefined {
   for (;;) {
-    const tail = el._depsTail;
-    const link = tail !== null ? tail._nextDep : el._deps;
-    if (link === null) {
-      if (!parent) return;
-      disposeChildren(el, true);
-      el = parent._node;
-      parent = parent._outer;
-    } else {
-      if (tail !== null) tail._nextDep = link._nextDep;
-      else el._deps = link._nextDep;
-      const release = unlinkSubscriber(link);
-      if (release) {
-        parent = { _node: el, _outer: parent };
-        el = release;
-        deleteFromHeap(el);
-        if (el._deps) el._depsTail = null;
-      }
-    }
+    const tail = node._depsTail;
+    const link = tail !== null ? tail._nextDep : node._deps;
+    if (link === null) return;
+    if (tail !== null) tail._nextDep = link._nextDep;
+    else node._deps = link._nextDep;
+    const release = unlinkSubscriber(link);
+    if (release) return release;
   }
 }
 
-// Shared by unobserved() and the disposeChildren child loop. The truthy guard
-// (not `!== null`) matters: plain Owners in a child chain have no _deps field,
-// and skipping early also avoids adding one (hidden-class churn) via the
-// null-out below. With `_depsTail` cleared, `trimStaleDeps` unlinks the whole
-// list and nulls `_deps`.
-export function clearDeps(el: Computed<unknown>): void {
-  if (el._deps) {
-    el._depsTail = null;
-    trimStaleDeps(el);
-  }
+export function trimStaleDeps(node: Computed<any>): void {
+  let release;
+  while ((release = nextRelease(node))) unobserved(release);
 }
 
 /**
@@ -123,12 +98,6 @@ export function clearDeps(el: Computed<unknown>): void {
  */
 export let deferredReleases: Computed<any>[] | null = null;
 export const deferReleases = (list: Computed<any>[] | null) => (deferredReleases = list);
-
-export function unobserved(el: Computed<unknown>) {
-  deleteFromHeap(el);
-  clearDeps(el);
-  disposeChildren(el, true);
-}
 
 /**
  * Deferred dormancy for never-observed auto-dispose computeds (#3078).

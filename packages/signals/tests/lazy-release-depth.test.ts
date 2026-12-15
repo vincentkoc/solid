@@ -69,3 +69,45 @@ it("finishes releasing each dependency before unlinking its sibling", () => {
   ]);
   stopSource();
 });
+
+it("cleans up interleaved lazy memos and their render effects before the last reader returns", () => {
+  const depth = 16384;
+  const events: number[] = [];
+  let tail = () => 0;
+  const stopSource = createRoot(stop => {
+    for (let i = 0; i < depth; i++) {
+      const read = tail;
+      tail = createMemo(
+        () => {
+          onCleanup(() => void events.push(2 * i));
+          if (i > 0) {
+            createRenderEffect(
+              () => {
+                onCleanup(() => void events.push(2 * i - 1));
+                return read();
+              },
+              () => {}
+            );
+          }
+          return read() + 1;
+        },
+        { lazy: true }
+      );
+      tail();
+    }
+    return stop;
+  });
+  let shown = 0;
+  const stopReader = createRoot(stop => {
+    createRenderEffect(tail, value => {
+      shown = value;
+    });
+    return stop;
+  });
+  flush();
+  expect(shown).toBe(depth);
+  stopReader();
+  expect(events).toEqual(Array.from({ length: 2 * depth - 1 }, (_, i) => i));
+  stopSource();
+  expect(events.length).toBe(2 * depth - 1);
+});

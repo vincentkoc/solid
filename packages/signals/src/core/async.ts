@@ -44,9 +44,9 @@ import {
   watchAsyncTail
 } from "./dev.js";
 import { NotReadyError, isNotReadyError, StatusError } from "./error.js";
-import { trimStaleDeps, unobserved } from "./graph.js";
+import { trimStaleDeps } from "./graph.js";
 import { enqueueSub } from "./heap.js";
-import { cleanup, disposeChildren } from "./owner.js";
+import { cleanup, disposeChildren, unobserved } from "./owner.js";
 import {
   clock,
   flush,
