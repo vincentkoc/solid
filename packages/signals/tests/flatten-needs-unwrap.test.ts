@@ -38,3 +38,15 @@ describe("#3133: flatten needsUnwrap under doNotUnwrap", () => {
     expect(out).toEqual(["a", "b", "c"]);
   });
 });
+
+it("uses the same child rules at the root and in nested arrays", () => {
+  const renderProp = (value: number) => value;
+  for (const value of [null, undefined, false, true, "", 0, "0", renderProp]) {
+    const accessor = () => () => value;
+    const hidden = value == null || value === true || value === false || value === "";
+    expect(flatten(accessor, { skipNonRendered: true })).toBe(hidden ? undefined : value);
+    expect(flatten([[accessor]], { skipNonRendered: true })).toEqual(hidden ? [] : [value]);
+    expect(flatten(accessor, { doNotUnwrap: true })).toBe(accessor);
+    expect(flatten([[accessor]], { doNotUnwrap: true })()).toEqual([value]);
+  }
+});
