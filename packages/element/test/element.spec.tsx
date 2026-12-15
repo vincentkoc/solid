@@ -36,6 +36,52 @@ describe("solid-element", () => {
     expect(element.shadowRoot!.textContent).toBe("2");
   });
 
+  test("retains a Promise-valued element property across remount and settlement", async () => {
+    const tag = nextTag("promise-prop");
+    type Props = { payload: Promise<string> | null };
+    let read!: () => Props["payload"];
+    customElement<Props>(tag, { payload: null }, props => {
+      read = () => props.payload;
+      return <span />;
+    });
+    const el = document.createElement(tag) as HTMLElement & Props;
+    document.body.append(el);
+    let resolve!: (value: string) => void;
+    const payload = new Promise<string>(done => {
+      resolve = done;
+    });
+    el.payload = payload;
+    flush();
+    expect(read()).toBe(payload);
+    el.remove();
+    await Promise.resolve();
+    document.body.append(el);
+    expect(read()).toBe(el.payload);
+    resolve("done");
+    await payload;
+    flush();
+    expect(read()).toBe(payload);
+  });
+
+  test("mounting does not subscribe to an async iterable property", () => {
+    type Props = { source: AsyncIterable<number> | null };
+    const tag = nextTag("iterable-prop");
+    let read!: () => Props["source"];
+    customElement<Props>(tag, { source: null }, props => {
+      read = () => props.source;
+      return <span />;
+    });
+    const iterate = vi.fn(async function* () {
+      yield 1;
+    });
+    const source = { [Symbol.asyncIterator]: iterate };
+    const el = document.createElement(tag) as HTMLElement & Props;
+    el.source = source;
+    document.body.append(el);
+    expect(read()).toBe(source);
+    expect(iterate).not.toHaveBeenCalled();
+  });
+
   test("declared props are enumerable, so they can be forwarded (#5058)", () => {
     const tag = nextTag("enumerable-props");
     let keys: string[] = [];

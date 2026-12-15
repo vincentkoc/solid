@@ -15,12 +15,15 @@ function createProps<T extends object>(raw: T) {
   const keys = Object.keys(raw) as (keyof T)[];
   const props = {};
   for (let i = 0; i < keys.length; i++) {
-    const [get, set] = createSignal(() => raw[keys[i]]);
-    Object.defineProperty(props, keys[i], {
-      get,
+    const key = keys[i];
+    const [get, set] = createSignal(() => ({ value: raw[key] }), {
+      equals: (a, b) => a.value === b.value
+    });
+    Object.defineProperty(props, key, {
+      get: () => get().value,
       enumerable: true,
-      set(v) {
-        set(() => v);
+      set(value) {
+        set({ value });
       }
     });
   }
