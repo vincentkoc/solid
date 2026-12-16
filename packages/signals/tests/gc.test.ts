@@ -1,7 +1,9 @@
 import { Session } from "node:inspector/promises";
 import {
+  action,
   createEffect,
   createMemo,
+  createOptimisticStore,
   createProjection,
   createRenderEffect,
   createRoot,
@@ -37,6 +39,66 @@ async function collectGarbage() {
     inspector.disconnect();
   }
 }
+
+it.each([
+  [false, false],
+  [false, true],
+  [true, false],
+  [true, true]
+])("releases a replaced store object (shallow: %s, slice: %s)", async (shallow, slice) => {
+  const [list, setList] = createStore<(object | number)[]>([], { shallow });
+  const read = () => (slice ? list.slice()[0] : list[0]);
+  const refs = (() => {
+    const raw = {};
+    setList(draft => {
+      draft[0] = raw;
+    });
+    flush();
+    const wrapped = read() as object;
+    setList(draft => {
+      draft[0] = 7;
+    });
+    expect(read() === wrapped).toBe(true);
+    return [new WeakRef(raw), new WeakRef(wrapped)];
+  })();
+  flush();
+  await collectGarbage();
+  expect(refs.every(ref => ref.deref() === undefined)).toBe(true);
+  expect(read()).toBe(7);
+});
+
+it("releases a reverted optimistic store object", async () => {
+  let finish!: () => void;
+  const gate = new Promise<void>(resolve => {
+    finish = resolve;
+  });
+  const fixture = createRoot(dispose => {
+    const [state, setState] = createOptimisticStore<{ value: number | object }>({ value: 0 });
+    const edit = action(function* (value: object) {
+      setState(draft => {
+        draft.value = value;
+      });
+      yield gate;
+    });
+    return { state, edit, dispose };
+  });
+  const [done, raw, wrapped] = (() => {
+    const value = {};
+    const done = fixture.edit(value);
+    flush();
+    const shown = fixture.state.value;
+    expect(typeof shown).toBe("object");
+    return [done, new WeakRef(value), new WeakRef(shown as object)] as const;
+  })();
+  finish();
+  await done;
+  flush();
+  expect(fixture.state.value).toBe(0);
+  await collectGarbage();
+  expect(raw.deref()).toBeUndefined();
+  expect(wrapped.deref()).toBeUndefined();
+  fixture.dispose();
+});
 
 it("releases an unobserved pending computation disposed while idle", async () => {
   flush();

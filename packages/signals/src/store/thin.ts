@@ -460,8 +460,9 @@ function nodeOf(t: Target, key: PropertyKey, init: any = seed(t, key)): Signal<a
   const n = (t.n ??= Object.create(null) as Record<PropertyKey, Signal<any>>);
   let node = n[key];
   if (node === undefined) {
-    // The store's one-literal slot node (px/pxv wrap cache pre-shaped).
-    node = n[key] = slot(t, init, t.c !== null ? chainEq(t, key) : Object.is, key);
+    node = slot(t, init, t.c !== null ? chainEq(t, key) : Object.is, key);
+    if (t._fam !== null) (node as any).pxv = null;
+    n[key] = node;
     t.q = (t.q || 0) + 1;
     if (!hasOwn.call(t.v, key)) t.x = true;
     if (t._fam !== null) t._fam.live.add(t as any);
@@ -763,6 +764,11 @@ function write(t: Target, key: PropertyKey, v: any, cur: any = write): void {
     );
   if (__OBSERVE__ && attrHooks !== null && userWrite && obsReconciling === 0)
     noteWrite(t, key, prev, v);
+  const cache = node as any;
+  if (cache.pxv !== null) {
+    if (cache.pxv !== undefined) cache.px = new WeakMap().set(cache.pxv, cache.px);
+    cache.pxv = null;
+  }
   // A function value is set as itself, not run as an updater.
   put(t, node, typeof v === "function" ? () => v : v);
   t.w = true;
@@ -1000,6 +1006,21 @@ const polluting = (t: Target, key: PropertyKey): boolean =>
   key === "__proto__" || key === "prototype" || (key === "constructor" && inDraft(t));
 const protoOf = Object.getPrototypeOf;
 const arraySlice = Array.prototype.slice;
+// A pristine plain slot already owns its seed. Keep direct hits until its first write.
+function cachedWrap(node: any, value: object): any {
+  return node.pxv === value ? node.px : node.pxv === null ? node.px?.get(value) : undefined;
+}
+
+function rememberWrap(node: any, value: object, wrapped: any): void {
+  if (node.pxv === null || node._value !== value) {
+    node.pxv = null;
+    node.px = new WeakMap().set(value, wrapped);
+  } else {
+    node.pxv = value;
+    node.px = wrapped;
+  }
+}
+
 /** A whole-list copy (`mapArray`'s `slice(0)`) reads each slot once: the
  * spec's `slice` asks presence (`has`) first, a second read per slot. */
 function thinSlice(this: any, s?: number, e?: number): any[] {
@@ -1020,7 +1041,7 @@ function thinSlice(this: any, s?: number, e?: number): any[] {
           !(__DEV__ && (asyncTailFlights !== 0 || (strictRead && strictReadActive()))))) &&
       !inDraft(t);
   if (__DEV__ && lean && getObserver() === null) checkForeignRead();
-  for (let i = 0, v, node: any; i < n; i++) {
+  for (let i = 0, v, wrapped, node: any; i < n; i++) {
     if (lean && (node = t.n?.[i]) !== undefined) {
       v = tracked ? read(node) : peek(node, t, 1);
       if (v === null || typeof v !== "object") {
@@ -1028,14 +1049,14 @@ function thinSlice(this: any, s?: number, e?: number): any[] {
           c[i] = v;
           continue;
         }
-      } else if (node.pxv === v) {
-        c[i] = node.px;
+      } else if ((wrapped = cachedWrap(node, v)) !== undefined) {
+        c[i] = wrapped;
         continue;
       } else if (!(v instanceof Box)) {
         const p = child(t, v);
         if ((__OBSERVE__ && attrHooks !== null) || signalHook !== null) noteParent(p, t, i);
-        c[i] = node.px = p;
-        node.pxv = v;
+        c[i] = p;
+        rememberWrap(node, v, p);
         continue;
       }
     }
@@ -1180,13 +1201,13 @@ const BASE: ProxyHandler<any> = {
         : polluting(t, key)
           ? undefined
           : Reflect.get(protoOf(t.v) ?? {}, key, receiver);
-    if ((node as any).pxv === v) return reach(t, (node as any).px);
+    const wrapped = cachedWrap(node, v);
+    if (wrapped !== undefined) return reach(t, wrapped);
     if (v instanceof Box) return v.d.get ? v.d.get.call(receiver) : child(t, v.d.value);
     const p = child(t, v);
     if (__DEV__ && p?.[$THIN]?.c) subKeys!.set(p[$THIN], key);
     if ((__OBSERVE__ && attrHooks !== null) || signalHook !== null) noteParent(p, t, key);
-    (node as any).px = p;
-    (node as any).pxv = v;
+    rememberWrap(node, v, p);
     return p;
   },
   has(_, key) {
