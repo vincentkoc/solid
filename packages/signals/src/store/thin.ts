@@ -2034,6 +2034,7 @@ function setProp(copy: any, raw: any, k: PropertyKey, v: any): void {
     d = undefined; // a data write replaced the raw accessor (#3949)
   }
   if (v instanceof Box) v = v.d.value;
+  if (v === raw) v = copy;
   if (d === undefined || (d.enumerable && d.writable)) copy[k] = v;
   else if (typeof k === "symbol" && !d.enumerable) return;
   else Object.defineProperty(copy, k, { ...d, value: v, configurable: true });
@@ -2138,7 +2139,9 @@ function copyOf(t: Target, raw: any, keys: PropertyKey[], seen: Map<object, any>
   if (t.r) copy.length = valueOf(t, "length");
   for (let i = 0; i < n; i++) {
     const k = keys[i];
-    if (!(t.r && k === "length")) copy[k] = raw[k];
+    if (t.r && k === "length") continue;
+    const value = raw[k];
+    copy[k] = value === raw ? copy : value;
   }
   return copy;
 }

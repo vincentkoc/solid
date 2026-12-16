@@ -84,3 +84,37 @@ describe("shared child reachable via two parents", () => {
     expect(snap.self).toBe(snap);
   });
 });
+
+it.each([
+  { first: true, hidden: false },
+  { first: false, hidden: false },
+  { first: true, hidden: true },
+  { first: false, hidden: true }
+])(
+  "a child edit keeps a snapshot's direct self-reference ($first, $hidden)",
+  ({ first, hidden }) => {
+    type Row = { self: Row; child: { value: number } };
+    const raw = {} as Row;
+    const assignSelf = () =>
+      Object.defineProperty(raw, "self", {
+        value: raw,
+        enumerable: !hidden,
+        writable: true,
+        configurable: true
+      });
+    if (first) assignSelf();
+    raw.child = { value: 0 };
+    if (!first) assignSelf();
+    const [store, set] = createStore(raw);
+    expect(snapshot(store)).toBe(raw);
+    set(d => {
+      d.child.value = 1;
+    });
+    flush();
+    const result = snapshot(store);
+    expect(result.self).toBe(result);
+    expect(result.self.child.value).toBe(1);
+    expect(raw.self).toBe(raw);
+    expect(raw.child.value).toBe(0);
+  }
+);
