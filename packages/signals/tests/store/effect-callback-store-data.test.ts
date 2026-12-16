@@ -77,3 +77,84 @@ it("snapshot(store) in the compute tracks nothing: fresh data only when a tracke
   flush();
   expect(got).toEqual([1, 2]);
 });
+
+it.each([false, true])("tracks a getter read by the caller only (written store=%s)", written => {
+  const [live, setLive] = createSignal(1);
+  const [tick, setTick] = createSignal(0);
+  const [store, set] = createStore({
+    flag: false,
+    get reading() {
+      return live();
+    }
+  });
+  if (written) {
+    set(d => {
+      d.flag = true;
+    });
+    flush();
+  }
+  const seen: number[] = [];
+  const end = createRoot(dispose => {
+    createEffect(
+      () => (tick(), snapshot(store).reading),
+      value => void seen.push(value)
+    );
+    return dispose;
+  });
+  try {
+    flush();
+    expect(seen).toEqual([1]);
+    setLive(2);
+    flush();
+    expect(seen).toEqual(written ? [1] : [1, 2]);
+    setTick(1);
+    flush();
+    expect(seen.at(-1)).toBe(2);
+  } finally {
+    end();
+  }
+});
+
+it.each([false, true])("isolates the copy phase of a forwarded store (deep=%s)", tracked => {
+  const [unrelated, setUnrelated] = createSignal(0);
+  let armed = false;
+  const [store, set] = createStore({
+    field: 1,
+    get marker() {
+      armed = true;
+      return 1;
+    }
+  });
+  const proxy = new Proxy(store, {
+    get(target, key, receiver) {
+      if (armed && typeof key === "symbol") unrelated();
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  let runs = 0;
+  const stop = createRoot(dispose => {
+    createEffect(
+      () => {
+        runs++;
+        armed = !tracked;
+        return tracked ? deep(proxy) : snapshot(proxy);
+      },
+      () => {}
+    );
+    return dispose;
+  });
+  try {
+    flush();
+    expect(runs).toBe(1);
+    setUnrelated(1);
+    flush();
+    expect(runs).toBe(1);
+    set(draft => {
+      draft.field = 2;
+    });
+    flush();
+    expect(runs).toBe(tracked ? 2 : 1);
+  } finally {
+    stop();
+  }
+});

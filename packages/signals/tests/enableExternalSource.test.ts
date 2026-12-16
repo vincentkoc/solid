@@ -5,8 +5,10 @@ import {
   createRoot,
   createRenderEffect,
   createSignal,
+  createStore,
   enableExternalSource,
   flush,
+  snapshot,
   untrack
 } from "../src/index.js";
 
@@ -106,6 +108,37 @@ it("should not track external reads inside untrack", () => {
     e.update(1);
     flush();
     expect($memo()).toBe(0);
+  });
+});
+
+it("isolates external reads while copying a store snapshot", () => {
+  setupExternalSource();
+  const captured = new ExternalSource(1);
+  const tracked = new ExternalSource(10);
+  const [store, set] = createStore({
+    flag: false,
+    get value() {
+      return captured.get();
+    }
+  });
+  set(draft => {
+    draft.flag = true;
+  });
+  flush();
+
+  createRoot(dispose => {
+    try {
+      const read = createMemo(() => snapshot(store).value + tracked.get());
+      expect(read()).toBe(11);
+      captured.update(2);
+      flush();
+      expect(read()).toBe(11);
+      tracked.update(20);
+      flush();
+      expect(read()).toBe(22);
+    } finally {
+      dispose();
+    }
   });
 });
 

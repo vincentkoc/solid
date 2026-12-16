@@ -25,6 +25,7 @@ export type {
   ArrayFilterFn
 } from "./storePath.js";
 
+import { untrack } from "../core/core.js";
 import { $THIN } from "./types.js";
 import { isThin, createThinStore, thinDeep, thinReconcile, thinSnapshot } from "./thin.js";
 import { createThinProjection, createThinStoreDerived } from "./thinProjection.js";
@@ -189,7 +190,8 @@ export function reconcile<T extends U, U>(
 /** Non-tracking snapshot of a store's current value (source identity for
  * unmodified subtrees). */
 export function snapshot<T>(value: T): T {
-  return isThin(value) ? thinSnapshot(value) : value;
+  if (value === null || typeof value !== "object") return value;
+  return untrack(() => (isThin(value) ? thinSnapshot(value) : value));
 }
 
 /** Tracking snapshot: subscribes to every reachable record. */
