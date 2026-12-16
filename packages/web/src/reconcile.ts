@@ -51,10 +51,12 @@ export default function reconcileArrays(parentNode: any, a: any[], b: any[], mar
   // Anchor on the first suffix node still ours (user code can move one
   // away), else `after`. Not on the last placed node's successor: that
   // can be an old node the replace below left waiting in place.
-  const ref = k => {
+  const ref = (k, previous) => {
     while (k < bLength && !isLive(b[k])) k++;
     // `after` can be a list node user code moved past the tail, which this pass has taken out.
-    return b[k] || (after && after.parentNode !== parentNode ? marker || null : after);
+    if (b[k]) return b[k];
+    if (!after || after.parentNode === parentNode) return after;
+    return isLive(previous) ? previous.nextSibling : marker || null;
   };
   // If `a`'s tail has migrated to another slot — same parent or otherwise —
   // its `nextSibling` points into a region we don't own, so fall back to
@@ -81,8 +83,12 @@ export default function reconcileArrays(parentNode: any, a: any[], b: any[], mar
     }
     // append
     if (aEnd === aStart) {
-      anchor = ref(bEnd);
-      while (bStart < bEnd) insert(b[bStart++], anchor);
+      anchor = ref(bEnd, b[bStart - 1]);
+      while (bStart < bEnd) {
+        insert(b[bStart++], anchor);
+        if (bStart < bEnd && anchor && anchor.parentNode !== parentNode)
+          anchor = ref(bEnd, b[bStart - 1]);
+      }
       // An old node that is no longer ours holds no position in this region:
       // it can neither be replaced nor anchor an insert — both used to put the
       // new node at the region's end, out of order. Consume it and let the new
@@ -120,7 +126,7 @@ export default function reconcileArrays(parentNode: any, a: any[], b: any[], mar
       isLive(b[bStart]) &&
       isLive(a[aEnd - 1])
     ) {
-      insert(anchor, ref(bEnd));
+      insert(anchor, ref(bEnd, a[aEnd - 1]));
       aStart++;
       bEnd--;
       // fallback to map; with nothing left in `b` it removes what is not placed

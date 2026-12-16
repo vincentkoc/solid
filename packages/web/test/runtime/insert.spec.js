@@ -3,6 +3,73 @@ import reconcileArrays from "../../src/reconcile.js";
 import { createRoot, createSignal, flush, onCleanup } from "solid-js";
 
 describe("r.insert", () => {
+  it("keeps a rotation before the next region when a disconnect removes its anchor", () => {
+    const parent = document.createElement("div");
+    document.body.appendChild(parent);
+    const foreign = document.createElement("i");
+    customElements.define(
+      "solid-rotate-anchor",
+      class extends HTMLElement {
+        disconnectedCallback() {
+          foreign.remove();
+        }
+      }
+    );
+    const removed = document.createElement("solid-rotate-anchor");
+    const a = document.createElement("a"),
+      b = document.createElement("b"),
+      c = document.createElement("u");
+    const sibling = document.createElement("small");
+    const old = [removed, a, b, c];
+    try {
+      r.insert(parent, old, null);
+      r.insert(parent, [sibling], null);
+      c.after(foreign);
+      r.insert(parent, [b, c, a], null, old);
+      expect([...parent.childNodes]).toEqual([b, c, a, sibling]);
+    } finally {
+      parent.remove();
+    }
+  });
+
+  for (const concrete of [false, true]) {
+    for (const during of ["remove", "append"]) {
+      it(`preserves a ${concrete ? "concrete" : "null"} marker region when ${during} detaches its append anchor`, () => {
+        const parent = document.createElement("div");
+        document.body.appendChild(parent);
+        const foreign = document.createElement("i");
+        const tag = "solid-web-anchor-" + during + (concrete ? "-concrete" : "-null");
+        customElements.define(
+          tag,
+          class extends HTMLElement {
+            connectedCallback() {
+              if (during === "append") foreign.remove();
+            }
+            disconnectedCallback() {
+              if (during === "remove") foreign.remove();
+            }
+          }
+        );
+        const changed = document.createElement(tag);
+        const tail = document.createElement("b");
+        const added = document.createElement("u");
+        const sibling = document.createElement("small");
+        const marker = concrete ? document.createComment("end") : null;
+        const old = during === "remove" ? [changed, tail] : [tail];
+        const target = during === "remove" ? [tail, added] : [tail, changed, added];
+        try {
+          if (marker) parent.appendChild(marker);
+          r.insert(parent, old, marker);
+          r.insert(parent, [sibling], null);
+          tail.after(foreign);
+          r.insert(parent, target, marker, old);
+          expect([...parent.childNodes]).toEqual([...target, ...(marker ? [marker] : []), sibling]);
+        } finally {
+          parent.remove();
+        }
+      });
+    }
+  }
   // <div><!-- insert --></div>
   const container = document.createElement("div");
 
