@@ -1,5 +1,5 @@
 use oxc_allocator::CloneIn;
-use oxc_ast::ast::{AssignmentOperator, AssignmentTarget, Expression, Statement};
+use oxc_ast::ast::{Expression, Statement};
 use oxc_span::Span;
 
 use crate::dom::element::AstDomTransform;
@@ -185,12 +185,9 @@ impl<'a> AstDomTransform<'a, '_> {
         property: &str,
         handler: Expression<'a>,
     ) -> Statement<'a> {
-        let target = self.static_member_assignment_target(span, element_id, property);
-        self.ast().statement_expression(
-            span,
-            self.ast()
-                .expression_assignment(span, AssignmentOperator::Assign, target, handler),
-        )
+        let object = self.identifier_expression(span, element_id);
+        let assignment = self.member_assignment_expression(span, object, property, handler);
+        self.ast().statement_expression(span, assignment)
     }
 
     /// `<element_id>.addEventListener("<event>", <handler>);`
@@ -286,22 +283,8 @@ impl<'a> AstDomTransform<'a, '_> {
         self.ast()
             .expression_arrow_function(span, false, false, None, params, None, body)
     }
-
-    fn static_member_assignment_target(
-        &self,
-        span: Span,
-        object: &str,
-        property: &str,
-    ) -> AssignmentTarget<'a> {
-        AssignmentTarget::StaticMemberExpression(self.ast().alloc_static_member_expression(
-            span,
-            self.identifier_expression(span, object),
-            self.ast().identifier_name(span, self.ast().ident(property)),
-            false,
-        ))
-    }
 }
 
 fn to_event_name(name: &str) -> String {
-    name[2..].to_ascii_lowercase()
+    name[2..].to_lowercase()
 }

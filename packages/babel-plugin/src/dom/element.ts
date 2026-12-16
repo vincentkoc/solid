@@ -389,6 +389,12 @@ export function transformElement(
   return results;
 }
 
+function propertyMember(object: babelTypes.Expression, name: string) {
+  return t.isValidIdentifier(name, false)
+    ? t.memberExpression(object, t.identifier(name))
+    : t.memberExpression(object, t.stringLiteral(name), true);
+}
+
 export function setAttr(
   path: BabelPath,
   elem: babelTypes.Expression,
@@ -508,10 +514,7 @@ export function setAttr(
         value
       ]);
     }
-    const member = t.isValidIdentifier(name, false)
-      ? t.memberExpression(elem, t.identifier(name))
-      : t.memberExpression(elem, t.stringLiteral(name), true);
-    return t.assignmentExpression("=", member, value);
+    return t.assignmentExpression("=", propertyMember(elem, name), value);
   }
 
   const ns = name.indexOf(":") > -1 && Namespaces[name.split(":")[0]];
@@ -1184,7 +1187,7 @@ function transformAttributes(
                   t.expressionStatement(
                     t.assignmentExpression(
                       "=",
-                      t.memberExpression(elem, t.identifier(`_$$${ev}Data`)),
+                      propertyMember(elem, `_$$${ev}Data`),
                       strictHandler(path, config, handler.elements[1] as babelTypes.Expression)
                     )
                   )
@@ -1195,7 +1198,7 @@ function transformAttributes(
                 t.expressionStatement(
                   t.assignmentExpression(
                     "=",
-                    t.memberExpression(elem, t.identifier(`_$$${ev}`)),
+                    propertyMember(elem, `_$$${ev}`),
                     strictHandler(path, config, handler)
                   )
                 )
@@ -1203,11 +1206,7 @@ function transformAttributes(
             } else if (t.isFunction(handler) || resolveable) {
               results.exprs.unshift(
                 t.expressionStatement(
-                  t.assignmentExpression(
-                    "=",
-                    t.memberExpression(elem, t.identifier(`_$$${ev}`)),
-                    handler
-                  )
+                  t.assignmentExpression("=", propertyMember(elem, `_$$${ev}`), handler)
                 )
               );
             } else {

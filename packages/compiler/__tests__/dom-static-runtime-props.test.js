@@ -148,6 +148,32 @@ afterAll(() => {
 });
 
 describe.each(["babel", "oxc"])("%s", compiler => {
+  test("lowercases Unicode in direct and delegated custom event names", async () => {
+    const source = `
+      import { render } from "@solidjs/web";
+      export const mount = (root, hit) =>
+        render(() => <button prop:label-text="ready" onXÉ={hit}
+          onXİ-event={event => hit(event)} onXΟΣ-event={[(_, event) => hit(event), 1]} />, root);
+    `;
+    const names = ["XÉ", "Xİ-event", "XΟΣ-event"];
+    const lower = names.map(name => name.toLowerCase());
+    const runtime = await loadModule(
+      compile(compiler, false, source, { delegatedEvents: lower.slice(1) })
+    );
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const received = [];
+    const dispose = runtime.mount(root, event => received.push(event.type));
+    try {
+      expect(root.firstChild["label-text"]).toBe("ready");
+      for (const name of [...lower, ...names])
+        root.firstChild.dispatchEvent(new CustomEvent(name, { bubbles: true }));
+      expect(received).toEqual(lower);
+    } finally {
+      dispose();
+    }
+  });
+
   describe.each([false, true])("hydratable=%s", hydratable => {
     let runtime;
     beforeAll(async () => {
