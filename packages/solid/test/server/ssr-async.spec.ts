@@ -4213,6 +4213,71 @@ describe("createDeepProxy unit tests", () => {
     expect(target.items).toEqual(["a", "x", "y", "d"]);
   });
 
+  test("a refused array length deletion leaves only the following edit in the batch", async () => {
+    const { createDeepProxy } = await import("../../src/server/signals.js");
+    const patches: import("../../src/server/signals.js").PatchOp[] = [];
+    const target = [1, 2];
+    const draft = createDeepProxy(target, patches);
+    expect(Reflect.deleteProperty(draft, "length")).toBe(false);
+    draft[0] = 3;
+    expect(target).toEqual([3, 2]);
+    expect(patches).toEqual([[["0"], 3]]);
+  });
+
+  test("an array length trap keeps its nested write and exact exception", async () => {
+    const { createDeepProxy } = await import("../../src/server/signals.js");
+    const patches: import("../../src/server/signals.js").PatchOp[] = [];
+    const failure = new Error("length refused");
+    const draft = createDeepProxy(
+      new Proxy([1], {
+        deleteProperty() {
+          draft[0] = 2;
+          throw failure;
+        }
+      }),
+      patches
+    );
+    let thrown;
+    try {
+      Reflect.deleteProperty(draft, "length");
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBe(failure);
+    expect(patches).toEqual([[["0"], 2]]);
+  });
+
+  test("a live length trap over a revoked target still decides the result", async () => {
+    const { createDeepProxy } = await import("../../src/server/signals.js");
+    const patches: import("../../src/server/signals.js").PatchOp[] = [];
+    const inner = Proxy.revocable([], {});
+    const reject = vi.fn(() => false);
+    const draft = createDeepProxy(new Proxy(inner.proxy, { deleteProperty: reject }), patches);
+    inner.revoke();
+    expect(Reflect.deleteProperty(draft, "length")).toBe(false);
+    expect(reject).toHaveBeenCalledOnce();
+    expect(patches).toEqual([]);
+  });
+
+  test("an object can delete and replace its length in the same trap", async () => {
+    const { createDeepProxy } = await import("../../src/server/signals.js");
+    const patches: import("../../src/server/signals.js").PatchOp[] = [];
+    const target = { length: 1 };
+    const draft = createDeepProxy(
+      new Proxy(target, {
+        deleteProperty(obj, key) {
+          const removed = Reflect.deleteProperty(obj, key);
+          draft.length = 2;
+          return removed;
+        }
+      }),
+      patches
+    );
+    expect(Reflect.deleteProperty(draft, "length")).toBe(true);
+    expect(target.length).toBe(2);
+    expect(patches).toEqual([[["length"]], [["length"], 2]]);
+  });
+
   test("array pop uses raw set traps", async () => {
     const { createDeepProxy: deepProxy } = await import("../../src/server/signals.js");
     type P = import("../../src/server/signals.js").PatchOp;

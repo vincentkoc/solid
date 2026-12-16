@@ -1886,7 +1886,16 @@ export function createDeepProxy<T extends object>(
 
     deleteProperty(obj, key) {
       childProxies.delete(key);
-      patches.push([[...basePath, key]]);
+      let record = true;
+      if (key === "length") {
+        try {
+          record = !Array.isArray(obj);
+        } catch {
+          // A revoked target cannot confirm a successful deletion.
+          record = false;
+        }
+      }
+      if (record) patches.push([[...basePath, key]]);
       return Reflect.deleteProperty(obj, key);
     }
   };
