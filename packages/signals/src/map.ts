@@ -147,6 +147,18 @@ export function __smallMoveHits(): number {
   return smallMoveHits;
 }
 
+function comparisonsToMatch<Item>(
+  items: Item[],
+  target: Item,
+  from: number,
+  limit: number
+): number {
+  for (let offset = 0; offset + 1 <= limit; offset++) {
+    if (items[from + offset] === target) return offset + 1;
+  }
+  return 0;
+}
+
 function trySmallMove<Item, MappedItem>(
   data: MapData<Item, MappedItem>,
   newItems: Item[],
@@ -172,29 +184,17 @@ function trySmallMove<Item, MappedItem>(
       continue;
     }
     // Bounded realignment lookahead, shorter distance wins.
-    let del = -1;
-    let lim = Math.min(32 - srcPos.length, oldEnd - i, budget);
-    for (let a = 1; a <= lim; a++) {
-      if (oldItems[i + a] === newItem) {
-        del = a;
-        break;
-      }
-    }
-    budget -= del === -1 ? lim : del;
-    let ins = -1;
-    lim = Math.min(32 - dstPos.length, newLen - 1 - j, budget);
-    for (let a = 1; a <= lim; a++) {
-      if (newItems[j + a] === oldItem) {
-        ins = a;
-        break;
-      }
-    }
-    budget -= ins === -1 ? lim : ins;
-    if (del !== -1 && (ins === -1 || del <= ins)) {
+    let limit = Math.min(32 - srcPos.length, oldEnd - i, budget);
+    let del = comparisonsToMatch(oldItems, newItem, i + 1, limit);
+    budget -= del || limit;
+    limit = Math.min(32 - dstPos.length, newLen - 1 - j, budget);
+    let ins = comparisonsToMatch(newItems, oldItem, j + 1, limit);
+    budget -= ins || limit;
+    if (del && (!ins || del <= ins)) {
       while (del-- > 0) srcPos.push(i++);
       continue;
     }
-    if (ins !== -1) {
+    if (ins) {
       while (ins-- > 0) dstPos.push(j++);
       continue;
     }
@@ -584,10 +584,13 @@ function updateKeyedRows<Item, MappedItem>(
       // compiled for a replace (its cold first-call compile was the cost).
       const m = start + ((newEnd - start) >> 1);
       const probe = newItems[m];
+      const lo = Math.max(start, m - 32);
       const hi = Math.min(end, m + 32);
-      let k = Math.max(start, m - 32);
-      while (k <= hi && this._items[k] !== probe) k++;
-      if (k <= hi && trySmallMove(this, newItems, newLen, start)) return;
+      if (
+        comparisonsToMatch(this._items, probe, lo, hi - lo + 1) &&
+        trySmallMove(this, newItems, newLen, start)
+      )
+        return;
     }
 
     const dif = newLen - this._len;

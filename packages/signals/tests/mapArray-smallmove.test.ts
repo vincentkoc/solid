@@ -151,6 +151,34 @@ describe.skipIf(!__DEV__)("mapArray small-move fast path — engagement", () => 
 });
 
 describe("mapArray small-move fast path — semantics vs the general path", () => {
+  it("does not probe past the last whole offset of a fractional length", () => {
+    const old = Array.from({ length: 100 }, (_, id) => ({ id }));
+    let pastEnd = 0;
+    class Rows extends Array<Item> {
+      get 3(): Item {
+        pastEnd++;
+        throw new Error("read past end");
+      }
+    }
+    const next = new Proxy(new Rows({ id: 101 }, old[1], { id: 102 }), {
+      get(target, key, receiver) {
+        return key === "length" ? 3.5 : Reflect.get(target, key, receiver);
+      }
+    });
+    const [list, setList] = createSignal(old);
+    const [stop, read] = createRoot(stop => [stop, mapArray(list, item => item)] as const);
+    try {
+      expect(read()).toEqual(old);
+      flush();
+      setList(next);
+      flush();
+      expect(read).toThrow(expect.objectContaining({ cause: expect.any(RangeError) }));
+      expect(pastEnd).toBe(0);
+    } finally {
+      stop();
+    }
+  });
+
   it("rotate forward / backward: mapped owners move with their items, nothing re-created", () => {
     const p = pair(items(300));
     const created = () => p.fast().length + p.disposed.fast.length;
