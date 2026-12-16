@@ -3086,12 +3086,12 @@ export function installServerComponentHydration() {
 
 function classListToObject(classList) {
   if (Array.isArray(classList)) {
-    const result = {};
+    const result = Object.create(null);
     flattenClassList(classList, result);
     classList = result;
   }
   if (classList && typeof classList === "object") {
-    const result = {},
+    const result = Object.create(null),
       keys = Object.keys(classList);
     for (let i = 0, len = keys.length; i < len; i++) {
       const key = keys[i];

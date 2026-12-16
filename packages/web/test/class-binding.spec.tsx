@@ -58,4 +58,26 @@ describe("class primitive values (#3189)", () => {
       expect(div.classList.contains("active")).toBe(true);
     });
   });
+
+  test.each([false, true])("keeps an own __proto__ class through updates (array=%s)", array => {
+    const [enabled, setEnabled] = createSignal(true);
+    let element!: HTMLDivElement;
+    const dispose = createRoot(d => {
+      const value = () => {
+        const classes = { ["__proto__"]: enabled(), ordinary: true };
+        return array ? [classes] : classes;
+      };
+      element = (<div class={value()} />) as HTMLDivElement;
+      return d;
+    });
+    try {
+      flush();
+      expect([...element.classList]).toEqual(["__proto__", "ordinary"]);
+      setEnabled(false);
+      flush();
+      expect([...element.classList]).toEqual(["ordinary"]);
+    } finally {
+      dispose();
+    }
+  });
 });

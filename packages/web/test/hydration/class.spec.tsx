@@ -38,4 +38,20 @@ describe("class hydration", () => {
 
     expect(element.className).toBe("external after");
   });
+
+  test("removes a claimed own __proto__ class when its value turns false", () => {
+    const [enabled, setEnabled] = createSignal(true);
+    container.innerHTML = '<div _hk="0" class="__proto__ ordinary"></div>';
+    const original = container.firstElementChild;
+    dispose = hydrate(
+      () => <div class={[{ ["__proto__"]: enabled(), ordinary: true }]} />,
+      container
+    );
+    expect(container.childElementCount).toBe(1);
+    expect(container.firstElementChild).toBe(original);
+
+    setEnabled(false);
+    flush();
+    expect(original?.className).toBe("ordinary");
+  });
 });

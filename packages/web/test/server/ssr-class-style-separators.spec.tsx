@@ -20,4 +20,9 @@ describe("SSR class and style separators", () => {
     const html = renderToString(() => <div style={value()} />);
     expect(html).toContain('style="top:1px"');
   });
+
+  test("keeps __proto__ when flattening nested class arrays", () => {
+    const [value] = createSignal([["__proto__"], { ordinary: true }]);
+    expect(renderToString(() => <div class={value()} />)).toContain('class="__proto__ ordinary"');
+  });
 });
