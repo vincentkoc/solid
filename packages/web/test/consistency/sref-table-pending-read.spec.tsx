@@ -184,6 +184,55 @@ describe("S-ref — the pending read is the table's", () => {
     }
   });
 
+  test.each(["retry", "later delivery", "delivery during close"])(
+    "%s preserves the original rejection stamp",
+    async scenario => {
+      const table = createJSONDataTable();
+      const read = table.resolve<PendingRead>({ $ref: "key" });
+      const reason = new Error("original");
+      const failure = new Error("subscriber");
+      const deliver = () => {
+        for (const record of createDataSource().chunks(WIRE, 1, { key: 7 })) table.apply(record);
+      };
+      let first = true;
+      read.c.push(() => {
+        if (!first) return;
+        first = false;
+        if (scenario === "delivery during close") deliver();
+        else throw failure;
+      });
+
+      if (scenario === "delivery during close") table.close(reason);
+      else {
+        expect(() => table.close(reason)).toThrow(failure);
+        if (scenario === "retry") table.close(new Error("retry"));
+        else deliver();
+      }
+
+      if (scenario !== "retry") expect(table.resolve({ $ref: "key" })).toBe(7);
+      expect(read.s).toBe(2);
+      expect(read.v).toBe(reason);
+      await expect(read).rejects.toBe(reason);
+    }
+  );
+
+  test("close can retry a read whose stamp could not be written", async () => {
+    const table = createJSONDataTable();
+    const read = table.resolve<PendingRead>({ $ref: "key" });
+    const failure = new Error("stamp");
+    Object.defineProperty(read, "v", {
+      configurable: true,
+      set() {
+        Reflect.deleteProperty(read, "v");
+        throw failure;
+      }
+    });
+    expect(() => table.close("interrupted")).toThrow(failure);
+    table.close("retry");
+    expect(read.v).toBe("retry");
+    await expect(read).rejects.toBe("retry");
+  });
+
   test.each([false, 0, "", null])(
     "closing with %j preserves the rejection reason",
     async reason => {

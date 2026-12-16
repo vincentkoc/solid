@@ -550,9 +550,13 @@ export function createJSONDataTable(options) {
   let closing = false;
   const settle = (w, s, value) => {
     const p = w.p;
-    p.s = s;
-    p.v = value;
-    s === 1 ? w.r(value) : w.j(value);
+    if (w.r) {
+      const deliver = s === 1 ? w.r : w.j;
+      p.s = s;
+      p.v = value;
+      w.r = w.j = undefined;
+      deliver(value);
+    }
     for (const c of p.c) c();
   };
   return {
