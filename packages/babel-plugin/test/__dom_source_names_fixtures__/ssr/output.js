@@ -17,6 +17,7 @@ const Component = () =>
     "Child",
     "test/__dom_source_names_fixtures__/ssr/code.js:3:25"
   );
+const _self$ = this;
 var _v$2 = _$escape(
     _$createComponent(
       Child,
@@ -115,10 +116,7 @@ var _v$2 = _$escape(
       "test/__dom_source_names_fixtures__/ssr/code.js:17:5"
     )
   );
-const template = (() => {
-  const _self$ = this;
-  return _$ssr(_tmpl$2, _v$2, _v$3, _v$4, _v$5, _v$6, _v$7, _v$8);
-})();
+const template = _$ssr(_tmpl$2, _v$2, _v$3, _v$4, _v$5, _v$6, _v$7, _v$8);
 class Container {
   render() {
     return _$createComponent(

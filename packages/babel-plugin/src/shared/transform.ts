@@ -10,6 +10,7 @@ import {
   getTagName,
   isComponent,
   isDynamic,
+  isStatementVariableInitializer,
   trimWhitespace,
   transformCondition,
   getStaticExpression,
@@ -144,7 +145,11 @@ export function transformThis(path: NodePath): (node: t.Expression) => t.Express
       }
     }
   });
-  if (thisId && parent && parent.block.type === "ClassMethod") {
+  if (
+    thisId &&
+    (parent?.block.type === "ClassMethod" ||
+      (!parent && getConfig(path).generate === "ssr" && isStatementVariableInitializer(path)))
+  ) {
     path
       .getStatementParent()
       ?.insertBefore(

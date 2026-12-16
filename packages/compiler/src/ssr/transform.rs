@@ -123,7 +123,7 @@ pub(crate) struct AstSsrTransform<'a, 'source> {
     /// for the hoisted shape (ssr/props.rs); `None` when the option is off.
     props_sites: Option<std::collections::HashSet<u32>>,
     /// Span starts of the module-level `_self$` capture IIFEs (see
-    /// `JsxTransform::note_module_capture_iife`); transparent to the pass.
+    /// `lower_capturing_root`); transparent to the pass.
     pub(crate) module_capture_iifes: std::collections::HashSet<u32>,
     /// Inside a class field initializer (see `lower_class_field_value`).
     pub(crate) in_class_field: bool,
@@ -3829,6 +3829,29 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
             .expression_identifier(span, self.ast().ident(&name))
     }
 
+    pub(crate) fn lower_capturing_root(
+        &mut self,
+        span: Span,
+        lower: impl FnOnce(&mut Self) -> Result<Expression<'a>>,
+    ) -> Result<Expression<'a>> {
+        if self.jsx_root_span.is_some() {
+            return lower(self);
+        }
+        let pending_start = self.pending_statements.len();
+        self.jsx_root_span = Some(span);
+        let value = lower(self);
+        self.jsx_root_span = None;
+        value.map(|value| {
+            crate::shared::transform::finalize_root_capture_with_setup(self, span, value, |this| {
+                if !this.in_class_field {
+                    this.module_capture_iifes.insert(span.start);
+                }
+                this.pending_jsx_spans.truncate(pending_start);
+                this.pending_statements.split_off(pending_start)
+            })
+        })
+    }
+
     pub(crate) fn take_this_capture_statement(&mut self, span: Span) -> Option<Statement<'a>> {
         let name = self.pending_this_capture.take()?;
         Some(self.const_statement(span, &name, self.ast().expression_this(span)))
@@ -4010,6 +4033,7 @@ impl<'a> AstSsrTransform<'a, '_> {
             // JSX roots sitting directly in `return <jsx/>` / `var x = <jsx/>`
             // emit their hoisted declarations as `var` statements before the
             // parent statement (Babel's `isReturnArg || isVarInit`).
+            let pending_start = self.pending_statements.len();
             let recorded = record_statement_jsx_spans(&statement, &mut self.statement_jsx_spans);
             let declarator_jsx_spans = statement_variable_declaration(&mut statement)
                 .map(|(declaration, _)| {
@@ -4052,8 +4076,8 @@ impl<'a> AstSsrTransform<'a, '_> {
                 body.push(capture);
                 self.clear_this_capture_context();
             }
-            let pending = std::mem::take(&mut self.pending_statements);
-            let pending_spans = std::mem::take(&mut self.pending_jsx_spans);
+            let pending = self.pending_statements.split_off(pending_start);
+            let pending_spans = self.pending_jsx_spans.split_off(pending_start);
             let mut split = 0;
             for (pending, span) in pending.into_iter().zip(pending_spans) {
                 // Setup for JSX in a later declarator reads the declarators

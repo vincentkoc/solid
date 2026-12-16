@@ -11,6 +11,17 @@ export const Calls = p => <div style={p.style()} class={p.class()} />;
 export const Nulls = () => <div style={null} class={undefined} />;
 export const Statics = () => <div style={false} class="" />;
 export const Objects = p => <div style={{ color: p.color }} class={{ active: p.active }} />;
+export function AccessorScopes(p) {
+  const base = p.flag(), node = <div class={["scope", {base, get active() {
+    const seen = p.read(this), nested = <i title={seen ? "on" : "off"}/>;
+    p.capture(nested);
+    return seen;
+  }}]}/>;
+  return node;
+}
+export function ReturnedAccessor(p) {
+  return <div class={["scope", {get active() { return p.read() }}]}/>;
+}
 export const SpreadObjects = p => <div style={{ ...p.style }} class={{ ...p.class }} />;
 `;
 
@@ -80,6 +91,38 @@ for (const compiler of ["babel", "oxc"]) {
       });
       const render = (name, props = {}) => runtime.renderToString(() => runtime[name](props));
       const div = attrs => `<div${hydratable ? " _hk=0" : ""}${attrs}></div>`;
+
+      test("keeps the hydration key in the statement that returns the class object", () => {
+        const read = vi.fn(() => true);
+        expect(render("ReturnedAccessor", { read })).toBe(div(' class="scope active"'));
+        expect(read).toHaveBeenCalledOnce();
+      });
+
+      test.each([false, true])("evaluates setup in each getter scope (base=%s)", base => {
+        const events = [];
+        let nested;
+        const html = render("AccessorScopes", {
+          flag() {
+            events.push("flag");
+            return base;
+          },
+          read(object) {
+            events.push("read");
+            expect(typeof Object.getOwnPropertyDescriptor(object, "active").get).toBe("function");
+            return object.base;
+          },
+          capture(value) {
+            events.push("capture");
+            nested = value;
+          }
+        });
+
+        expect(events).toEqual(["flag", "read", "capture"]);
+        expect(html).toBe(div(base ? ' class="scope base active"' : ' class="scope"'));
+        expect(runtime.renderToString(() => nested)).toBe(
+          `<i${hydratable ? " _hk=1" : ""} title="${base ? "on" : "off"}"></i>`
+        );
+      });
 
       test.each([undefined, null])("omits nullish dynamic attributes: %s", value => {
         expect(render("App", { style: value, class: value, title: value })).toBe(div(""));
@@ -230,3 +273,55 @@ for (const compiler of ["babel", "oxc"]) {
     }
   });
 }
+
+test.each(["babel", "oxc"])(
+  "%s keeps the module receiver in scope during SSR setup",
+  async compiler => {
+    const source = `export { renderToString } from "@solidjs/web";
+    export const page = <main><Child value={this?.label ?? "ready"} /></main>;
+    function Child(props) { return props.value; }`;
+    const options = { moduleName: "@solidjs/web", generate: "ssr", hydratable: false };
+    const code =
+      compiler === "babel"
+        ? compileBabel(source, options)
+        : compileOxc(source, "module-capture", options);
+    const runtime = await loadRuntime(code);
+    expect(runtime.renderToString(() => runtime.page)).toBe("<main>ready</main>");
+  }
+);
+
+test.each([false, true])(
+  "keeps earlier TSRX setup outside a later capture (sourceMap=%s)",
+  async sourceMap => {
+    const source = `export { renderToString } from "@solidjs/web";
+    function Child(p) { return p.x; }
+    export const first = <div/>, second = <Child x={this?.label ?? "ready"}/>;`;
+    const { code } = require("../index").transform(source, {
+      filename: "module-capture.tsrx",
+      moduleName: "@solidjs/web",
+      generate: "ssr",
+      hydratable: true,
+      sourceMap
+    });
+    const runtime = await loadRuntime(code);
+    expect(runtime.renderToString(() => runtime.first)).toBe("<div></div>");
+    expect(runtime.second).toBe("ready");
+  }
+);
+
+test("keeps each fragment child's setup inside its TSRX receiver capture", async () => {
+  const source = `export { renderToString } from "@solidjs/web";
+    function Child(p) { return p.x; }
+    export const first = <Child x="first"/>,
+      second = <><div title={this?.label ?? "ready"}/><i/></>;`;
+  const { code } = require("../index").transform(source, {
+    filename: "fragment-capture.tsrx",
+    moduleName: "@solidjs/web",
+    generate: "ssr",
+    hydratable: true,
+    sourceMap: false
+  });
+  const runtime = await loadRuntime(code);
+  expect(runtime.first).toBe("first");
+  expect(runtime.renderToString(() => runtime.second)).toBe('<div title="ready"></div><i></i>');
+});
