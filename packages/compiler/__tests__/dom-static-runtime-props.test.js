@@ -206,6 +206,22 @@ describe.each(["babel", "oxc"])("%s", compiler => {
       }
     );
 
+    test.each([
+      ["=", "old", "new", "new"],
+      ["+=", "first", "last", "firstlast"],
+      ["||=", "keep", "ignored", "keep"],
+      ["??=", null, "fallback", "fallback"]
+    ])("preserves %s assignments in style values", async (operator, initial, next, expected) => {
+      const code = `export const view = (value, next) => {
+        const el = <i style={{ "--result": value ${operator} next }} />;
+        return [el, value];
+      };`;
+      const { view } = await loadModule(compile(compiler, hydratable, code));
+      const [el, value] = view(initial, next);
+      expect(value).toBe(expected);
+      expect(el.style.getPropertyValue("--result")).toBe(expected);
+    });
+
     test("assigns hyphenated DOM properties by their exact names", async () => {
       const source = `
         import { createSignal, flush } from "solid-js";

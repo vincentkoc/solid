@@ -1,4 +1,3 @@
-use oxc_allocator::CloneIn;
 use oxc_ast::ast::{
     AssignmentOperator, AssignmentTarget, Expression, LogicalOperator, UnaryOperator,
 };
@@ -55,18 +54,6 @@ impl<'a> AstDomTransform<'a, '_> {
 
         if options.style_property {
             self.template_state.uses_set_style_property = true;
-            // Babel unwraps `ident = value` assignments to the assigned value.
-            let value = match value {
-                Expression::AssignmentExpression(assignment)
-                    if matches!(
-                        assignment.left,
-                        AssignmentTarget::AssignmentTargetIdentifier(_)
-                    ) =>
-                {
-                    assignment.right.clone_in(self.allocator)
-                }
-                value => value,
-            };
             return self.call_identifier(
                 span,
                 "_$setStyleProperty",

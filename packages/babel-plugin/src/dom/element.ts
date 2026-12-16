@@ -417,11 +417,7 @@ export function setAttr(
     if (parts && parts[1] && parts[0] === "style") name = parts[1];
     return t.callExpression(
       registerImportMethod(path, "setStyleProperty", getRendererConfig(path, "dom").moduleName),
-      [
-        elem,
-        t.stringLiteral(name),
-        t.isAssignmentExpression(value) && t.isIdentifier(value.left) ? value.right : value
-      ]
+      [elem, t.stringLiteral(name), value]
     );
   }
 
