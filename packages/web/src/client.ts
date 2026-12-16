@@ -2859,18 +2859,13 @@ export function getNextMarker(start: Node): [Node, Array<Node>];
 
 export function getNextMarker(start) {
   let end = start,
-    count = 0,
-    current = [];
+    depth = 0;
+  const current = [];
   if (isHydrating(start)) {
     while (end) {
-      if (end.nodeType === 8) {
-        const v = end.nodeValue;
-        if (v === "$") count++;
-        else if (v === "/") {
-          if (count === 0) return [end, current];
-          count--;
-        }
-      }
+      const value = end.nodeType === 8 && end.nodeValue;
+      if (value === "$") depth++;
+      else if (value === "/" && depth-- === 0) break;
       current.push(end);
       end = end.nextSibling;
     }
