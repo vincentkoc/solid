@@ -411,8 +411,7 @@ impl<'a> AttrPlanner<'a, '_> {
             if !self.inline_styles {
                 self.wrap_styles_for_no_inline(&mut plans);
             }
-            self.merge_static_styles(&mut plans);
-            self.split_style_object(&mut plans);
+            self.prepare_styles(&mut plans);
             self.split_class_array(&mut plans);
             self.split_class_list(&mut plans);
             self.combine_class_attributes(&mut plans);
@@ -586,11 +585,18 @@ impl<'a> AttrPlanner<'a, '_> {
             .expression_arrow_function(span, false, false, None, params, None, body)
     }
 
-    /// Inline styles pass: string styles and confidently static object
-    /// properties merge into one static `style` attribute appended at the
-    /// end; the residual dynamic parts stay in place.
-    fn merge_static_styles(&self, plans: &mut std::vec::Vec<AttrPlan<'a>>) {
-        if !plans.iter().any(|plan| plan.key == "style") {
+    /// Inline static style declarations, then split eligible remaining properties.
+    fn prepare_styles(&self, plans: &mut std::vec::Vec<AttrPlan<'a>>) {
+        let Some(style) = plans.iter().find(|plan| plan.key == "style") else {
+            return;
+        };
+        // Keep the receiver of an accessor-only object, before literal extraction can
+        // turn a mixed object into an apparent accessor-only one.
+        if matches!(&style.value, PlanValue::Expr(Expression::ObjectExpression(object))
+            if !object.properties.is_empty() && object.properties.iter().all(|member|
+                matches!(member, ObjectPropertyKind::ObjectProperty(property)
+                    if property.kind != oxc_ast::ast::PropertyKind::Init)))
+        {
             return;
         }
         let mut inlined_style = String::new();
@@ -689,6 +695,7 @@ impl<'a> AttrPlanner<'a, '_> {
                 marker_static: false,
             });
         }
+        self.split_style_object(plans);
     }
 
     /// Splits the first spread-free `style={{...}}` object into individual

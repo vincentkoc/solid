@@ -148,6 +148,22 @@ afterAll(() => {
 });
 
 describe.each(["babel", "oxc"])("%s", compiler => {
+  test.runIf(compiler === "oxc")(
+    "a shadowed style getter stays unread beside a literal CSS priority",
+    async () => {
+      const source = `export const view = hit => <i style={{
+      get color() { hit(); return "red"; }, color: "green", "background-color": "blue !important"
+    }} />;`;
+      const hit = vi.fn();
+      const { view } = await loadModule(compile(compiler, false, source));
+      const { style } = view(hit);
+      expect(style.color).toBe("green");
+      expect(style.backgroundColor).toBe("blue");
+      expect(style.getPropertyPriority("background-color")).toBe("important");
+      expect(hit).not.toHaveBeenCalled();
+    }
+  );
+
   test("lowercases Unicode in direct and delegated custom event names", async () => {
     const source = `
       import { render } from "@solidjs/web";
@@ -186,6 +202,38 @@ describe.each(["babel", "oxc"])("%s", compiler => {
       const dispose = runtime.mount(root, view);
       return { root, dispose };
     }
+
+    test.each([true, false])(
+      "style accessors retain their receiver with inlineStyles=%s",
+      async inlineStyles => {
+        const source = `
+        import { render } from "@solidjs/web";
+        import { flush } from "solid-js";
+        export function mount(root, read, write) {
+          const dispose = render(() => <i style={{
+            get "--base"() { return "red"; },
+            get color() { return read(this["--base"]); },
+            set ignored(value) { write(value); }
+          }} />, root);
+          flush();
+          return dispose;
+        }`;
+        const { mount } = await loadModule(compile(compiler, hydratable, source, { inlineStyles }));
+        const root = document.createElement("div");
+        const read = vi.fn(value => value);
+        const write = vi.fn();
+        const dispose = mount(root, read, write);
+        try {
+          const { style } = root.firstElementChild;
+          expect(read.mock.calls).toEqual([["red"]]);
+          expect(style.color).toBe("red");
+          expect(style.getPropertyValue("--base")).toBe("red");
+          expect(write).not.toHaveBeenCalled();
+        } finally {
+          dispose();
+        }
+      }
+    );
 
     test.each([false, true])(
       "omits repeated frame keys from a client element with spread=%s",
