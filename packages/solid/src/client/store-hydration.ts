@@ -38,6 +38,7 @@ import {
   createSignal as coreSignal
 } from "@solidjs/signals";
 import * as h from "./hydration.js";
+import { iteratorResult } from "./iterator-result.js";
 
 export function applyArraySnapshot(draft: any[], snapshot: any[]) {
   for (let i = 0; i < snapshot.length; i++) {
@@ -104,13 +105,13 @@ function quietAnswer(thenable: any) {
         next() {
           if (step === 0) {
             step = 1;
-            return h.syncThenable({ done: false, value: undefined });
+            return h.syncThenable(iteratorResult(false));
           }
           if (step === 1) {
             step = 2;
-            return thenable.then((v: any) => ({ done: false, value: v }));
+            return thenable.then((v: any) => iteratorResult(false, v));
           }
-          return Promise.resolve({ done: true, value: undefined });
+          return Promise.resolve(iteratorResult(true));
         }
       };
     }
@@ -160,7 +161,7 @@ function hydrateStoreFromAsyncIterable(
       const process = (res: any) => {
         if (res.done) {
           terminal = true;
-          return { done: true, value: undefined };
+          return iteratorResult(true);
         }
         if (isFirst) {
           isFirst = false;
@@ -189,7 +190,7 @@ function hydrateStoreFromAsyncIterable(
         } else {
           h.applyPatches(draft, res.value);
         }
-        return { done: false, value: undefined };
+        return iteratorResult(false);
       };
       return {
         [Symbol.asyncIterator]() {

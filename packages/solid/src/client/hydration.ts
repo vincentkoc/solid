@@ -49,6 +49,7 @@ import {
 } from "@solidjs/signals";
 import type { Element as SolidElement } from "../types.js";
 import { IS_DEV, IS_OBSERVE } from "./core.js";
+import { iteratorResult } from "./iterator-result.js";
 // The store-family adapter, its own module because the container-trace entry
 // bundles a second copy of it (see store-hydration.ts). A cycle — it reads
 // its helpers back from this module — that is inert: both sides are function
@@ -973,7 +974,7 @@ export function forwardIteratorReturn(it: any, value?: any) {
   const returned = it.return?.(value);
   return returned && hasCallableThen(returned)
     ? returned
-    : syncThenable(returned ?? { done: true, value });
+    : syncThenable(returned ?? iteratorResult(true, value));
 }
 
 function pullStep(it: any) {
@@ -1114,7 +1115,7 @@ export function wrapFirstYield(iterable: any, activate?: () => void, quiet?: any
         next() {
           if (step === 0) {
             step = 1;
-            return syncThenable({ done: false, value: quiet });
+            return syncThenable(iteratorResult(false, quiet));
           }
           const p = srcIt.next();
           if (step === 1) {
@@ -1122,7 +1123,7 @@ export function wrapFirstYield(iterable: any, activate?: () => void, quiet?: any
             // The source's first yield, the duplicate.
             return p.then((r: any) => {
               activate?.();
-              return r.done ? r : { done: false, value: quiet };
+              return r.done ? r : iteratorResult(false, quiet);
             });
           }
           return p;
@@ -1170,13 +1171,13 @@ export function adoptedAnswerStream(thenable: any, onLanded: () => void, onRejec
         next() {
           if (pulled) {
             onLanded();
-            return Promise.resolve({ done: true, value: undefined });
+            return Promise.resolve(iteratorResult(true));
           }
           pulled = true;
           return {
             then(res: any, rej: any) {
               thenable.then(
-                (v: any) => res({ done: false, value: v }),
+                (v: any) => res(iteratorResult(false, v)),
                 (e: any) => {
                   onRejected();
                   rej(e);

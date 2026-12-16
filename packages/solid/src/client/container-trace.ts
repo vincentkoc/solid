@@ -44,6 +44,7 @@ import * as core from "solid-js";
 // and the app bundler keeps the adapter eager for it — on a page that never
 // creates a client store, 2.5 KB minified it has no use for.
 import { applyArraySnapshot, hydrateStoreLike } from "./store-hydration.js";
+import { iteratorResult } from "./iterator-result.js";
 
 // The seams, typed here because the main entry marks them `@internal`
 // and strips them from its declarations — `sharedConfig` is public, listed
@@ -251,7 +252,7 @@ export function materializeContainerTrace(
           return {
             next: () =>
               Promise.resolve(srcIt.next()).then((res: any) => {
-                if (res.done) return { done: true as const, value: undefined };
+                if (res.done) return iteratorResult(true);
                 if (first) {
                   first = false;
                   // The first yield is the full authoritative snapshot. The
@@ -268,7 +269,7 @@ export function materializeContainerTrace(
                 } else {
                   applyPatches(draft, res.value);
                 }
-                return { done: false as const, value: undefined };
+                return iteratorResult(false);
               }),
             return: (value?: any) => forwardIteratorReturn(srcIt, value)
           };
