@@ -118,3 +118,208 @@ it.each([
     expect(raw.child.value).toBe(0);
   }
 );
+
+it.each([false, true])(
+  "keeps a materialized two-record cycle after an edit (edit root=%s)",
+  root => {
+    type Node = { value: number; next: Node };
+    const first = { value: 0 } as Node;
+    const second = { value: 1, next: first };
+    first.next = second;
+    const [store, set] = createStore(first);
+    expect(store.next.next).toBe(store);
+    const initial = snapshot(store);
+    set(d => {
+      (root ? d : d.next).value = 9;
+    });
+    flush();
+    const copy = snapshot(store);
+    expect(copy.next.next).toBe(copy);
+    expect(copy.value).toBe(root ? 9 : 0);
+    expect(copy.next.value).toBe(root ? 1 : 9);
+    expect(initial).toBe(first);
+    expect(initial.next).toBe(second);
+    expect([first.value, second.value]).toEqual([0, 1]);
+  }
+);
+
+it.each([false, true])(
+  "closes a cycle reached before a separate child edit (hidden=%s)",
+  hidden => {
+    type Row = { next: { back: Row }; leaf: { value: number } };
+    const raw = {} as Row;
+    raw.next = {} as Row["next"];
+    Object.defineProperty(raw.next, "back", {
+      value: raw,
+      enumerable: !hidden,
+      writable: !hidden,
+      configurable: true
+    });
+    raw.leaf = { value: 1 };
+    const [store, set] = createStore(raw);
+    expect(store.next.back).toBe(store);
+    expect(snapshot(store)).toBe(raw);
+    set(d => {
+      d.leaf.value = 2;
+    });
+    flush();
+    const copy = snapshot(store);
+    expect(copy.next.back).toBe(copy);
+    expect(copy.next.back.leaf.value).toBe(2);
+    expect(Object.getOwnPropertyDescriptor(copy.next, "back")?.enumerable).toBe(!hidden);
+    expect(raw.next.back).toBe(raw);
+    expect(raw.leaf.value).toBe(1);
+  }
+);
+
+it("keeps a hidden symbol absent from a copy when its back-edge resolves", () => {
+  const hidden = Symbol();
+  const edited = Symbol();
+  type Parent = { child: { [hidden]: Parent; [edited]: { count: number } } };
+  const raw = { child: {} } as Parent;
+  Object.defineProperty(raw.child, hidden, { value: raw });
+  raw.child[edited] = { count: 0 };
+  const [store, set] = createStore(raw);
+  expect(store.child[hidden]).toBe(store);
+  set(d => {
+    d.child[edited].count = 1;
+  });
+  flush();
+  const copy = snapshot(store);
+  expect(copy.child[edited].count).toBe(1);
+  expect(Object.hasOwn(copy.child, hidden)).toBe(false);
+  expect(raw.child[hidden]).toBe(raw);
+});
+
+it("preserves an unread accessor on a record copied only to close a cycle", () => {
+  type Parent = { edge: { parent: Parent; readonly other: number }; leaf: { value: number } };
+  const raw = {} as Parent;
+  const getter = () => {
+    throw Error("unread accessor evaluated");
+  };
+  raw.edge = Object.defineProperty({ parent: raw }, "other", { get: getter }) as Parent["edge"];
+  raw.leaf = { value: 0 };
+  const [store, set] = createStore(raw);
+  expect(store.edge.parent).toBe(store);
+  set(d => {
+    d.leaf.value = 1;
+  });
+  flush();
+  const copy = snapshot(store);
+  expect(copy.edge.parent).toBe(copy);
+  expect(Object.getOwnPropertyDescriptor(copy.edge, "other")?.get).toBe(getter);
+});
+
+it("leaves unknown descendants of an unread sibling alone", () => {
+  const trap = () => {
+    throw Error("unread proxy inspected");
+  };
+  const box = new Proxy(
+    {},
+    { get: trap, ownKeys: trap, getPrototypeOf: trap, getOwnPropertyDescriptor: trap }
+  );
+  const bridge = { box };
+  const [store, set] = createStore({ value: 1, bridge });
+  set(d => {
+    d.value = 2;
+  });
+  flush();
+  expect(snapshot(store).bridge).toBe(bridge);
+});
+
+it("reads a materialized back-reference once when closing a snapshot cycle", () => {
+  type Root = { edge: { parent: Root }; leaf: { value: number } };
+  const raw = {} as Root;
+  let reads = 0;
+  let armed = false;
+  raw.edge = new Proxy(
+    { parent: raw },
+    {
+      get(target, key, receiver) {
+        if (armed && key === "parent" && ++reads > 1) throw Error("repeated back-reference read");
+        return Reflect.get(target, key, receiver);
+      }
+    }
+  );
+  raw.leaf = { value: 0 };
+  const [store, set] = createStore(raw);
+  expect(store.edge.parent).toBe(store);
+  set(draft => {
+    draft.leaf.value = 1;
+  });
+  flush();
+  armed = true;
+  const captured = snapshot(store);
+  expect(captured.edge.parent).toBe(captured);
+  expect(reads).toBe(1);
+});
+
+it("preserves a boxed descriptor's opaque data value", () => {
+  let armed = false;
+  const payload = new Proxy(
+    {},
+    {
+      get(target, key, receiver) {
+        if (armed && typeof key === "symbol") throw Error("opaque value inspected");
+        return Reflect.get(target, key, receiver);
+      }
+    }
+  );
+  const [store, set] = createStore<{ hidden?: object }>({});
+  set(draft => {
+    Object.defineProperty(draft, "hidden", {
+      value: payload,
+      enumerable: false,
+      writable: true,
+      configurable: true
+    });
+  });
+  flush();
+  armed = true;
+  const desc = Object.getOwnPropertyDescriptor(snapshot(store), "hidden");
+  expect(desc?.value).toBe(payload);
+  expect(desc?.enumerable).toBe(false);
+});
+
+it("copies a hidden materialized back-reference from its descriptor", () => {
+  type Root = { edge: { parent: Root }; leaf: { value: number } };
+  const raw = {} as Root;
+  let armed = false;
+  const target = Object.defineProperty({}, "parent", {
+    value: raw,
+    configurable: true
+  }) as Root["edge"];
+  raw.edge = new Proxy(target, {
+    get(object, key, receiver) {
+      if (armed && key === "parent") throw Error("back-reference value read");
+      return Reflect.get(object, key, receiver);
+    }
+  });
+  raw.leaf = { value: 0 };
+  const [store, set] = createStore(raw);
+  expect(store.edge.parent).toBe(store);
+  set(draft => {
+    draft.leaf.value = 1;
+  });
+  flush();
+  armed = true;
+  const copy = snapshot(store);
+  expect(Object.getOwnPropertyDescriptor(copy.edge, "parent")?.value).toBe(copy);
+});
+
+it("keeps a wide untouched plain record when an array index is inherited read-only", () => {
+  const raw = Object.fromEntries(Array.from({ length: 260 }, (_, i) => [`key${i}`, i]));
+  const [store] = createStore(raw);
+  const length = Array.prototype.length;
+  const original = Object.getOwnPropertyDescriptor(Array.prototype, "257");
+  let copy;
+  try {
+    Object.defineProperty(Array.prototype, "257", { value: 0, configurable: true });
+    copy = snapshot(store);
+  } finally {
+    if (original) Object.defineProperty(Array.prototype, "257", original);
+    else Reflect.deleteProperty(Array.prototype, "257");
+    Array.prototype.length = length;
+  }
+  expect(copy).toBe(raw);
+});

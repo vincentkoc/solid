@@ -2045,82 +2045,149 @@ export function thinSnapshot(
   seen = new Map<object, any>(),
   fam: StoreFamily | null = isThin(value) ? value[$THIN]._fam : null
 ): any {
-  // A store held inside another's value is read as its own family's.
-  if (isThin(value)) fam = value[$THIN]._fam;
-  const raw = unwrapThin(value);
-  if (raw === null || typeof raw !== "object") return raw;
-  const t: Target | undefined = ((fam?.map as any) ?? targets).get(raw);
-  if (t === undefined) return raw;
-  if (seen.has(raw)) return seen.get(raw);
-  if (t.c !== null) {
-    const it: Target = t.c[$THIN];
-    const copy: any = t.r ? [] : Object.create(Object.getPrototypeOf(raw));
-    seen.set(raw, copy);
-    if (t.r) copy.length = valueOf(t, "length");
-    for (const k of keysOf(t)) {
-      if (t.r && k === "length") continue;
-      if (t.l && L!.ix(k) !== -2) {
-        copy[k] = thinSnapshot(valueOf(t, k), seen, fam);
-        continue;
-      }
-      const node = t.n?.[k as any];
-      const own = node !== undefined && peek(node, t) !== DELEGATE;
-      const iv = own ? undefined : valueOf(it, k);
-      // A child read through the chain is this family's sub-chain: its
-      // guesses are part of the frame (#2932).
-      const sc = own
-        ? undefined
-        : t.r && isObj(iv)
-          ? rowChains.get(t)?.get((((it._fam?.map as any) ?? targets).get(iv) as Target)?.p)
-          : subChains.get(t)?.get(k);
-      copy[k] = own
-        ? thinSnapshot(valueOf(t, k), seen, fam)
-        : sc !== undefined && unwrapThin(sc.c) === iv
-          ? thinSnapshot(sc.p, seen, fam)
-          : thinSnapshot(iv, seen, it._fam);
-    }
-    return copy;
+  type Update = (copy: any) => void;
+  let waiting: Map<object, Set<Update>> | undefined;
+  let pending: Set<() => void> | undefined;
+
+  function watch(raw: object) {
+    waiting ??= new Map();
+    if (!waiting.has(raw)) waiting.set(raw, new Set());
   }
-  seen.set(raw, raw);
-  let copy: any = null;
-  const keys = keysOf(t);
-  // A raw of plain data copies by assignment: no descriptor per key.
-  if ((t.pl ??= plainData(raw, t.r))) {
-    const w = t.w;
-    if (w) copy = copyOf(t, raw, keys, seen, 0); // unwritten: every node holds the raw
-    for (let i = 0; i < keys.length; i++) {
-      const k = keys[i];
-      if (t.r && k === "length") continue;
-      const v = w ? valueOf(t, k) : raw[k];
-      if (v instanceof Box) {
-        if (copy === null) copy = copyOf(t, raw, keys, seen, i);
-        setProp(copy, raw, k, v);
-        continue;
-      }
-      const c = v !== null && typeof v === "object" ? thinSnapshot(v, seen, fam) : v;
-      if (copy === null && c !== v) copy = copyOf(t, raw, keys, seen, i);
-      if (copy !== null) copy[k] = c;
+
+  function subscribe(parent: object, listeners: Set<Update>, update: Update) {
+    listeners.add(update);
+    if (seen.get(parent) === undefined) watch(parent);
+  }
+
+  function visit(value: any, family: StoreFamily | null): any {
+    if (isThin(value)) family = value[$THIN]._fam;
+    const raw = unwrapThin(value);
+    if (!isObj(raw)) return raw;
+    const t: Target | undefined = ((family?.map as any) ?? targets).get(raw);
+    if (t === undefined) return raw;
+    if (seen.has(raw)) {
+      const result = seen.get(raw);
+      if (result !== undefined) return result;
+      watch(raw);
+      return raw;
     }
+    seen.set(raw, undefined);
+    let copy: any = null;
+    const allocate = () => {
+      copy = t.r ? [] : Object.create(t.c === null ? protoNow(t) : protoOf(raw));
+      seen.set(raw, copy);
+      const listeners = waiting?.get(raw);
+      if (listeners) {
+        waiting!.delete(raw);
+        for (const update of listeners) (pending ??= new Set()).add(() => update(copy));
+      }
+      if (t.r) copy.length = valueOf(t, "length");
+    };
+
+    if (t.c !== null) {
+      const it: Target = t.c[$THIN];
+      allocate();
+      for (const k of keysOf(t)) {
+        if (t.r && k === "length") continue;
+        let child: any;
+        let childFamily = family;
+        if (t.l && L!.ix(k) !== -2) child = valueOf(t, k);
+        else {
+          const node = t.n?.[k as any];
+          if (node !== undefined && peek(node, t) !== DELEGATE) child = valueOf(t, k);
+          else {
+            const iv = valueOf(it, k);
+            const sc =
+              t.r && isObj(iv)
+                ? rowChains.get(t)?.get((((it._fam?.map as any) ?? targets).get(iv) as Target)?.p)
+                : subChains.get(t)?.get(k);
+            if (sc !== undefined && unwrapThin(sc.c) === iv) child = sc.p;
+            else {
+              child = iv;
+              childFamily = it._fam;
+            }
+          }
+        }
+        const result = visit(child, childFamily);
+        copy[k] = result;
+        const listeners = waiting?.get(result);
+        if (listeners) subscribe(raw, listeners, c => (copy[k] = c));
+      }
+      return copy;
+    }
+
+    const keys = keysOf(t);
+    if ((t.pl ??= plainData(raw, t.r))) {
+      const written = t.w;
+      const observed = written ? null : new Map<PropertyKey, any>();
+      const begin = () => {
+        allocate();
+        observed!.forEach((value, key) => (copy[key] = value));
+      };
+      if (written) allocate();
+      for (let i = 0; i < keys.length; i++) {
+        const k = keys[i];
+        if (t.r && k === "length") continue;
+        const v = written ? valueOf(t, k) : raw[k];
+        if (v instanceof Box) {
+          if (copy === null) begin();
+          setProp(copy, raw, k, v);
+          continue;
+        }
+        const result = isObj(v) ? visit(v, family) : v;
+        if (copy === null && result !== v) begin();
+        if (copy !== null) copy[k] = result;
+        else observed!.set(k, result);
+        const listeners = waiting?.get(result);
+        if (listeners)
+          subscribe(raw, listeners, c => {
+            if (copy === null) begin();
+            copy[k] = c;
+          });
+      }
+    } else {
+      const descriptors = t.w ? null : new Map<PropertyKey, PropertyDescriptor>();
+      const start = (deferred: boolean) => {
+        if (copy !== null) return;
+        allocate();
+        if (deferred) {
+          descriptors!.forEach((desc, key) => {
+            if (!hasOwn.call(desc, "value")) Object.defineProperty(copy, key, desc);
+            else if (typeof key !== "symbol" || desc.enumerable)
+              Object.defineProperty(copy, key, {
+                ...desc,
+                value: desc.value === raw ? copy : desc.value,
+                configurable: true
+              });
+          });
+        } else {
+          for (const k of keys) if (!t.r || k !== "length") setProp(copy, raw, k, valueOf(t, k));
+        }
+      };
+      if (t.w) start(false);
+      for (const k of keys) {
+        if (t.r && k === "length") continue;
+        const desc = Object.getOwnPropertyDescriptor(copy ?? raw, k);
+        if (copy === null && desc) descriptors!.set(k, desc);
+        if (!desc || !hasOwn.call(desc, "value")) continue;
+        const result = visit(desc.value, family);
+        const put = (c: any, deferred: boolean) => {
+          start(deferred);
+          if (typeof k !== "symbol" || desc.enumerable)
+            Object.defineProperty(copy, k, { ...desc, value: c });
+        };
+        if (result !== desc.value) put(result, false);
+        const listeners = waiting?.get(result);
+        if (listeners) subscribe(raw, listeners, c => put(c, true));
+      }
+    }
+    if (copy === null) seen.set(raw, raw);
     return copy ?? raw;
   }
-  const start = () => {
-    if (copy === null) {
-      copy = t.r ? [] : Object.create(protoNow(t));
-      seen.set(raw, copy);
-      if (t.r) copy.length = valueOf(t, "length");
-      for (const k of keys) if (k !== "length" || !t.r) setProp(copy, raw, k, valueOf(t, k));
-    }
-  };
-  if (t.w) start(); // unwritten: every node holds the raw
-  for (const k of keys) {
-    if (t.r && k === "length") continue;
-    const d = Object.getOwnPropertyDescriptor(copy ?? raw, k);
-    if (d === undefined || d.get || d.set) continue;
-    const v = d.value;
-    const s = thinSnapshot(v, seen, fam);
-    if (s !== v) (start(), Object.defineProperty(copy, k, { ...d, value: s }));
-  }
-  return copy ?? raw;
+
+  const result = visit(value, fam);
+  if (pending) for (const update of pending) update();
+  return seen.get(result) ?? result;
 }
 /** Every own property of `o` is plain data (an array's `length` aside). */
 function plainData(o: any, r: boolean): boolean {
@@ -2131,21 +2198,6 @@ function plainData(o: any, r: boolean): boolean {
   }
   return true;
 }
-/** A snapshot's copy of a plain-data target, its first `n` keys taken
- * from the raw (the ones the walk passed unchanged). */
-function copyOf(t: Target, raw: any, keys: PropertyKey[], seen: Map<object, any>, n: number): any {
-  const copy: any = t.r ? [] : Object.create(protoNow(t));
-  seen.set(raw, copy);
-  if (t.r) copy.length = valueOf(t, "length");
-  for (let i = 0; i < n; i++) {
-    const k = keys[i];
-    if (t.r && k === "length") continue;
-    const value = raw[k];
-    copy[k] = value === raw ? copy : value;
-  }
-  return copy;
-}
-
 /** Tracking copy: subscribes to every reachable key set and value, and
  * returns snapshot()'s copy (its shape and identity). */
 const isObj = (v: any): boolean => v !== null && typeof v === "object";
