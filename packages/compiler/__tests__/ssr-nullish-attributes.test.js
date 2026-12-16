@@ -175,6 +175,21 @@ for (const compiler of ["babel", "oxc"]) {
         );
         return keys.renderToString(() => keys[name](props));
       };
+      test("reads a style getter with its original receiver", async () => {
+        const read = vi.fn(value => value);
+        const write = vi.fn();
+        const source = `export const Item = p => <i style={{
+          "--base": "red", get color() { return p.read(this["--base"]); },
+          set ignored(value) { p.write(value); }
+        }} />`;
+        const html = await renderSource(source, "Item", { read, write });
+        const node = require("jsdom").JSDOM.fragment(html).firstChild;
+        expect(node.style.color).toBe("red");
+        expect(node.style.getPropertyValue("--base")).toBe("red");
+        expect(read.mock.calls).toEqual([["red"]]);
+        expect(write).not.toHaveBeenCalled();
+      });
+
       test("escapes literal class and style object keys once", async () => {
         const code = `export const Keys = p => <div style={{ 'x"': p.color }} class={{ 'a"&': true, 'b"': p.on, base: true }} />;`;
         expect(await renderSource(code, "Keys", { color: "<&", on: true })).toBe(

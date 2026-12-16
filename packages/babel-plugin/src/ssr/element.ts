@@ -923,14 +923,12 @@ function transformAttributes(
           if (
             t.isJSXExpressionContainer(value) &&
             t.isObjectExpression(value.expression) &&
-            !value.expression.properties.some(p => t.isSpreadElement(p))
+            value.expression.properties.every(p => t.isObjectProperty(p))
           ) {
             if (value.expression.properties.length === 0) {
               return;
             }
-            const entries = value.expression.properties.filter(
-              (p): p is babelTypes.ObjectProperty => t.isObjectProperty(p)
-            );
+            const entries = value.expression.properties;
             // One entry is `ssrStyleProperty(name, value)`; several go to
             // `ssrStyleProperties`, which writes the `;` only between the
             // entries it writes, so a nullish one leaves no separator behind.

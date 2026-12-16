@@ -2,7 +2,7 @@ use crate::error::{Error, Result};
 use oxc_allocator::{Allocator, CloneIn, Vec as ArenaVec};
 use oxc_ast::ast::{
     Argument, Expression, JSXAttributeItem, JSXAttributeValue, JSXChild, JSXElement, JSXExpression,
-    JSXFragment, ObjectPropertyKind, Program, Statement,
+    JSXFragment, ObjectExpression, ObjectPropertyKind, Program, PropertyKind, Statement,
 };
 use oxc_ast_visit::VisitMut;
 use oxc_span::{GetSpan, SPAN, Span};
@@ -2455,12 +2455,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
         let mut value = expression;
         if key == "style" {
             match &value {
-                Expression::ObjectExpression(object)
-                    if !object
-                        .properties
-                        .iter()
-                        .any(|p| matches!(p, ObjectPropertyKind::SpreadProperty(_))) =>
-                {
+                Expression::ObjectExpression(object) if has_only_property_assignments(object) => {
                     if object.properties.is_empty() {
                         return Ok(());
                     }
@@ -2619,9 +2614,6 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                 continue;
             };
             let property = property.unbox();
-            if property.method || property.kind != oxc_ast::ast::PropertyKind::Init {
-                continue;
-            }
             let value_escaped = self.escape_expression_recursive(property.value, true, true);
             let name = if property.computed {
                 // Computed keys are user-controlled at runtime; wrap with
@@ -2665,12 +2657,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
 
     fn ssr_class_value(&mut self, span: Span, value: Expression<'a>) -> Expression<'a> {
         if let Expression::ObjectExpression(object) = &value
-            && object.properties.iter().all(|member| match member {
-                ObjectPropertyKind::ObjectProperty(p) => {
-                    !p.method && p.kind == oxc_ast::ast::PropertyKind::Init
-                }
-                ObjectPropertyKind::SpreadProperty(_) => false,
-            })
+            && has_only_property_assignments(object)
         {
             let mut values = std::vec::Vec::new();
             let mut quasis = vec![String::new()];
@@ -3864,6 +3851,15 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
     fn import_named(&self, imported: &str, local: &str) -> Statement<'a> {
         import_named(self.allocator, self.module_name, imported, local)
     }
+}
+
+fn has_only_property_assignments(object: &ObjectExpression<'_>) -> bool {
+    object.properties.iter().all(|member| match member {
+        ObjectPropertyKind::ObjectProperty(property) => {
+            !property.method && property.kind == PropertyKind::Init
+        }
+        ObjectPropertyKind::SpreadProperty(_) => false,
+    })
 }
 
 /// Babel's getter-body extraction for dynamic component children:
