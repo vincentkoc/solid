@@ -67,6 +67,11 @@ impl<'a> AstDomTransform<'a, '_> {
         }
 
         if options.class_property {
+            if name == "class:" {
+                return self
+                    .ast()
+                    .expression_unary(span, UnaryOperator::Void, value);
+            }
             let value = if options.dynamic {
                 value
             } else {

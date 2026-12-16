@@ -422,6 +422,7 @@ export function setAttr(
   }
 
   if (classProperty) {
+    if (name === "class:") return t.unaryExpression("void", value);
     if (parts && parts[1] && parts[0] === "class") name = parts[1];
     return t.callExpression(
       t.memberExpression(

@@ -252,6 +252,36 @@ describe.each(["babel", "oxc"])("%s", compiler => {
       }
     });
 
+    test.each([false, true])("evaluates empty class keys with a static prefix %s", async prefix => {
+      const classes = '{"left\\u00a0right": on(), "": observe(on())}';
+      const source = `
+        import { render } from "@solidjs/web";
+        import { createSignal, flush } from "solid-js";
+        export function mount(host, observe) {
+          const [on, set] = createSignal(true);
+          const stop = render(() => <i class={${prefix ? '["base", ' + classes + "]" : classes}} />, host);
+          return { stop, set(value) { set(value); flush(); } };
+        }
+      `;
+      const { mount } = await loadModule(compile(compiler, hydratable, source));
+      const host = document.createElement("div");
+      const observe = vi.fn(value => value);
+      const { stop, set } = mount(host, observe);
+      try {
+        const node = host.firstChild;
+        const base = prefix ? ["base"] : [];
+        expect([...node.classList]).toEqual([...base, "left\u00a0right"]);
+        node.classList.add("external");
+        set(false);
+        expect([...node.classList]).toEqual([...base, "external"]);
+        set(true);
+        expect([...node.classList]).toEqual([...base, "external", "left\u00a0right"]);
+        expect(observe.mock.calls).toEqual([[true], [false], [true]]);
+      } finally {
+        stop();
+      }
+    });
+
     test("retains form feeds inside static attributes", async () => {
       const source = `export const view = () => <main><span title={"left\\fright"} data-end="ok" /></main>`;
       const runtime = await loadModule(compile(compiler, hydratable, source));
