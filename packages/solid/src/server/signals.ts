@@ -3389,35 +3389,56 @@ export function createProjection<T extends object = {}>(
         failure = { reason };
         logDone = true;
       };
-      const pump = () =>
-        (pumping ??= iter.next().then(
-          (r: IteratorResult<void | T>) => {
-            try {
-              if (disposed) {
-                const shouldClose = !r.done;
-                logDone = true;
-                if (shouldClose) close();
-                return;
-              }
-              if (r.done) {
-                logDone = true;
-                return;
-              }
-              const value = r.value;
-              if (value !== undefined && value !== draft) replaceState(draft, value as T);
-              log.push(patches.splice(0));
-            } catch (reason) {
-              fail(reason);
-              close();
-            } finally {
-              pumping = null;
+      const pump = (): Promise<void> => {
+        if (pumping) return pumping;
+        let wake!: () => void;
+        const turn = (pumping = new Promise<void>(resolve => (wake = resolve)));
+        let settled = false;
+        const release = () => {
+          pumping = null;
+          wake();
+        };
+        const reject = (reason: unknown, closeSource: boolean) => {
+          if (settled) return;
+          settled = true;
+          fail(reason);
+          if (closeSource) close();
+          release();
+        };
+        const fulfill = (r: IteratorResult<void | T>) => {
+          if (settled) return;
+          settled = true;
+          try {
+            if (disposed) {
+              const shouldClose = !r.done;
+              logDone = true;
+              if (shouldClose) close();
+              return;
             }
-          },
-          (reason: unknown) => {
-            pumping = null;
+            if (r.done) {
+              logDone = true;
+              return;
+            }
+            const value = r.value;
+            if (value !== undefined && value !== draft) replaceState(draft, value as T);
+            log.push(patches.splice(0));
+          } catch (reason) {
             fail(reason);
+            close();
+          } finally {
+            release();
           }
-        ));
+        };
+        const register = async () => {
+          try {
+            await iter.next().then(fulfill, (reason: unknown) => reject(reason, false));
+          } catch (reason) {
+            reject(reason, true);
+          }
+        };
+        void register();
+        return turn;
+      };
       const subscribe = async function* (): AsyncGenerator<T | PatchOp[]> {
         await deferred.promise;
         if (firstDone) return;

@@ -4118,7 +4118,7 @@ describe("Async Iterable — createProjection", () => {
     }
   );
 
-  test.each(["done", "value", "replacement"])(
+  test.each(["next", "then getter", "then method", "done", "value", "replacement"])(
     "projection trace readers share a failed continuation %s",
     async trap => {
       const { getProjectionTrace } = await import("../../src/server/signals.js");
@@ -4134,6 +4134,9 @@ describe("Async Iterable — createProjection", () => {
         .mockResolvedValueOnce({ done: false, value: { count: 0 } })
         .mockResolvedValueOnce({ done: false, value: { count: 1 } })
         .mockImplementationOnce(() => {
+          if (trap === "next") return fail();
+          if (trap === "then method") return { then: fail };
+          if (trap === "then getter") return Object.defineProperty({}, "then", { get: fail });
           if (trap === "replacement")
             return Promise.resolve({
               done: false,
@@ -4292,6 +4295,90 @@ describe("Async Iterable — createProjection", () => {
     expect(next).toHaveBeenCalledTimes(2);
     expect(close).toHaveBeenCalledTimes(1);
     expect(commit).not.toHaveBeenCalled();
+  });
+
+  test("a rejected pull registration reaches readers already waiting for the source", async () => {
+    const { getProjectionTrace } = await import("../../src/server/signals.js");
+    const { context, serializeLog } = createStreamTrackingContext();
+    sharedConfig.context = context;
+    const reason = new Error("registration");
+    const close = vi.fn();
+    const registration = Promise.withResolvers<void>();
+    const next = vi
+      .fn()
+      .mockResolvedValueOnce({ done: false, value: { count: 0 } })
+      .mockReturnValueOnce({ then: () => registration.promise })
+      .mockResolvedValue({ done: true });
+    const [dispose, trace] = createRoot(
+      stop => {
+        const state = createProjection(
+          (): AsyncIterable<{ count: number }> => ({
+            [Symbol.asyncIterator]: () => ({ next, return: close })
+          }),
+          { count: 0 }
+        );
+        return [stop, getProjectionTrace(state)!] as const;
+      },
+      { id: "t" }
+    );
+    try {
+      const first = serializeLog[0].value[Symbol.asyncIterator]();
+      const second = trace.subscribe()[Symbol.asyncIterator]();
+      for (const reader of [first, second])
+        expect((await reader.next()).value).toEqual({ count: 0 });
+      const firstError = expect(first.next()).rejects.toBe(reason);
+      const secondError = expect(second.next()).rejects.toBe(reason);
+      registration.reject(reason);
+      await Promise.all([firstError, secondError]);
+      expect(next).toHaveBeenCalledTimes(2);
+      expect(close).toHaveBeenCalledTimes(1);
+    } finally {
+      dispose();
+    }
+  });
+
+  test("a projection reader can join a continuation during the source pull", async () => {
+    const { getProjectionTrace } = await import("../../src/server/signals.js");
+    const { context, serializeLog } = createStreamTrackingContext();
+    sharedConfig.context = context;
+    let slow!: AsyncIterator<unknown>;
+    let joined!: Promise<IteratorResult<unknown>>;
+    let pulls = 0;
+    const source: AsyncIterable<{ count: number }> = {
+      [Symbol.asyncIterator]: () => ({
+        next() {
+          switch (++pulls) {
+            case 1:
+              return Promise.resolve({ done: false, value: { count: 0 } });
+            case 2:
+              joined = slow.next();
+              return Promise.resolve({ done: false, value: { count: 1 } });
+            default:
+              return Promise.resolve({ done: true, value: undefined });
+          }
+        }
+      })
+    };
+    const [dispose, trace] = createRoot(
+      stop => {
+        const state = createProjection(() => source, { count: 0 });
+        return [stop, getProjectionTrace(state)!] as const;
+      },
+      { id: "t" }
+    );
+    try {
+      const fast = serializeLog[0].value[Symbol.asyncIterator]();
+      slow = trace.subscribe()[Symbol.asyncIterator]();
+      for (const reader of [fast, slow]) expect((await reader.next()).value).toEqual({ count: 0 });
+      const batch = { done: false, value: [[["count"], 1]] };
+      expect(await fast.next()).toEqual(batch);
+      expect(await joined).toEqual(batch);
+      expect(pulls).toBe(2);
+      for (const reader of [fast, slow]) expect((await reader.next()).done).toBe(true);
+      expect(pulls).toBe(3);
+    } finally {
+      dispose();
+    }
   });
 
   test("server mode: error on second yield after successful first", async () => {
