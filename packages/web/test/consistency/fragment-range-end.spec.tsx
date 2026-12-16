@@ -110,3 +110,43 @@ it("keeps streamed content in its original parent when disconnection detaches th
     await page.cleanup();
   }
 });
+
+it.each(["prepend", "before end", "after end", "detach then insert"] as const)(
+  "retains sibling order when a disconnect callback inserts at %s",
+  async position => {
+    const tag = "x-insert-" + position.split(" ").join("-");
+    let insert: () => void;
+    customElements.define(
+      tag,
+      class extends HTMLElement {
+        disconnectedCallback() {
+          insert();
+        }
+      }
+    );
+    const page = bootPage(
+      `<main><template id="pl-x"></template><${tag}></${tag}><!--pl-x--><button>keep</button></main><template id="x"><b>ready</b></template>`
+    );
+    const main = page.container.querySelector("main")!;
+    const keep = main.querySelector("button")!;
+    const end = keep.previousSibling as Comment;
+    const added = document.createElement("i");
+    const ready = page.container.querySelector<HTMLTemplateElement>("#x")!.content.firstChild!;
+    insert = () => {
+      if (position === "detach then insert") main.remove();
+      if (position === "prepend") main.prepend(added);
+      else if (position === "before end") end.before(added);
+      else end.after(added);
+    };
+    try {
+      expect((globalThis as any).$dfr("x")).toBe(1);
+      expect([...main.childNodes]).toEqual(
+        position === "after end" || position === "detach then insert"
+          ? [ready, added, keep]
+          : [added, ready, keep]
+      );
+    } finally {
+      await page.cleanup();
+    }
+  }
+);
