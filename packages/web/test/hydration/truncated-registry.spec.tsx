@@ -68,7 +68,7 @@ function seedPendingRef(key: string, refIndex: number) {
 }
 
 describe("stream truncated with pending non-fragment registry refs", () => {
-  test("consumed and unconsumed keyed promises both reject instead of hanging", async () => {
+  test("rejects consumed promises and drops every retained key for a truncated promise", async () => {
     const { shell } = loadArtifact(scenario.name);
     const container = document.createElement("div");
     document.body.appendChild(container);
@@ -85,6 +85,7 @@ describe("stream truncated with pending non-fragment registry refs", () => {
     seedPendingRef("user[2]", 902);
 
     const hy = (globalThis as any)._$HY;
+    hy.r["user-alias"] = hy.r["user[2]"];
 
     // A router-style consumer claims one entry before the connection drops:
     // it adopts the promise and deletes the registry key (one-shot
@@ -127,6 +128,7 @@ describe("stream truncated with pending non-fragment registry refs", () => {
     // check misses and it fetches fresh instead of adopting a promise that
     // can never settle.
     expect("user[2]" in hy.r).toBe(false);
+    expect("user-alias" in hy.r).toBe(false);
 
     // The fragment path is untouched: the boundary still releases and
     // hydration still completes.

@@ -2774,38 +2774,41 @@ function watchTruncation(hy: any) {
 // Settled promises carry the status stamp (`.s`) the settle helpers write,
 // so they are skipped. The `_fr` declarations are the fragment pass's.
 function dropTruncatedRefs(hy: any): any[] {
-  const consumed: any[] = [];
   const R = (globalThis as any).$R;
-  if (!isObjectValue(R)) return consumed;
-  let registryKeys: Map<any, string> | undefined;
-  const sweep = (entry: any) => {
-    if (
-      !isObjectValue(entry) ||
-      typeof entry.f !== "function" ||
-      !entry.p ||
-      typeof entry.p.then !== "function" ||
-      entry.p.s
-    )
-      return;
-    if (!registryKeys) {
-      registryKeys = new Map();
-      for (const key in hy.r) registryKeys.set(hy.r[key], key);
+  const resolvers = new Map<any, any>();
+  if (isObjectValue(R)) {
+    const sweep = (entry: any) => {
+      if (
+        !isObjectValue(entry) ||
+        typeof entry.f !== "function" ||
+        !entry.p ||
+        typeof entry.p.then !== "function" ||
+        entry.p.s
+      )
+        return;
+      if (!resolvers.has(entry.p)) resolvers.set(entry.p, entry);
+    };
+    for (const key in R) {
+      const value = R[key];
+      if (Array.isArray(value)) for (const entry of value) sweep(entry);
+      else sweep(value);
     }
-    const key = registryKeys.get(entry.p);
-    if (key === undefined) consumed.push(entry);
-    else if (!key.endsWith("_fr")) delete hy.r[key];
-  };
-  for (const key in R) {
-    const value = R[key];
-    if (Array.isArray(value)) for (const entry of value) sweep(entry);
-    else sweep(value);
   }
-  return consumed;
+  if (resolvers.size) {
+    for (const key in hy.r) {
+      const promise = hy.r[key];
+      if (resolvers.has(promise)) {
+        resolvers.set(promise, null);
+        if (!key.endsWith("_fr")) delete hy.r[key];
+      }
+    }
+  }
+  return [...resolvers.values()];
 }
 
 function rejectTruncatedRefs(consumed: any[]) {
   for (const entry of consumed) {
-    if (entry.p.s) continue;
+    if (!entry || entry.p.s) continue;
     const err = new Error("Hydration value was truncated: the stream ended before it settled.");
     // Mirror seroval's failure helper: reject through the resolver and stamp
     // the promise's status for status-based readers.
