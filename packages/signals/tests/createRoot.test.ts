@@ -482,3 +482,44 @@ describe("peekNextChildId", () => {
     });
   });
 });
+
+it("releases each stale input once when its hook disposes the recovered effect", () => {
+  const events: string[] = [];
+  const [step, setStep] = createSignal(0);
+  const stop = createRoot(dispose => {
+    const [a] = createSignal(1, {
+      unobserved: () => {
+        events.push("a");
+        dispose();
+        events.push("disposed");
+      }
+    });
+    const [b] = createSignal(2, {
+      unobserved: () => {
+        events.push("b");
+      }
+    });
+    createEffect(
+      () => {
+        if (step() === 1) throw Error("retry");
+        return step() === 2 ? 7 : a() + b();
+      },
+      {
+        effect: n => {
+          events.push("deliver " + n);
+        },
+        error: () => {
+          events.push("error");
+        }
+      }
+    );
+    return dispose;
+  });
+  flush();
+  setStep(1);
+  flush();
+  setStep(2);
+  flush();
+  stop();
+  expect(events).toEqual(["deliver 3", "error", "deliver 7", "a", "b", "disposed"]);
+});

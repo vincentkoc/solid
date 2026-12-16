@@ -62,14 +62,13 @@ export function unlinkSubs(link: Link): Link | null {
 }
 
 export function trimStaleDeps(el: Computed<any>): void {
-  const depsTail = el._depsTail;
-  let toRemove = depsTail !== null ? depsTail._nextDep : el._deps;
-  if (toRemove !== null) {
-    do {
-      toRemove = unlinkSubs(toRemove);
-    } while (toRemove !== null);
-    if (depsTail !== null) depsTail._nextDep = null;
-    else el._deps = null;
+  for (;;) {
+    const tail = el._depsTail;
+    const link = tail !== null ? tail._nextDep : el._deps;
+    if (link === null) return;
+    if (tail !== null) tail._nextDep = link._nextDep;
+    else el._deps = link._nextDep;
+    unlinkSubs(link);
   }
 }
 
