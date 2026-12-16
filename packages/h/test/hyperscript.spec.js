@@ -330,6 +330,18 @@ describe("Test HyperScript", () => {
     }
   );
 
+  test("finishes a self-revisiting child getter before inserting its final value", () => {
+    const children = [];
+    let reads = 0;
+    Object.defineProperty(children, 0, {
+      get() {
+        return ++reads <= 18000 ? children : "leaf";
+      }
+    });
+    expect(mount(() => h("div", children)).textContent).toBe("leaf");
+    expect(reads).toBe(18003);
+  });
+
   test("nested-array children with functions are detected as multiExpression", () => {
     const [val, setVal] = createSignal("a");
     const el = mount(() => h("div", "x", ["y", () => val()]));

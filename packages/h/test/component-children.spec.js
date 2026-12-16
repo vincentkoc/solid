@@ -338,6 +338,23 @@ describe("callback prop wrap", () => {
     expect(reads).toBe(2);
   });
 
+  test("materializes a callback result whose getter repeatedly revisits its own array", () => {
+    const result = [];
+    let reads = 0;
+    Object.defineProperty(result, 0, {
+      get() {
+        return ++reads <= 6000 ? result : h("span", "ok");
+      }
+    });
+    const Label = props => {
+      let child = props.callback(1);
+      for (let i = 0; i <= 6000; i++) child = child[0];
+      return child;
+    };
+    expect(mount(() => h(Label, { callback: _ => result })).outerHTML).toBe("<span>ok</span>");
+    expect(reads).toBe(6001);
+  });
+
   test("keeps a permanent array cycle catchable", () => {
     const ring = Array.from({ length: 2049 }, () => []);
     let laps = 0;

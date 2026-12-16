@@ -40,7 +40,12 @@ function resolveThunks(value: any, ancestors?: Set<any[]>): any {
   if (typeof value === "function" && value[$ELEMENT]) return resolveThunks(value(), ancestors);
   if (!Array.isArray(value)) return value;
 
-  const frame = (input: any[]) => ({ input, output: new Array(input.length), index: 0 });
+  const frame = (input: any[], added = true) => ({
+    input,
+    output: new Array(input.length),
+    index: 0,
+    added
+  });
   let current = frame(value);
   const parents: (typeof current)[] = [];
   const active = ancestors ?? new Set([value]);
@@ -49,22 +54,22 @@ function resolveThunks(value: any, ancestors?: Set<any[]>): any {
       const child = current.input[current.index];
       if (!Array.isArray(child)) {
         current.output[current.index++] = resolveThunks(child, ancestors);
-      } else if (active.has(child)) {
-        current.output[current.index++] = resolveThunks(child, active);
       } else {
-        active.add(child);
-        if (ancestors && parents.length === FRAMES_PER_CALL) {
+        const added = !active.has(child);
+        if (added) active.add(child);
+        const revisit = !added && (!ancestors || parents.length > 0);
+        if (revisit || (ancestors && parents.length === FRAMES_PER_CALL)) {
           current.output[current.index++] = resolveThunks(child, active);
-          active.delete(child);
+          if (added) active.delete(child);
         } else {
           parents.push(current);
-          current = frame(child);
+          current = frame(child, added);
         }
       }
     } else {
       const parent = parents.pop();
       if (!parent) return current.output;
-      active.delete(current.input);
+      if (current.added) active.delete(current.input);
       parent.output[parent.index++] = current.output;
       current = parent;
     }
@@ -191,7 +196,10 @@ function walkChildLists(
       const child = visit(frame.items, frame.index++);
       if (child !== false) {
         if (child) {
-          if (child.items === frame.items || parents?.length === FRAMES_PER_CALL)
+          if (
+            parents?.length &&
+            (child.items === frame.items || parents.length === FRAMES_PER_CALL)
+          )
             walkChildLists(child, visit);
           else {
             (parents ??= []).push(frame);
