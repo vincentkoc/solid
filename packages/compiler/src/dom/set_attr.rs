@@ -268,7 +268,6 @@ impl<'a> AstDomTransform<'a, '_> {
         self.member_assignment_expression(span, object, property, value)
     }
 
-    /// `<object>.<property> = <value>`
     pub(crate) fn member_assignment_expression(
         &self,
         span: Span,
@@ -276,13 +275,22 @@ impl<'a> AstDomTransform<'a, '_> {
         property: &str,
         value: Expression<'a>,
     ) -> Expression<'a> {
-        let target =
+        let target = if oxc_syntax::identifier::is_identifier_name(property) {
             AssignmentTarget::StaticMemberExpression(self.ast().alloc_static_member_expression(
                 span,
                 object,
                 self.ast().identifier_name(span, self.ast().ident(property)),
                 false,
-            ));
+            ))
+        } else {
+            let key = self
+                .ast()
+                .expression_string_literal(span, self.ast().str(property), None);
+            AssignmentTarget::ComputedMemberExpression(
+                self.ast()
+                    .alloc_computed_member_expression(span, object, key, false),
+            )
+        };
         self.ast()
             .expression_assignment(span, AssignmentOperator::Assign, target, value)
     }

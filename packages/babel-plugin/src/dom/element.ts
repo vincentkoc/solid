@@ -508,7 +508,10 @@ export function setAttr(
         value
       ]);
     }
-    return t.assignmentExpression("=", t.memberExpression(elem, t.identifier(name)), value);
+    const member = t.isValidIdentifier(name, false)
+      ? t.memberExpression(elem, t.identifier(name))
+      : t.memberExpression(elem, t.stringLiteral(name), true);
+    return t.assignmentExpression("=", member, value);
   }
 
   const ns = name.indexOf(":") > -1 && Namespaces[name.split(":")[0]];

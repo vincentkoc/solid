@@ -180,6 +180,36 @@ describe.each(["babel", "oxc"])("%s", compiler => {
       }
     );
 
+    test("assigns hyphenated DOM properties by their exact names", async () => {
+      const source = `
+        import { createSignal, flush } from "solid-js";
+        import { render } from "@solidjs/web";
+
+        export function mount(host, initial) {
+          const [value, setValue] = createSignal(initial);
+          const dispose = render(() => <i prop:static-name="kept" prop:live-name={value()} />, host);
+          return { dispose, update(next) { setValue(next); flush(); } };
+        }
+      `;
+      const { mount } = await loadModule(compile(compiler, hydratable, source));
+      const host = document.createElement("div");
+      const initial = {},
+        next = {};
+      const { dispose, update } = mount(host, initial);
+      try {
+        const node = host.firstChild;
+        expect(node["static-name"]).toBe("kept");
+        expect(node["live-name"]).toBe(initial);
+        expect(node.hasAttribute("static-name")).toBe(false);
+        expect(node.hasAttribute("live-name")).toBe(false);
+        update(next);
+        expect(host.firstChild).toBe(node);
+        expect(node["live-name"]).toBe(next);
+      } finally {
+        dispose();
+      }
+    });
+
     test("retains form feeds inside static attributes", async () => {
       const source = `export const view = () => <main><span title={"left\\fright"} data-end="ok" /></main>`;
       const runtime = await loadModule(compile(compiler, hydratable, source));
