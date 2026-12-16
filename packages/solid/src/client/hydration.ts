@@ -591,7 +591,8 @@ export function subFetch<T>(fn: (prev?: T) => any, prev?: T) {
     // the MockPromise swap can't intercept it), so a rejecting compute
     // (#2997: server-rejected async adopted on the client) must be observed
     // here or it surfaces as an unhandled rejection.
-    if (result && hasCallableThen(result)) result.then(undefined, noop);
+    const then = result && result.then;
+    if (typeof then === "function") Reflect.apply(then, result, [undefined, noop]);
     // D-42 (dev, CAUGHT_REACTIVE_READ): a flight-shaped trace result carries
     // a read's throw as its rejection (an async body's, a generator's first
     // pull) — the throw continuing, not a catch — and the discarded flight
@@ -600,7 +601,7 @@ export function subFetch<T>(fn: (prev?: T) => any, prev?: T) {
     if (
       IS_DEV &&
       result &&
-      (hasCallableThen(result) || typeof result[Symbol.asyncIterator] === "function")
+      (typeof then === "function" || typeof result[Symbol.asyncIterator] === "function")
     )
       forgetThrownRead();
     return result;

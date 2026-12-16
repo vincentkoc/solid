@@ -2482,6 +2482,26 @@ describe("live-branded sources — automatic takeover", () => {
     };
   }
 
+  test("reads a discarded thenable's handler once and calls it on its receiver", () => {
+    const handle = vi.fn((_resolve: unknown, reject: () => void) => reject());
+    Object.defineProperty(handle, "call", { value: undefined });
+    const get = vi.fn(() => handle);
+    const result = Object.defineProperty({}, "then", { get });
+    startHydration({ t0: "server" });
+    const [read, dispose] = createRoot(stop => [createMemo(() => result), stop] as const, {
+      id: "t"
+    });
+    try {
+      flush();
+      expect(read()).toBe("server");
+    } finally {
+      dispose();
+    }
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(handle.mock.contexts).toHaveLength(1);
+    expect(handle.mock.contexts[0]).toBe(result);
+  });
+
   test("memo adopts the serialized value, then re-runs the live compute after hydration", async () => {
     // The server took the live source's first value and closed (auto-hybrid):
     // the payload carries a plain settled value.
