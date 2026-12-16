@@ -3547,7 +3547,7 @@ function removeOwnedChildren(parent, current) {
   if (isArray(current)) {
     for (let i = 0; i < current.length; i++) {
       const el = current[i];
-      if (el.parentNode === parent) el.remove();
+      if (el?.parentNode === parent) el.remove();
     }
   } else if (current.nodeType) {
     if (current.parentNode === parent) current.remove();

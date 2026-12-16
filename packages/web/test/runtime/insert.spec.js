@@ -54,6 +54,21 @@ describe("r.insert", () => {
     }
   );
 
+  it.each([false, true, null, undefined])(
+    "skips a non-rendered child in the initial array on clear (%s)",
+    skipped => {
+      const parent = document.createElement("section");
+      const old = [document.createElement("form"), skipped, document.createElement("b")];
+      r.insert(parent, old);
+      const foreign = parent.appendChild(document.createElement("aside"));
+
+      r.insert(parent, null, undefined, old);
+
+      expect(parent.childNodes).toHaveLength(1);
+      expect(parent.firstChild).toBe(foreign);
+    }
+  );
+
   it("keeps a reversed run in its region when another slot claims the front", () => {
     const parent = document.body.appendChild(document.createElement("section"));
     const [a, b, c, d] = ["a", "b", "i", "u"].map(tag => document.createElement(tag));
