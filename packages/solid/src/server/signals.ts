@@ -877,99 +877,101 @@ const LIVE_SOURCE = Symbol.for("solid.LiveSource");
  * not merely opened — so a face that prepares a value for the serializer
  * holds its place before a faster reader can be the last one out. Seats
  * and the runtime's own channel wrappers are recognized and passed through
- * (`sharedChannels`), so a value prepared twice is not wrapped twice.
+ * so a value prepared twice is not wrapped twice.
  *
  * Projections don't go through this: a projection's generator is its own
  * (its yields mutate the draft), and its multi-consumer form is the trace
  * (`getProjectionTrace`).
  */
-type SharedSource = {
-  /** A new seat: its cursor is registered now, pulled later. */
-  open(): AsyncIterator<any>;
-};
-const sharedSources = new WeakMap<object, SharedSource>();
-const sharedChannels = new WeakSet<object>();
+type OpenSharedSeat = () => AsyncIterator<any>;
+const sharedSources = new WeakMap<object, OpenSharedSeat | null>();
 
-function createSharedSource(source: AsyncIterable<any>): SharedSource {
-  const log: any[] = [];
-  let base = 0; // sequence index of log[0]
+function createSharedSource(source: AsyncIterable<any>): OpenSharedSeat {
+  type Slot = { readers: number; value?: any; next?: Slot };
+  const slot = (): Slot => ({ readers: 0, next: undefined, value: undefined });
+  let head = slot();
+  let tail = head;
+  let consumers = 0;
   let done = false;
   let failure: { error: any } | undefined;
   let iter: AsyncIterator<any> | undefined;
   let step: Promise<void> | undefined;
-  const cursors = new Set<{ i: number }>();
-  const settle = (r?: IteratorResult<any>, error?: { error: any }) => {
-    step = undefined;
-    if (done) return; // closed under an in-flight step: nothing more lands
-    if (error) {
-      failure = error;
+  const fail = (error: unknown) => {
+    if (!done) {
+      failure = { error };
       done = true;
-    } else if (r!.done) done = true;
-    else log.push(r!.value);
+    }
+    step = undefined;
+  };
+  const accept = (result: IteratorResult<any>) => {
+    try {
+      if (!done && result.done) done = true;
+      if (!done) {
+        const value = result.value;
+        if (!done) {
+          tail.value = value;
+          tail = tail.next = slot();
+        }
+      }
+    } catch (error) {
+      if (!done) failure = { error };
+    }
+    step = undefined;
   };
   const pull = () => {
-    if (!step) {
-      try {
-        if (!iter) iter = source[Symbol.asyncIterator]();
-        step = Promise.resolve(iter.next()).then(
-          r => settle(r),
-          error => settle(undefined, { error })
-        );
-      } catch (error) {
-        settle(undefined, { error });
-        return Promise.resolve();
+    if (step) return step;
+    const starting = (step = Promise.resolve());
+    try {
+      iter ??= source[Symbol.asyncIterator]();
+      if (!done) {
+        const registered = Promise.resolve(iter.next()).then(accept, fail);
+        if (step === starting) step = registered;
+        return registered;
       }
+      closeAsyncIterator(iter);
+      step = undefined;
+    } catch (error) {
+      fail(error);
     }
-    return step;
+    return starting;
   };
-  const trim = () => {
-    let min = Infinity;
-    for (const c of cursors) if (c.i < min) min = c.i;
-    if (min !== Infinity && min > base) {
-      log.splice(0, min - base);
-      base = min;
-    }
-  };
-  return {
-    open() {
-      const cursor = { i: base };
-      let finished = false;
-      cursors.add(cursor);
-      const leave = () => {
-        if (finished) return;
-        finished = true;
-        cursors.delete(cursor);
-        if (cursors.size === 0) {
-          if (!done) {
-            done = true;
-            if (iter) closeAsyncIterator(iter);
-          }
-        } else trim();
-      };
-      const next = (): Promise<IteratorResult<any>> => {
-        if (finished) return Promise.resolve({ done: true, value: undefined });
-        if (cursor.i - base < log.length) {
-          const value = log[cursor.i - base];
-          cursor.i++;
-          trim();
+  return () => {
+    let cursor: Slot | undefined = head;
+    cursor.readers++;
+    consumers++;
+    const move = (to?: Slot) => {
+      if (!cursor) return;
+      cursor.readers--;
+      cursor = to;
+      if (to) to.readers++;
+      else consumers--;
+      if (consumers) {
+        while (!head.readers && head.next) head = head.next;
+      } else if (!done) {
+        done = true;
+        if (iter) closeAsyncIterator(iter);
+      }
+    };
+    const next = (): Promise<IteratorResult<any>> => {
+      if (cursor) {
+        if (cursor.next) {
+          const value = cursor.value;
+          move(cursor.next);
           return Promise.resolve({ done: false, value });
         }
-        if (done) {
-          leave();
-          return failure
-            ? Promise.reject(failure.error)
-            : Promise.resolve({ done: true, value: undefined });
-        }
-        return pull().then(next);
-      };
-      return {
-        next,
-        return(value?: any) {
-          leave();
-          return Promise.resolve({ done: true, value });
-        }
-      };
-    }
+        if (!done && !failure) return pull().then(next);
+        move();
+        if (failure) return Promise.reject(failure.error);
+      }
+      return iteratorDone();
+    };
+    return {
+      next,
+      return(value?: any) {
+        move();
+        return iteratorDone(value);
+      }
+    };
   };
 }
 
@@ -982,28 +984,24 @@ function createSharedSource(source: AsyncIterable<any>): SharedSource {
  * own iterable reads; the client has no server render to share under.
  */
 export function shareAsyncIterable<T>(source: AsyncIterable<T>): AsyncIterable<T> {
-  if (sharedChannels.has(source)) return source;
-  let shared = sharedSources.get(source);
-  if (!shared) sharedSources.set(source, (shared = createSharedSource(source)));
-  let reserved: AsyncIterator<T> | undefined = shared.open();
+  let open = sharedSources.get(source);
+  if (open === null) return source;
+  if (!open) sharedSources.set(source, (open = createSharedSource(source)));
+  let reserved: AsyncIterator<T> | undefined = open();
   const seat: AsyncIterable<T> = {
     [Symbol.asyncIterator]() {
-      if (reserved) {
-        const cursor = reserved;
-        reserved = undefined;
-        return cursor;
-      }
-      return shared!.open();
+      const cursor = reserved ?? open!();
+      reserved = undefined;
+      return cursor;
     }
   };
   if ((source as any)[LIVE_SOURCE]) (seat as any)[LIVE_SOURCE] = true;
-  sharedChannels.add(seat);
-  return seat;
+  return asSharedChannel(seat);
 }
 
 /** The runtime's own serialized channel over a node's read: passes the border walk untouched. */
 function asSharedChannel<T>(channel: AsyncIterable<T>): AsyncIterable<T> {
-  sharedChannels.add(channel);
+  sharedSources.set(channel, null);
   return channel;
 }
 
@@ -2590,11 +2588,15 @@ function closeIteratorOnce<T>(iter: () => AsyncIterator<T>) {
   };
 }
 
+function iteratorDone(value?: any): Promise<IteratorReturnResult<any>> {
+  return Promise.resolve({ done: true, value });
+}
+
 function tappedCloser<T>(iter: () => AsyncIterator<T>) {
   const close = closeIteratorOnce(iter);
   return (value?: any): Promise<IteratorResult<T>> => {
     close(value);
-    return Promise.resolve({ done: true, value });
+    return iteratorDone(value);
   };
 }
 

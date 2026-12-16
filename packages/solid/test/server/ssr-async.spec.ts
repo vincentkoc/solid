@@ -7069,6 +7069,299 @@ describe("Promise-of-AsyncIterable flattening", () => {
       return out;
     }
 
+    test("an empty shared source slot ignores inherited iterator fields", async () => {
+      const seat = shareAsyncIterable(
+        (async function* () {
+          yield 9;
+        })()
+      )[Symbol.asyncIterator]();
+      const original = Object.getOwnPropertyDescriptor(Object.prototype, "next");
+      let first: Promise<IteratorResult<number>>;
+      try {
+        Object.defineProperty(Object.prototype, "next", { configurable: true, value: 7 });
+        first = seat.next();
+      } finally {
+        if (original) Object.defineProperty(Object.prototype, "next", original);
+        else Reflect.deleteProperty(Object.prototype, "next");
+      }
+      expect(await first).toEqual({ done: false, value: 9 });
+      expect((await seat.next()).done).toBe(true);
+    });
+
+    test.each(["open", "next", "done", "value"])(
+      "shares a pull reentered during %s",
+      async phase => {
+        let opens = 0;
+        let pulls = 0;
+        let closes = 0;
+        let second: AsyncIterator<number>;
+        let pending: Promise<IteratorResult<number>> | undefined;
+        let joined = false;
+        const join = (stage: string) => {
+          if (phase !== stage || joined) return;
+          joined = true;
+          pending = second.next();
+        };
+        const source: AsyncIterable<number> = {
+          [Symbol.asyncIterator]() {
+            opens++;
+            join("open");
+            return {
+              async next() {
+                const n = ++pulls;
+                join("next");
+                return {
+                  get done(): false {
+                    join("done");
+                    return false;
+                  },
+                  get value() {
+                    join("value");
+                    return n;
+                  }
+                };
+              },
+              async return() {
+                closes++;
+                return { done: true, value: undefined };
+              }
+            };
+          }
+        };
+        const first = shareAsyncIterable(source)[Symbol.asyncIterator]();
+        second = shareAsyncIterable(source)[Symbol.asyncIterator]();
+        expect(await first.next()).toEqual({ done: false, value: 1 });
+        expect(await pending).toEqual({ done: false, value: 1 });
+        await first.return!();
+        await second.return!();
+        expect([opens, pulls, closes]).toEqual([1, 1, 1]);
+      }
+    );
+
+    test.each(["done", "value"])("a seat leaving in %s discards the result", async phase => {
+      let reader: AsyncIterator<number>;
+      let reads = 0;
+      let closes = 0;
+      const source: AsyncIterable<number> = {
+        [Symbol.asyncIterator]: () => ({
+          async next() {
+            return {
+              get done(): false {
+                if (phase === "done") void reader.return!();
+                return false;
+              },
+              get value() {
+                reads++;
+                if (phase === "value") void reader.return!();
+                return 7;
+              }
+            };
+          },
+          async return() {
+            closes++;
+            return { done: true, value: undefined };
+          }
+        })
+      };
+      reader = shareAsyncIterable(source)[Symbol.asyncIterator]();
+      expect(await reader.next()).toEqual({ done: true, value: undefined });
+      const late = shareAsyncIterable(source)[Symbol.asyncIterator]();
+      expect(await late.next()).toEqual({ done: true, value: undefined });
+      expect(reads).toBe(phase === "done" ? 0 : 1);
+      expect(closes).toBe(1);
+    });
+
+    test.each(["done", "value"])("a pull delivered inline stays shared in %s", async phase => {
+      let peer: AsyncIterator<number>;
+      let second: Promise<IteratorResult<number>> | undefined;
+      let pulls = 0;
+      const join = (stage: string) => {
+        if (phase === stage && pulls === 1) second = peer.next();
+      };
+      const source: AsyncIterable<number> = {
+        [Symbol.asyncIterator]: () => ({
+          next() {
+            const n = ++pulls;
+            const result = {
+              get done(): false {
+                join("done");
+                return false;
+              },
+              get value() {
+                join("value");
+                return n;
+              }
+            };
+            const step = Promise.resolve<IteratorResult<number>>(result);
+            Object.defineProperty(step, "then", {
+              value: (accept: (r: IteratorResult<number>) => unknown) =>
+                Promise.resolve(accept(result))
+            });
+            return step;
+          }
+        })
+      };
+      const first = shareAsyncIterable(source)[Symbol.asyncIterator]();
+      peer = shareAsyncIterable(source)[Symbol.asyncIterator]();
+      expect(await first.next()).toEqual({ done: false, value: 1 });
+      expect(await second).toEqual({ done: false, value: 1 });
+      expect(pulls).toBe(1);
+      expect(await first.next()).toEqual({ done: false, value: 2 });
+      await first.return!();
+      await peer.return!();
+    });
+
+    test.each(["done", "value"])(
+      "a failed %s getter leaves cleanup to the last seat",
+      async field => {
+        for (const cancel of [false, true]) {
+          const reason = new Error(field);
+          let closes = 0;
+          async function* values() {
+            try {
+              yield 1;
+            } finally {
+              closes++;
+            }
+          }
+          const generator = values();
+          const source: AsyncIterable<number> = {
+            [Symbol.asyncIterator]: () => ({
+              async next() {
+                const result = await generator.next();
+                Object.defineProperty(result, field, {
+                  get() {
+                    throw reason;
+                  }
+                });
+                return result;
+              },
+              return: () => generator.return(undefined)
+            })
+          };
+          const a = shareAsyncIterable(source)[Symbol.asyncIterator]();
+          const b = shareAsyncIterable(source)[Symbol.asyncIterator]();
+          await expect(a.next()).rejects.toBe(reason);
+          expect(closes).toBe(0);
+          if (cancel) await b.return!();
+          else await expect(b.next()).rejects.toBe(reason);
+          await a.return!();
+          await b.return!();
+          expect(closes).toBe(1);
+        }
+      }
+    );
+
+    test("a pull registers through the source promise before the last seat leaves", async () => {
+      let other: AsyncIterator<number>;
+      let registrations = 0;
+      let closes = 0;
+      const source: AsyncIterable<number> = {
+        [Symbol.asyncIterator]: () => ({
+          next() {
+            const step = Promise.resolve<IteratorResult<number>>({ done: false, value: 7 });
+            const then = step.then.bind(step);
+            step.then = (accept, reject) => {
+              registrations++;
+              void other.return!();
+              return then(accept, reject);
+            };
+            return step;
+          },
+          async return() {
+            closes++;
+            return { done: true, value: undefined };
+          }
+        })
+      };
+      const reader = shareAsyncIterable(source)[Symbol.asyncIterator]();
+      other = shareAsyncIterable(source)[Symbol.asyncIterator]();
+      expect(await reader.next()).toEqual({ done: false, value: 7 });
+      await reader.return!();
+      expect(registrations).toBe(1);
+      expect(closes).toBe(1);
+    });
+
+    test("a reader observes the promise returned by source registration", async () => {
+      let deliveries = 0;
+      const step = Promise.resolve<IteratorResult<number>>({ done: false, value: 9 });
+      const register = step.then.bind(step);
+      step.then = (accept, reject) => {
+        const registered = register(accept, reject);
+        const then = registered.then.bind(registered);
+        registered.then = (onValue, onError) => {
+          deliveries++;
+          return then(onValue, onError);
+        };
+        return registered;
+      };
+      const reader = shareAsyncIterable({
+        [Symbol.asyncIterator]: () => ({ next: () => step })
+      })[Symbol.asyncIterator]();
+      expect(await reader.next()).toEqual({ done: false, value: 9 });
+      expect(deliveries).toBe(1);
+      await reader.return!();
+    });
+
+    test("replays a throwing result accessor once to each seat", async () => {
+      const error = new Error("value");
+      let pulls = 0;
+      const source: AsyncIterable<number> = {
+        [Symbol.asyncIterator]: () => ({
+          async next() {
+            pulls++;
+            return {
+              done: false,
+              get value(): number {
+                throw error;
+              }
+            };
+          }
+        })
+      };
+      const a = shareAsyncIterable(source)[Symbol.asyncIterator]();
+      const b = shareAsyncIterable(source)[Symbol.asyncIterator]();
+      await expect(a.next()).rejects.toBe(error);
+      await expect(b.next()).rejects.toBe(error);
+      expect((await a.next()).done).toBe(true);
+      expect((await b.next()).done).toBe(true);
+      expect(pulls).toBe(1);
+    });
+
+    test.each([false, true])(
+      "handles a seat leaving during iterator acquisition (other seat: %s)",
+      async other => {
+        let seat: AsyncIterator<string>;
+        let closes = 0;
+        let pulls = 0;
+        const source: AsyncIterable<string> = {
+          [Symbol.asyncIterator]() {
+            void seat.return!();
+            return {
+              async next() {
+                pulls++;
+                return { done: false, value: "value" };
+              },
+              async return() {
+                closes++;
+                return { done: true, value: undefined };
+              }
+            };
+          }
+        };
+        seat = shareAsyncIterable(source)[Symbol.asyncIterator]();
+        const second = other ? shareAsyncIterable(source)[Symbol.asyncIterator]() : undefined;
+        expect((await seat.next()).done).toBe(true);
+        if (second) {
+          expect(await second.next()).toEqual({ done: false, value: "value" });
+          expect(closes).toBe(0);
+          await second.return!();
+        }
+        expect(pulls).toBe(other ? 1 : 0);
+        expect(closes).toBe(1);
+      }
+    );
+
     test("every seat sees the whole sequence; the source is opened and pumped once", async () => {
       const stream = controlledStream<string>();
       const a = drain(shareAsyncIterable(stream.iterable));
