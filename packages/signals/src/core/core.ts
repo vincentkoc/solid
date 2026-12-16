@@ -7,6 +7,7 @@ import {
   parkLoadingWindow,
   releaseFlightTeardown,
   releaseIfSettledUnobserved,
+  releaseSettledBatch,
   retryReaches,
   settleErroredDependents,
   settlePendingSource,
@@ -678,7 +679,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
           REACTIVE_PROBE_UNANSWERED)) |
       (create ? el._flags & REACTIVE_SNAPSHOT_STALE : 0);
     context = oldcontext;
-    if (released) for (const node of released) releaseIfSettledUnobserved(node);
+    releaseSettledBatch(released);
     // A pending pass on a `refresh()`, or one that read only committed values,
     // is a quiet re-ask (F-9). Asked only of a pending pass: the dep walk is too dear.
     if (linked && !reask && el._statusFlags & STATUS_PENDING) reask = !!passHook!(el, 1);

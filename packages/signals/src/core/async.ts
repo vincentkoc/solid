@@ -171,6 +171,10 @@ export function releaseIfSettledUnobserved(node: Computed<any>): void {
     node._flags & REACTIVE_IN_HEAP ? (node._flags |= REACTIVE_RELEASE_AFTER) : unobserved(node);
 }
 
+export function releaseSettledBatch(nodes: Computed<any>[] | undefined): void {
+  if (nodes) for (const node of nodes) releaseIfSettledUnobserved(node);
+}
+
 // After an error propagates, release stranded lazy nodes. Collect first so
 // `unobserved()` never unlinks under the walk.
 export function releaseSettledDependents(el: Computed<any>): void {
@@ -178,7 +182,7 @@ export function releaseSettledDependents(el: Computed<any>): void {
   walkDependents(el, (node, seen) => {
     if (!seen && !node._subs && node._config & CONFIG_AUTO_DISPOSE) (candidates ??= []).push(node);
   });
-  if (candidates) for (const node of candidates) releaseIfSettledUnobserved(node);
+  releaseSettledBatch(candidates);
 }
 
 /** An error a held node's pass found is an answer of that frame, staged like
@@ -305,7 +309,7 @@ export function settlePendingSource(el: Computed<any>, source: Computed<any> = e
   });
 
   // Queued nodes release at their pass's tail (#4474).
-  if (released) for (const node of released) releaseIfSettledUnobserved(node);
+  releaseSettledBatch(released);
 
   if (scheduled) schedule();
 }
