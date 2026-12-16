@@ -1,5 +1,5 @@
 import { targetOf } from "../_thin/target.js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   $TARGET,
   $TRACK,
@@ -414,5 +414,37 @@ describe("the key-set check is scoped to the current pass", () => {
       'B:{"f0":0,"f1":1,"f2":2,"zzz":1}',
       "C:true"
     ]);
+  });
+});
+
+it("enumerates a wide chained record without scanning its inherited keys for every slot", () => {
+  const label = Symbol("label");
+  const fields = Array.from({ length: 256 }, (_, i) => `field-${i}`);
+  const raw = { ...Object.fromEntries(fields.map(key => [key, 1])), [label]: 2 };
+  const keys = Reflect.ownKeys(raw);
+  createRoot(dispose => {
+    const [source] = createStore(raw);
+    const [view] = createOptimisticStore(source);
+    createMemo(() => keys.map(key => Reflect.get(view, key)))();
+    const includes = Array.prototype.includes;
+    let scans = 0;
+    const spy = vi.spyOn(Array.prototype, "includes").mockImplementation(function (
+      this: unknown[],
+      key,
+      from
+    ) {
+      if (this.length === keys.length && this[0] === fields[0] && this[this.length - 1] === label)
+        scans++;
+      return includes.call(this, key, from);
+    });
+    let result: PropertyKey[];
+    try {
+      result = Reflect.ownKeys(view);
+    } finally {
+      spy.mockRestore();
+      dispose();
+    }
+    expect(result).toEqual(keys);
+    expect(scans).toBeLessThanOrEqual(8);
   });
 });

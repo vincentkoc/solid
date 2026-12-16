@@ -667,9 +667,12 @@ function keysOf(t: Target): OwnKey[] {
       key => n?.[key] === undefined || peek(n[key], t) !== ABSENT
     );
     const at = out.length;
-    if (n !== null)
+    if (n !== null) {
+      const inherited = t.q > 8 && new Set(out);
       for (const key of Reflect.ownKeys(n))
-        if (!out.includes(key) && valueOf(t, key) !== ABSENT) out.push(key);
+        if (!(inherited ? inherited.has(key) : out.includes(key)) && valueOf(t, key) !== ABSENT)
+          out.push(key);
+    }
     return ordered(out, at);
   }
   const keys = ownOf(t.v);
