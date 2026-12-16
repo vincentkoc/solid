@@ -250,6 +250,69 @@ describe("Test HyperScript", () => {
     expect(el.textContent).toBe("prefix:world");
   });
 
+  test("renders deeply nested array children and updates the inner expression", () => {
+    const [value, setValue] = createSignal("a");
+    let nested = [value, "right"];
+    for (let i = 0; i < 32768; i++) nested = [nested];
+    const el = mount(() => h("div", "left", nested));
+    expect(el.textContent).toBe("leftaright");
+    setValue("b");
+    flush();
+    expect(el.textContent).toBe("leftbright");
+  });
+
+  test("renders reused child arrays each time, including arrays returned by a thunk", () => {
+    const shared = ["a", h("b", "b")];
+    const Inner = () => [h("i", "c"), "d"];
+    const el = mount(() => h("div", [shared, h(Inner), shared]));
+    expect(el.innerHTML).toBe("a<b>b</b><i>c</i>da<b>b</b>");
+  });
+
+  test("allows an indexed getter to revisit its array before leaving the cycle", () => {
+    let reads = 0;
+    const nested = [];
+    Object.defineProperty(nested, 0, {
+      get() {
+        return ++reads <= 3 ? nested : "leaf";
+      }
+    });
+    expect(mount(() => h("div", nested)).textContent).toBe("leaf");
+    expect(reads).toBe(6);
+    const cycle = [];
+    cycle.push(cycle);
+    expect(() => mount(() => h("div", cycle))).toThrow(RangeError);
+  });
+
+  test.each([false, true])("keeps endlessly generated child arrays catchable (%s)", skipScan => {
+    let reads = 0;
+    const base = [0];
+    const handler = {
+      get(target, key, receiver) {
+        if (key !== "0") return Reflect.get(target, key, receiver);
+        if (++reads > 400000) throw new Error("unbounded child traversal");
+        return new Proxy(base, handler);
+      }
+    };
+    const expanding = new Proxy(base, handler);
+    let unwound = 0;
+    let error;
+    function descend() {
+      try {
+        descend();
+      } catch {}
+      if (++unwound === 2048) {
+        try {
+          mount(() => (skipScan ? h("div", () => null, expanding) : h("div", expanding)));
+        } catch (caught) {
+          error = caught;
+        }
+      }
+    }
+    descend();
+    expect(reads).toBeGreaterThan(0);
+    expect(error).toBeInstanceOf(RangeError);
+  });
+
   test("nested-array children with functions are detected as multiExpression", () => {
     const [val, setVal] = createSignal("a");
     const el = mount(() => h("div", "x", ["y", () => val()]));

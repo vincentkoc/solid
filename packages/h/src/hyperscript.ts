@@ -174,13 +174,44 @@ function isNode(value: object): value is Node {
   }
 }
 
+interface ChildList {
+  items: any[];
+  index: number;
+}
+
+function walkChildLists(
+  first: ChildList,
+  visit: (list: any[], index: number) => ChildList | false | void
+) {
+  let parents: ChildList[] | undefined;
+  let frame = first;
+  for (;;) {
+    if (frame.index < frame.items.length) {
+      const child = visit(frame.items, frame.index++);
+      if (child !== false) {
+        if (child) {
+          if (child.items === frame.items || parents?.length === 32) walkChildLists(child, visit);
+          else {
+            (parents ??= []).push(frame);
+            frame = child;
+          }
+        }
+        continue;
+      }
+    }
+    const parent = parents?.pop();
+    if (!parent) return;
+    frame = parent;
+  }
+}
+
 function materialize(args: any[]): ExpandableNode | ExpandableNode[] {
   let e: ExpandableNode | undefined;
   let classes: string[] = [];
   let multiExpression = false;
   args = args.slice();
 
-  function item(l: any) {
+  function item(l: any): ChildList | void {
     if (l == null) return;
     const type = typeof l;
     if ("string" === type) {
@@ -196,7 +227,7 @@ function materialize(args: any[]): ExpandableNode | ExpandableNode[] {
     ) {
       (e as Node).appendChild(document.createTextNode(l.toString()));
     } else if (Array.isArray(l)) {
-      for (let i = 0; i < l.length; i++) item(l[i]);
+      return { items: l, index: 0 };
     } else if (type === "object" && isNode(l)) {
       insert(e as Element, l, multiExpression ? null : undefined);
     } else if ("object" === type) {
@@ -239,7 +270,7 @@ function materialize(args: any[]): ExpandableNode | ExpandableNode[] {
         // downstream sees nodes and `insert` never re-invokes a thunk (#5072).
         e = resolveThunks(createComponent(l, componentProps(src, args)));
         args = [];
-      } else if ((l as any)[$ELEMENT]) item(l());
+      } else if ((l as any)[$ELEMENT]) return item(l());
       else {
         // A thunk returned from an accessor is materialized in the insert's
         // tracking pass, where JSX would create the component. Passed through,
@@ -251,8 +282,11 @@ function materialize(args: any[]): ExpandableNode | ExpandableNode[] {
     }
   }
 
-  if (typeof args[0] === "string") detectMultiExpression(args);
-  while (args.length) item(args.shift());
+  if (typeof args[0] === "string") walkChildLists({ items: args, index: 1 }, detectMultiExpression);
+  while (args.length) {
+    const nested = item(args.shift());
+    if (nested) walkChildLists(nested, (list, index) => item(list[index]));
+  }
   if (e instanceof Element && classes.length) e.classList.add(...classes);
   return e as ExpandableNode;
 
@@ -275,15 +309,12 @@ function materialize(args: any[]): ExpandableNode | ExpandableNode[] {
       else if (v[0] === "#") e.setAttribute("id", s);
     }
   }
-  function detectMultiExpression(list: any[], start = 1) {
-    for (let i = start; i < list.length; i++) {
-      if (typeof list[i] === "function") {
-        multiExpression = true;
-        return;
-      } else if (Array.isArray(list[i])) {
-        detectMultiExpression(list[i], 0);
-      }
+  function detectMultiExpression(list: any[], index: number): ChildList | false | void {
+    if (typeof list[index] === "function") {
+      multiExpression = true;
+      return false;
     }
+    if (Array.isArray(list[index])) return { items: list[index], index: 0 };
   }
 }
 
