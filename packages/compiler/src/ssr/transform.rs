@@ -2663,22 +2663,15 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
         self.helper_call(span, "_$ssrStyleProperties", args)
     }
 
-    /// Babel's SSR class handling: spread-free objects fold through
-    /// `transformClasslistObject` into a literal / single value / template
-    /// literal; anything else wraps in `_$ssrClassName(...)`.
     fn ssr_class_value(&mut self, span: Span, value: Expression<'a>) -> Expression<'a> {
-        let is_plain_object = matches!(
-            &value,
-            Expression::ObjectExpression(object)
-                if !object
-                    .properties
-                    .iter()
-                    .any(|p| matches!(p, ObjectPropertyKind::SpreadProperty(_)))
-        );
-        if is_plain_object {
-            let Expression::ObjectExpression(object) = &value else {
-                unreachable!()
-            };
+        if let Expression::ObjectExpression(object) = &value
+            && object.properties.iter().all(|member| match member {
+                ObjectPropertyKind::ObjectProperty(p) => {
+                    !p.method && p.kind == oxc_ast::ast::PropertyKind::Init
+                }
+                ObjectPropertyKind::SpreadProperty(_) => false,
+            })
+        {
             let mut values = std::vec::Vec::new();
             let mut quasis = vec![String::new()];
             self.transform_classlist_object(object, &mut values, &mut quasis);
@@ -2712,9 +2705,6 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
             let ObjectPropertyKind::ObjectProperty(property) = property else {
                 continue;
             };
-            if property.method || property.kind != oxc_ast::ast::PropertyKind::Init {
-                continue;
-            }
             let is_last = index == total - 1;
             let span = property.span;
             let static_key = if property.computed {

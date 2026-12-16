@@ -11,6 +11,9 @@ export const Calls = p => <div style={p.style()} class={p.class()} />;
 export const Nulls = () => <div style={null} class={undefined} />;
 export const Statics = () => <div style={false} class="" />;
 export const Objects = p => <div style={{ color: p.color }} class={{ active: p.active }} />;
+export const Accessors = p => <div class={{
+  base: true, get active() { return this.base && p.read(); }, set ignored(value) { p.write(value); }
+}} />;
 export function AccessorScopes(p) {
   const base = p.flag(), node = <div class={["scope", {base, get active() {
     const seen = p.read(this), nested = <i title={seen ? "on" : "off"}/>;
@@ -91,6 +94,16 @@ for (const compiler of ["babel", "oxc"]) {
       });
       const render = (name, props = {}) => runtime.renderToString(() => runtime[name](props));
       const div = attrs => `<div${hydratable ? " _hk=0" : ""}${attrs}></div>`;
+
+      test.each([false, true])("reads a class getter with its receiver (enabled=%s)", enabled => {
+        const read = vi.fn(() => enabled),
+          write = vi.fn();
+        expect(render("Accessors", { read, write })).toBe(
+          div(enabled ? ' class="base active"' : ' class="base"')
+        );
+        expect(read).toHaveBeenCalledOnce();
+        expect(write).not.toHaveBeenCalled();
+      });
 
       test("keeps the hydration key in the statement that returns the class object", () => {
         const read = vi.fn(() => true);

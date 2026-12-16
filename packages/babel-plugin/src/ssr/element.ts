@@ -671,7 +671,7 @@ function normalizeAttributes(path: BabelPath<babelTypes.JSXElement>): JSXAttribu
         let expr = attr.value.expression;
         if (t.isJSXEmptyExpression(expr)) continue;
         if (attr.name.name === "class") {
-          if (t.isObjectExpression(expr) && !expr.properties.some(p => t.isSpreadElement(p))) {
+          if (t.isObjectExpression(expr) && expr.properties.every(p => t.isObjectProperty(p))) {
             transformClasslistObject(path, expr, values, quasis);
             if (!isLast) quasis[quasis.length - 1].value.raw += " ";
             i && attributes.splice(attributes.indexOf(classAttributes[i]), 1);
@@ -985,7 +985,7 @@ function transformAttributes(
         if (key === "class") {
           if (
             t.isObjectExpression(value.expression) &&
-            !value.expression.properties.some(p => t.isSpreadElement(p))
+            value.expression.properties.every(p => t.isObjectProperty(p))
           ) {
             const values: babelTypes.Expression[] = [],
               quasis = [t.templateElement({ raw: "" })];
