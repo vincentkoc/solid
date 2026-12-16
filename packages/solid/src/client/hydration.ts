@@ -309,6 +309,10 @@ function hydrationDevPeekNextContextId(): string | undefined {
 
 const noop = () => {};
 
+function hydrationData() {
+  return (globalThis as any)._$HY;
+}
+
 function isObjectValue(value: unknown): boolean {
   return value !== null && typeof value === "object";
 }
@@ -467,7 +471,7 @@ function drainHydrationCallbacks() {
     // reopened the phase; its own end cleans up (preload-hold.spec.tsx).
     if (!_hydrationDone) return;
     if (IS_DEV && sharedConfig.verifyHydration) sharedConfig.verifyHydration();
-    if ((globalThis as any)._$HY) (globalThis as any)._$HY.done = true;
+    if (hydrationData()) hydrationData().done = true;
     sharedConfig.registry?.clear();
   });
 }
@@ -1539,7 +1543,7 @@ function lazyHydrationLookup<T>(
 ): (() => T) | undefined {
   const o = getOwner();
   const key = o && o.id != null ? peekNextChildId(o) : undefined;
-  const cached = key != null ? (globalThis as any)._$HY?.modules?.[key] : undefined;
+  const cached = key != null ? hydrationData()?.modules?.[key] : undefined;
   // Hydration resolves the component synchronously from the preloaded module
   // — its default export, or the call-site `export` option (a literal present
   // in both bundles, so the sync claim is preserved). A wrapper that selects
@@ -1624,7 +1628,7 @@ export function enableHydration() {
   // in place before the first `$df` the stream can emit under hydration —
   // and installing here (not module load) keeps CSR bundles free of it.
   // `_$HY.f` is the once-marker: one owner of the reveal policy per page.
-  const hy = (globalThis as any)._$HY;
+  const hy = hydrationData();
   if (hy && !hy.f) {
     hy.f = fragmentPolicy;
     // Every $dfr announces its swap through `_$HY.fe`; fanning it out here
@@ -1720,7 +1724,7 @@ export function enableServerComponentHydration() {
   // the page's `_$HY` (the header script creates it before any module runs
   // on a server-rendered page; a client-only boot has none, and nothing to
   // publish for).
-  const hy = (globalThis as any)._$HY;
+  const hy = hydrationData();
   if (hy && !hy.fr) {
     hy.fr = {
       pending: anyFragmentPending,
@@ -2583,7 +2587,7 @@ function fragmentPolicy(id: string) {
 // A placeholder GONE from the document (its range morphed away, or the
 // owning range disposed) is nobody's: the swap holds.
 function ownedFragment(id: string) {
-  const hy = (globalThis as any)._$HY;
+  const hy = hydrationData();
   const pl = document.getElementById("pl-" + id);
   return !!(pl && hy.fa && hy.fa(pl));
 }
@@ -2651,7 +2655,7 @@ function fragmentPending(hy: any, id: string): boolean {
  * this fragment's markup before it streamed. Its DOM truth is the fallback.
  */
 function fragmentSuperseded(id: string): boolean {
-  const hy = (globalThis as any)._$HY;
+  const hy = hydrationData();
   if (hy && hy.v && hy.v[id]) return false;
   if (document.getElementById(id)) return false;
   return !!document.getElementById("pl-" + id);
@@ -2663,7 +2667,7 @@ function fragmentSuperseded(id: string): boolean {
  * this until its stylesheets load, well after the `_fr` ref settles.
  */
 function fragmentParked(id: string): boolean {
-  const hy = (globalThis as any)._$HY;
+  const hy = hydrationData();
   if (hy && hy.v && hy.v[id]) return false;
   return !!document.getElementById(id) && !!document.getElementById("pl-" + id);
 }
@@ -2678,7 +2682,7 @@ function whenRevealed(id: string, cb: () => void) {
 }
 
 function anyFragmentPending(): boolean {
-  const hy = (globalThis as any)._$HY;
+  const hy = hydrationData();
   if (!hy || !hy.r) return false;
   for (const key in hy.r) {
     if (key.length > 3 && key.endsWith("_fr") && fragmentPending(hy, key.slice(0, -3))) {
@@ -3102,7 +3106,7 @@ function hydratedCreateLoadingBoundary<T, U>(
       // for this resume to claim instead of holding it; if the swap already
       // arrived and was held awaiting a claimant, replay it now.
       claimFragment(id);
-      const hy = (globalThis as any)._$HY;
+      const hy = hydrationData();
       // Revealed ahead of its `_fr` settlement (two scripts on the wire; an
       // async entry can run between them, #4074): the fallback is gone and
       // the content is in the DOM, so render nothing until the resume
