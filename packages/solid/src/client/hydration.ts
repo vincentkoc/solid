@@ -465,7 +465,16 @@ function drainHydrationCallbacks() {
   flush();
   const cbs = _hydrationEndCallbacks;
   _hydrationEndCallbacks = null;
-  if (cbs) for (const cb of cbs) cb();
+  let failure: [unknown] | undefined;
+  if (cbs) {
+    for (const cb of cbs) {
+      try {
+        cb();
+      } catch (error) {
+        failure ??= [error];
+      }
+    }
+  }
   setTimeout(() => {
     // A root that started since (in this tick, or from a callback above)
     // reopened the phase; its own end cleans up (preload-hold.spec.tsx).
@@ -474,6 +483,7 @@ function drainHydrationCallbacks() {
     if (hydrationData()) hydrationData().done = true;
     sharedConfig.registry?.clear();
   });
+  if (failure) throw failure[0];
 }
 
 function checkHydrationComplete() {

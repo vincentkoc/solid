@@ -55,6 +55,38 @@ afterEach(async () => {
 });
 
 describe("onHydrationEnd (public, #4000)", () => {
+  test.each([undefined, new Error("first")])(
+    "finishes a cancelled root's callbacks and cleanup when a callback throws %s",
+    async first => {
+      const land = heldPreload();
+      const dispose = hydrate(() => <span />, document.createElement("div"));
+      disposers.push(dispose);
+      const calls: number[] = [];
+      onHydrationEnd(() => {
+        calls.push(1);
+        throw first;
+      });
+      onHydrationEnd(() => {
+        calls.push(2);
+        throw new Error("second");
+      });
+      onHydrationEnd(() => {
+        calls.push(3);
+      });
+      let caught: unknown = Symbol();
+      try {
+        dispose();
+      } catch (error) {
+        caught = error;
+      }
+      land();
+      await macrotask();
+      expect(caught).toBe(first);
+      expect(calls).toEqual([1, 2, 3]);
+      expect((globalThis as any)._$HY.done).toBe(true);
+    }
+  );
+
   test("registered after hydrate(), it waits for the deferred root's claim and runs once", async () => {
     const land = heldPreload();
     const root = document.createElement("div");
