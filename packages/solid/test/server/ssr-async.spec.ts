@@ -4522,41 +4522,134 @@ describe("Async Iterable — createProjection", () => {
     }
   });
 
-  test("disposing a frame during a failed replacement closes its source once", async () => {
+  test("a promised frame projection closes a generator whose second replacement fails", async () => {
     const { runInServerComponentScope } = await import("../../src/server/signals.js");
     const { context } = createStreamTrackingContext();
-    let release!: () => void;
-    const released = new Promise<void>(resolve => (release = resolve));
+    const released = deferred();
     const commit = vi.fn();
-    sharedConfig.context = { ...context, async: false, hold: () => release, commit };
-    const close = vi.fn(() => {
-      throw new Error("cleanup");
-    });
-    const next = vi.fn();
-    createRoot(dispose => {
-      next.mockResolvedValueOnce({ done: false, value: { count: 0 } }).mockResolvedValueOnce({
-        done: false,
-        value: {
+    const order: string[] = [];
+    sharedConfig.context = {
+      ...context,
+      async: false,
+      hold: () => () => {
+        order.push("release");
+        released.resolve();
+      },
+      commit
+    };
+    const closed = vi.fn();
+    const seed = { count: 0 };
+    async function* values() {
+      try {
+        yield { count: 1 };
+        yield {
           get count(): number {
-            dispose();
+            queueMicrotask(() => order.push("queued"));
             throw new Error("replacement");
           }
+        };
+      } finally {
+        closed();
+      }
+    }
+    const dispose = createRoot(stop => {
+      runInServerComponentScope(() =>
+        createProjection(() => Promise.resolve(values()) as unknown as Promise<typeof seed>, seed)
+      );
+      return stop;
+    });
+    try {
+      await released.promise;
+      await tick();
+      expect(closed).toHaveBeenCalledTimes(1);
+      expect(order).toEqual(["queued", "release"]);
+      expect(seed.count).toBe(1);
+      expect(commit).not.toHaveBeenCalled();
+    } finally {
+      dispose();
+    }
+  });
+
+  test("a failed promised frame continuation discards the iterator return value", async () => {
+    const { runInServerComponentScope } = await import("../../src/server/signals.js");
+    const { context } = createStreamTrackingContext();
+    const released = deferred();
+    const commit = vi.fn();
+    sharedConfig.context = { ...context, async: false, hold: () => released.resolve, commit };
+    const unused = { done: true as const, value: undefined };
+    const returned = Promise.resolve(unused);
+    const inspect = vi.fn();
+    Object.defineProperty(unused, "then", { get: inspect });
+    const close = vi.fn(() => returned);
+    const next = vi
+      .fn()
+      .mockResolvedValueOnce({ done: false, value: { count: 1 } })
+      .mockResolvedValueOnce({
+        done: false,
+        get value(): never {
+          throw new Error("continuation");
         }
       });
+    const source = { [Symbol.asyncIterator]: () => ({ next, return: close }) };
+    const stop = createRoot(dispose => {
       runInServerComponentScope(() =>
-        createProjection(
-          (): AsyncIterable<{ count: number }> => ({
-            [Symbol.asyncIterator]: () => ({ next, return: close })
-          }),
-          { count: 0 }
-        )
+        createProjection(() => Promise.resolve(source) as unknown as Promise<{ count: number }>, {
+          count: 0
+        })
       );
+      return dispose;
     });
-    await released;
-    expect(next).toHaveBeenCalledTimes(2);
-    expect(close).toHaveBeenCalledTimes(1);
-    expect(commit).not.toHaveBeenCalled();
+    try {
+      await released.promise;
+      await tick();
+      expect(close).toHaveBeenCalledTimes(1);
+      expect(inspect).not.toHaveBeenCalled();
+      expect(commit).not.toHaveBeenCalled();
+    } finally {
+      stop();
+    }
   });
+
+  test.each(["direct", "promised"])(
+    "disposing a %s frame during a failed replacement closes its source once",
+    async mode => {
+      const { runInServerComponentScope } = await import("../../src/server/signals.js");
+      const { context } = createStreamTrackingContext();
+      let release!: () => void;
+      const released = new Promise<void>(resolve => (release = resolve));
+      const commit = vi.fn();
+      sharedConfig.context = { ...context, async: false, hold: () => release, commit };
+      const close = vi.fn(() => {
+        throw new Error("cleanup");
+      });
+      const next = vi.fn();
+      createRoot(dispose => {
+        next.mockResolvedValueOnce({ done: false, value: { count: 0 } }).mockResolvedValueOnce({
+          done: false,
+          value: {
+            get count(): number {
+              dispose();
+              throw new Error("replacement");
+            }
+          }
+        });
+        const source = { [Symbol.asyncIterator]: () => ({ next, return: close }) };
+        runInServerComponentScope(() =>
+          createProjection(
+            () =>
+              mode === "direct"
+                ? source
+                : (Promise.resolve(source) as unknown as Promise<{ count: number }>),
+            { count: 0 }
+          )
+        );
+      });
+      await released;
+      expect(next).toHaveBeenCalledTimes(2);
+      expect(close).toHaveBeenCalledTimes(1);
+      expect(commit).not.toHaveBeenCalled();
+    }
+  );
 
   test("a rejected pull registration reaches readers already waiting for the source", async () => {
     const { getProjectionTrace } = await import("../../src/server/signals.js");

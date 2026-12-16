@@ -2583,10 +2583,10 @@ function discardCloseResult(returned: PromiseLike<unknown>): void {
 
 function closeIteratorOnce<T>(iter: () => AsyncIterator<T>) {
   let closed = false;
-  return (value?: any): void => {
+  return (value?: any, discard?: typeof discardCloseResult): void => {
     if (closed) return;
     closed = true;
-    closeAsyncIterator(iter(), value);
+    closeAsyncIterator(iter(), value, discard);
   };
 }
 
@@ -3171,19 +3171,26 @@ export function createProjection<T extends object = {}>(
       return Promise.resolve(iter.next()).then((first: IteratorResult<void | T>) => {
         if (first.done) return undefined;
         if (pumpRest) {
-          pendingPump = () =>
+          pendingPump = () => {
+            const close = closeIteratorOnce(() => iter);
             framePump(
               () =>
                 iter.next().then((r: IteratorResult<void | T>) => {
-                  if (disposed || r.done) return true;
-                  const value = disposed ? undefined : r.value;
-                  if (disposed) return true;
-                  if (value !== undefined && value !== draft) replaceState(draft, value as T);
-                  patches.length = 0;
-                  return false;
+                  try {
+                    if (disposed || r.done) return true;
+                    const value = disposed ? undefined : r.value;
+                    if (disposed) return true;
+                    if (value !== undefined && value !== draft) replaceState(draft, value as T);
+                    patches.length = 0;
+                    return false;
+                  } catch (error) {
+                    close(undefined, discardCloseResult);
+                    throw error;
+                  }
                 }),
-              () => closeAsyncIterator(iter)
+              close
             );
+          };
         } else closeAsyncIterator(iter);
         return first.value;
       });
