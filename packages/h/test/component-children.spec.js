@@ -293,7 +293,7 @@ describe("callback prop wrap", () => {
   );
 
   test("resolves a deeply nested render callback result without flattening it", () => {
-    const depth = 65536;
+    const depth = 262144;
     const callback = label => {
       let value = h("span", label);
       for (let i = 0; i < depth; i++) value = [value];
@@ -319,6 +319,21 @@ describe("callback prop wrap", () => {
       }
     });
     const Label = props => props.callback(1)[0][0];
+    expect(mount(() => h(Label, { callback: _ => result })).outerHTML).toBe("<span>ok</span>");
+    expect(reads).toBe(2);
+  });
+
+  test("continues through a deep callback result after a getter leaves its cycle", () => {
+    let tail = h("span", "ok");
+    for (let i = 0; i < 65536; i++) tail = [tail];
+    let reads = 0;
+    const result = [];
+    Object.defineProperty(result, 0, { get: () => (++reads === 1 ? result : tail) });
+    const Label = props => {
+      let child = props.callback(1);
+      for (let i = 0; i < 65538; i++) child = child[0];
+      return child;
+    };
     expect(mount(() => h(Label, { callback: _ => result })).outerHTML).toBe("<span>ok</span>");
     expect(reads).toBe(2);
   });

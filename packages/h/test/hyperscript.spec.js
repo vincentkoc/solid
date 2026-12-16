@@ -283,35 +283,52 @@ describe("Test HyperScript", () => {
     expect(() => mount(() => h("div", cycle))).toThrow(RangeError);
   });
 
-  test.each([false, true])("keeps endlessly generated child arrays catchable (%s)", skipScan => {
-    let reads = 0;
-    const base = [0];
-    const handler = {
-      get(target, key, receiver) {
-        if (key !== "0") return Reflect.get(target, key, receiver);
-        if (++reads > 400000) throw new Error("unbounded child traversal");
-        return new Proxy(base, handler);
-      }
-    };
-    const expanding = new Proxy(base, handler);
-    let unwound = 0;
-    let error;
-    function descend() {
-      try {
-        descend();
-      } catch {}
-      if (++unwound === 2048) {
+  test.each(["scan", "insert", "reentered callback"])(
+    "keeps endlessly generated child arrays catchable (%s)",
+    path => {
+      let reads = 0;
+      const base = [0];
+      const handler = {
+        get(target, key, receiver) {
+          if (key !== "0") return Reflect.get(target, key, receiver);
+          if (++reads > 400000) throw new Error("unbounded child traversal");
+          return new Proxy(base, handler);
+        }
+      };
+      const expanding = new Proxy(base, handler);
+      let unwound = 0;
+      let error;
+      function descend() {
         try {
-          mount(() => (skipScan ? h("div", () => null, expanding) : h("div", expanding)));
-        } catch (caught) {
-          error = caught;
+          descend();
+        } catch {}
+        if (++unwound === 2048) {
+          try {
+            if (path === "reentered callback") {
+              const cycle = [];
+              let revisited = false;
+              Object.defineProperty(cycle, 0, {
+                get() {
+                  if (revisited) return expanding;
+                  revisited = true;
+                  return cycle;
+                }
+              });
+              mount(() => h(props => props.read(1), { read: _ => cycle }));
+            } else
+              mount(() =>
+                path === "insert" ? h("div", () => null, expanding) : h("div", expanding)
+              );
+          } catch (caught) {
+            error = caught;
+          }
         }
       }
+      descend();
+      expect(reads).toBeGreaterThan(0);
+      expect(error).toBeInstanceOf(RangeError);
     }
-    descend();
-    expect(reads).toBeGreaterThan(0);
-    expect(error).toBeInstanceOf(RangeError);
-  });
+  );
 
   test("nested-array children with functions are detected as multiExpression", () => {
     const [val, setVal] = createSignal("a");

@@ -33,32 +33,33 @@ export type HyperScript = {
   Fragment: (props: { children: any }) => any;
 };
 
-function resolveThunks(value: any, reentered = false): any {
-  if (typeof value === "function" && value[$ELEMENT]) return resolveThunks(value(), reentered);
-  if (!Array.isArray(value)) return value;
+// Periodic native calls let an endlessly expanding getter unwind with a RangeError.
+const FRAMES_PER_CALL = 32;
 
-  if (reentered) {
-    const output = new Array(value.length);
-    for (let i = 0; i < value.length; i++) output[i] = resolveThunks(value[i], true);
-    return output;
-  }
+function resolveThunks(value: any, ancestors?: Set<any[]>): any {
+  if (typeof value === "function" && value[$ELEMENT]) return resolveThunks(value(), ancestors);
+  if (!Array.isArray(value)) return value;
 
   const frame = (input: any[]) => ({ input, output: new Array(input.length), index: 0 });
   let current = frame(value);
   const parents: (typeof current)[] = [];
-  const active = new Set([value]);
+  const active = ancestors ?? new Set([value]);
   for (;;) {
     if (current.index < current.input.length) {
       const child = current.input[current.index];
       if (!Array.isArray(child)) {
-        current.output[current.index++] = resolveThunks(child);
+        current.output[current.index++] = resolveThunks(child, ancestors);
       } else if (active.has(child)) {
-        // A getter can return an ancestor once. A permanent cycle reaches the native stack limit.
-        current.output[current.index++] = resolveThunks(child, true);
+        current.output[current.index++] = resolveThunks(child, active);
       } else {
-        parents.push(current);
         active.add(child);
-        current = frame(child);
+        if (ancestors && parents.length === FRAMES_PER_CALL) {
+          current.output[current.index++] = resolveThunks(child, active);
+          active.delete(child);
+        } else {
+          parents.push(current);
+          current = frame(child);
+        }
       }
     } else {
       const parent = parents.pop();
@@ -190,7 +191,8 @@ function walkChildLists(
       const child = visit(frame.items, frame.index++);
       if (child !== false) {
         if (child) {
-          if (child.items === frame.items || parents?.length === 32) walkChildLists(child, visit);
+          if (child.items === frame.items || parents?.length === FRAMES_PER_CALL)
+            walkChildLists(child, visit);
           else {
             (parents ??= []).push(frame);
             frame = child;
