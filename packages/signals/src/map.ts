@@ -407,6 +407,15 @@ function updateKeyedMap<Item, MappedItem>(this: MapData<Item, MappedItem>): any[
   return this._mappings;
 }
 
+function createFallback<T>(data: Pick<RepeatData<T>, "_fallback" | "_mappings" | "_nodes">): void {
+  if (data._fallback && !data._mappings.length) {
+    // an aborted fallback attempt leaves an owner without a mapping;
+    // dispose it before re-creating
+    data._nodes[0]?.dispose();
+    data._mappings[0] = runWithOwner<T>((data._nodes[0] = createOwner()), data._fallback);
+  }
+}
+
 // Not a per-call closure: V8 drops a dead closure's optimized code at each major GC.
 function updateKeyedRows<Item, MappedItem>(
   this: MapData<Item, MappedItem>,
@@ -461,15 +470,7 @@ function updateKeyedRows<Item, MappedItem>(
       this._rows && (this._rows = []);
       this._indexes && (this._indexes = []);
     }
-    if (this._fallback && !this._mappings.length) {
-      // an aborted fallback attempt leaves an owner without a mapping;
-      // dispose it before re-creating
-      this._nodes[0]?.dispose();
-      this._mappings[0] = runWithOwner<MappedItem>(
-        (this._nodes[0] = createOwner()),
-        this._fallback
-      );
-    }
+    createFallback(this);
   }
   // fast path for new create
   else if (this._len === 0) {
@@ -778,15 +779,7 @@ function updateRepeatRows<MappedItem>(
       // Reset offset to match the cleared data (#2767, repro 2).
       this._offset = 0;
     }
-    if (this._fallback && !this._mappings.length) {
-      // an aborted fallback attempt leaves an owner without a mapping;
-      // dispose it before re-creating
-      this._nodes[0]?.dispose();
-      this._mappings[0] = runWithOwner<MappedItem>(
-        (this._nodes[0] = createOwner()),
-        this._fallback
-      );
-    }
+    createFallback(this);
     return;
   }
   const to = from + newLen;
