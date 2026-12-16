@@ -16,7 +16,7 @@ function mount(chained: boolean) {
     const [view, setView] = chained
       ? createStore(() => source, rows())
       : ([source, setSource] as const);
-    const seen: unknown[][] = [];
+    const seen: (readonly [number, boolean, number | undefined])[] = [];
     createRenderEffect(
       () => [view.length, 2 in view, view[2]],
       value => void seen.push(value)
