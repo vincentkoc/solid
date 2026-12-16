@@ -1007,7 +1007,7 @@ export function setAttributeNS(node, namespace, name, value) {
   if (isHydrating(node)) return;
   // removeAttributeNS takes the local name; setAttributeNS accepts the qualified form.
   if (value == null || value === false)
-    node.removeAttributeNS(namespace, name.indexOf(":") > -1 ? name.split(":").pop() : name);
+    node.removeAttributeNS(namespace, name.slice(name.lastIndexOf(":") + 1));
   else node.setAttributeNS(namespace, name, value === true ? "" : value);
   // The qualified name: the declared set carries each name's namespaced
   // forms too (`xlink:href` re-claims as `href`), so this site stays as
@@ -3116,12 +3116,12 @@ function assignProp(node, prop, value, prev, skipRef, nodeName) {
   }
 
   let c;
-  const hasNamespace = prop.indexOf(":") > -1;
+  const namespaceEnd = prop.indexOf(":") + 1;
 
   // Only `on` + an uppercase letter is an event; a lowercase `onclick` is an
   // attribute. No regex on this per-prop path: a key not starting with `on`
   // pays one `startsWith`.
-  if (!hasNamespace && prop.startsWith("on") && (c = prop.charCodeAt(2)) > 64 && c < 91) {
+  if (!namespaceEnd && prop.startsWith("on") && (c = prop.charCodeAt(2)) > 64 && c < 91) {
     const name = prop.slice(2).toLowerCase();
     const delegate = DelegatedEvents.has(name);
     if (!delegate && prev) {
@@ -3137,11 +3137,11 @@ function assignProp(node, prop, value, prev, skipRef, nodeName) {
       if (!delegate) return attached;
     }
   } else if (
-    (hasNamespace && prop.slice(0, 5) === "prop:") ||
+    (namespaceEnd && prop.startsWith("prop:")) ||
     ChildProperties.has(prop) ||
     DOMWithState[nodeName]?.[prop]
   ) {
-    if (hasNamespace) prop = prop.slice(5);
+    if (namespaceEnd) prop = prop.slice(5);
     else if (
       isHydrating(node) &&
       !(prop === "value" && value != null && nodeName === "SELECT" && !node.length)
@@ -3162,7 +3162,7 @@ function assignProp(node, prop, value, prev, skipRef, nodeName) {
     // The claim contract is in plain names: `prop:href` re-claims as `href`.
     reclaimAttribute(node, prop);
   } else {
-    const ns = hasNamespace && Namespaces[prop.split(":")[0]];
+    const ns = namespaceEnd && Namespaces[prop.slice(0, namespaceEnd - 1)];
     if (ns) setAttributeNS(node, ns, prop, value);
     else setAttribute(node, prop, value);
   }
