@@ -519,6 +519,46 @@ describe("GH6 — disposing a root during its module preload cancels the deferre
     }
   });
 
+  test("disposing from preload error reporting skips the fallback and preserves a sibling hold", async () => {
+    const hy = bootHy({
+      r: { a_assets: { a0: "/assets/A.js" }, b_assets: { b0: "/assets/B.js" } },
+      modules: {},
+      loading: {}
+    });
+    let reject!: (reason: Error) => void;
+    hy.loading.a0 = new Promise<void>((_, fail) => (reject = fail));
+    const land = pendingPreload(hy, "b0");
+    const a = document.createElement("div");
+    const b = document.createElement("div");
+    document.body.append(a, b);
+    a.innerHTML = '<i _hk="a0">a</i>';
+    b.innerHTML = '<i _hk="b0">b</i>';
+    const serverA = a.firstChild;
+    const fallback = vi.fn(() => <i>a</i>);
+    const disposeA = hydrate(fallback, a, { renderId: "a" });
+    disposers.push(
+      disposeA,
+      hydrate(() => <i>b</i>, b, { renderId: "b" })
+    );
+    const report = vi.spyOn(console, "error").mockImplementation(disposeA);
+    try {
+      const reason = new Error("preload failed");
+      reject(reason);
+      await macrotask();
+      expect(report).toHaveBeenCalledWith(expect.any(String), reason);
+      expect(fallback).not.toHaveBeenCalled();
+      expect(a.firstChild).toBe(serverA);
+      disposeA();
+      expect(hydrationInProgress()).toBe(true);
+      land();
+      await macrotask();
+      await macrotask();
+      expect(hydrationInProgress()).toBe(false);
+    } finally {
+      report.mockRestore();
+    }
+  });
+
   test("disposing a document root after its preload rejects does not release another root's hold", async () => {
     const hy = bootHy({
       r: {
