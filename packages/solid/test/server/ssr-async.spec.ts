@@ -3124,6 +3124,164 @@ describe("Async Iterable — createMemo", () => {
 });
 
 describe("Async Iterable — createProjection", () => {
+  test.each([false, true])(
+    "replacement arrays retain inherited and virtual slots, shallow=%s",
+    shallow => {
+      const inherited = Object.assign(Object.create(Array.prototype), { 0: 7, 1: undefined });
+      const next = new Proxy(Object.setPrototypeOf(new Array(4), inherited), {
+        get(target, key, receiver) {
+          return key === "2" ? 8 : Reflect.get(target, key, receiver);
+        }
+      });
+      const seed = [1, 2, 3, 4];
+      createRoot(dispose => {
+        try {
+          createProjection(() => next, seed, { shallow });
+          expect(Object.keys(seed)).toEqual(["0", "1", "2"]);
+          expect(seed.length).toBe(4);
+          expect(seed.slice(0, 3)).toStrictEqual([7, undefined, 8]);
+        } finally {
+          dispose();
+        }
+      });
+    }
+  );
+
+  test.each([false, true])(
+    "replacement holes clear a fixed writable seed slot, shallow=%s",
+    shallow => {
+      const seed = Object.defineProperty([3], "0", { configurable: false });
+      createRoot(dispose => {
+        try {
+          const rows = createProjection(() => new Array<number>(1), seed, { shallow });
+          expect(rows[0]).toBeUndefined();
+          expect(Object.hasOwn(seed, 0)).toBe(true);
+        } finally {
+          dispose();
+        }
+      });
+    }
+  );
+
+  test("a later projection value can reuse a writable slot on a non-extensible seed", async () => {
+    const { context, serializeLog } = createStreamTrackingContext();
+    sharedConfig.context = context;
+    const seed = Object.preventExtensions([3]);
+    const dispose = createRoot(
+      stop => {
+        createProjection(
+          async function* () {
+            yield new Array<number>(1);
+            yield [7];
+          },
+          seed,
+          { shallow: true }
+        );
+        return stop;
+      },
+      { id: "t" }
+    );
+    try {
+      const iter = serializeLog[0].value[Symbol.asyncIterator]();
+      expect((await iter.next()).value).toStrictEqual([undefined]);
+      expect((await iter.next()).value).toContainEqual([["0"], 7]);
+      expect(seed[0]).toBe(7);
+      expect((await iter.next()).done).toBe(true);
+    } finally {
+      dispose();
+    }
+  });
+
+  test("a replacement hole keeps a writable seed index over an inherited read-only index", () => {
+    const proto = Object.defineProperty(Object.create(Array.prototype), "0", { value: 7 });
+    const seed = Object.setPrototypeOf([3], proto);
+    createRoot(dispose => {
+      try {
+        const rows = createProjection(() => new Array<number>(1), seed);
+        expect(rows[0]).toBeUndefined();
+        expect(Object.hasOwn(seed, 0)).toBe(true);
+      } finally {
+        dispose();
+      }
+    });
+  });
+
+  test.each(["getPrototypeOf", "isExtensible", "deleteProperty"])(
+    "replacement holes can clear a writable backing proxy that rejects %s",
+    trap => {
+      const seed = new Proxy([3], {
+        [trap]() {
+          throw new Error(trap);
+        }
+      });
+      createRoot(dispose => {
+        try {
+          expect(createProjection(() => new Array<number>(1), seed)[0]).toBeUndefined();
+          expect(Object.hasOwn(seed, 0)).toBe(true);
+        } finally {
+          dispose();
+        }
+      });
+    }
+  );
+
+  test("an array that rejects membership checks still supplies its indexed values", () => {
+    const next = new Proxy([7, undefined], {
+      has() {
+        throw new Error("unavailable");
+      }
+    });
+    const seed: (number | undefined)[] = [3];
+    createRoot(dispose => {
+      try {
+        const rows = createProjection(() => next, seed);
+        expect(rows).toStrictEqual([7, undefined]);
+        expect(Object.hasOwn(rows, 1)).toBe(true);
+      } finally {
+        dispose();
+      }
+    });
+  });
+
+  test("a first replacement snapshot preserves holes and own undefined slots", async () => {
+    const { context, serializeLog } = createStreamTrackingContext();
+    sharedConfig.context = context;
+    const first = new Array<number | undefined>(3);
+    first[1] = undefined;
+    first[2] = 3;
+    const second = new Array<number | undefined>(4);
+    second[0] = undefined;
+    second[2] = 4;
+    const seed: (number | undefined)[] = [1, 2, 3, 4, 5];
+    const dispose = createRoot(
+      stop => {
+        createProjection(
+          async function* () {
+            yield first;
+            yield second;
+          },
+          seed,
+          { shallow: true }
+        );
+        return stop;
+      },
+      { id: "t" }
+    );
+    try {
+      const iter = serializeLog[0].value[Symbol.asyncIterator]();
+      const snapshot = (await iter.next()).value;
+      expect(snapshot).toStrictEqual(first);
+      expect(Object.keys(snapshot)).toEqual(["1", "2"]);
+      const batch = (await iter.next()).value;
+      expect(batch).toContainEqual([["1"], undefined]);
+      expect(batch).toContainEqual([["0"], undefined]);
+      expect(seed).toEqual(second);
+      expect((await iter.next()).done).toBe(true);
+    } finally {
+      dispose();
+    }
+  });
+
   test.each(["before settlement", "in done", "in value"])(
     "a disposed frame ignores a parked projection continuation when stopped %s",
     async phase => {

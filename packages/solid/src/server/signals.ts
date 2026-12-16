@@ -2849,7 +2849,7 @@ function storeSetter<T extends object>(state: T): StoreSetter<T> {
     warnServerWrite("store");
     const result = fn(state);
     if (result !== undefined && (result as unknown) !== state && isWrappable(result)) {
-      replaceState(state, result as T);
+      replaceState(state, result as T, true);
     }
   }) as StoreSetter<T>;
 }
@@ -3018,11 +3018,38 @@ function registerSettledTrace(
  * yield (#2948). When `target` is the patch-recording draft, the deletes
  * and sets both join the emitted batch.
  */
-function replaceState<T extends object>(target: T, next: T): void {
+function replaceState<T extends object>(target: T, next: T, writeHoles = false): void {
   if (Array.isArray(target) && Array.isArray(next)) {
     // `delete` on an index leaves a hole without shrinking `length`, so
     // arrays need explicit truncation rather than the key-diff below.
-    for (let i = 0; i < next.length; i++) target[i] = next[i];
+    for (let i = 0; i < next.length; i++) {
+      let present = true;
+      if (!writeHoles) {
+        try {
+          present = i in next;
+        } catch {
+          // Some proxies only support indexed reads.
+        }
+      }
+      const value = next[i];
+      if (present || value !== undefined) target[i] = value;
+      else {
+        // Keep writable backing slots that a later projection could not recreate.
+        try {
+          const proto = Object.getPrototypeOf(target);
+          if (
+            Object.isExtensible(target) &&
+            !(proto && i in proto) &&
+            Reflect.deleteProperty(target, i) &&
+            !Object.hasOwn(target, i)
+          )
+            continue;
+        } catch {
+          // A backing proxy may only support the original indexed write.
+        }
+        target[i] = undefined;
+      }
+    }
     target.length = next.length;
     return;
   }
@@ -3454,7 +3481,8 @@ export function createProjection<T extends object = {}>(
               return;
             }
             const value = r.value;
-            if (value !== undefined && value !== draft) replaceState(draft, value as T);
+            // Older clients splice on indexed deletion patches and shift the following elements.
+            if (value !== undefined && value !== draft) replaceState(draft, value as T, true);
             log.push(patches.splice(0));
           } catch (reason) {
             fail(reason);

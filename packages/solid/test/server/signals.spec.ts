@@ -693,6 +693,15 @@ describe("Server reconcile", () => {
     expect(rows).toEqual([7]);
   });
 
+  test("a returned array can supply an own undefined index that its has trap hides", () => {
+    const [rows, set] = createStore<(number | undefined)[]>([3]);
+    const next = new Proxy([undefined], { has: () => false });
+    set(() => next);
+    expect(rows.length).toBe(1);
+    expect(Object.hasOwn(rows, 0)).toBe(true);
+    expect(rows[0]).toBeUndefined();
+  });
+
   test("reconciles a nested draft through the store setter (#5379)", () => {
     const [store, setStore] = createStore({ item: { name: "before", extra: 1 } as any });
     setStore(s => {
