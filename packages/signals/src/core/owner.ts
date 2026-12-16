@@ -77,6 +77,7 @@ export function dispose(node: Computed<unknown>): void {
 // left half-applied. A halt drops it: the error that halted is the one
 // reported, and a stale one must not surface from a later, unrelated dispose.
 let cleanupError: [unknown] | undefined;
+export let cleanupBatch: object = {};
 
 /** Runs a cleanup or `unobserved` hook; a throw is collected, not raised. @internal */
 export function runCleanup(fn: () => void): void {
@@ -95,7 +96,9 @@ export function runCleanup(fn: () => void): void {
 export function rethrowCleanupError(drop?: boolean): void {
   const error = cleanupError;
   cleanupError = undefined;
-  if (error && !drop) throw error[0];
+  // A halt also invalidates errors held by an in-progress list rollback (D-38).
+  if (drop) cleanupBatch = {};
+  else if (error) throw error[0];
 }
 
 interface DisposalFrame {
@@ -434,7 +437,7 @@ function disposeRootSelf(this: Root, self: boolean = true): void {
   disposeChildren(this, self);
   // Outside a flush the dispose call rethrows; inside one, the flush does.
   // Kept out of `disposeChildren`, whose hot path it slows.
-  if (cleanupError && !globalQueue._running) rethrowCleanupError();
+  if (!globalQueue._running) rethrowCleanupError();
 }
 
 /**

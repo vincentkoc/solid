@@ -11,6 +11,7 @@ import {
   type Root,
   type Signal
 } from "./core/index.js";
+import { cleanupBatch } from "./core/owner.js";
 import { accessor, type Accessor } from "./signals.js";
 import { attrHooks } from "./core/attribution-hooks.js";
 import { $TRACK } from "./store/types.js";
@@ -416,6 +417,22 @@ function createFallback<T>(data: Pick<RepeatData<T>, "_fallback" | "_mappings" |
   }
 }
 
+function rollbackRows(cause: unknown, nodes: Root[] = [], length = nodes.length): never {
+  let failure: unknown;
+  let batch: object | undefined;
+  for (let i = 0; i < length; i++) {
+    try {
+      nodes[i]?.dispose();
+    } catch (error) {
+      if (batch !== cleanupBatch) {
+        batch = cleanupBatch;
+        failure = error;
+      }
+    }
+  }
+  throw batch === cleanupBatch ? failure : cause;
+}
+
 // Not a per-call closure: V8 drops a dead closure's optimized code at each major GC.
 function updateKeyedRows<Item, MappedItem>(
   this: MapData<Item, MappedItem>,
@@ -485,8 +502,7 @@ function updateKeyedRows<Item, MappedItem>(
         mappings[j] = runWithOwner<MappedItem>((nodes[j] = createOwner()), mapper)!;
       }
     } catch (err) {
-      for (i = 0; i <= j!; i++) nodes[i]?.dispose();
-      throw err;
+      rollbackRows(err, nodes, j! + 1);
     }
 
     // commit
@@ -668,8 +684,7 @@ function updateKeyedRows<Item, MappedItem>(
           temp[j] = runWithOwner<MappedItem>(tempNodes[j - start], mapper)!;
         }
       } catch (err) {
-        if (created) for (i = 0; i < created.length; i++) created[i].dispose();
-        throw err;
+        rollbackRows(err, created);
       }
     }
 
@@ -798,17 +813,24 @@ function updateRepeatRows<MappedItem>(
     nodes[i - from] = this._nodes[i - this._offset];
     mappings[i - from] = this._mappings[i - this._offset];
   }
+  let i = from;
   try {
-    for (let i = from; i < to; i++) {
+    for (; i < to; i++) {
       if (i >= keepStart && i < keepEnd) continue;
       mappings[i - from] = runWithOwner<MappedItem>((nodes[i - from] = createOwner()), () =>
         this._map(i)
       )!;
     }
   } catch (err) {
-    for (let i = from; i < to; i++)
-      if ((i < keepStart || i >= keepEnd) && nodes[i - from]) nodes[i - from].dispose();
-    throw err;
+    const created: Root[] = [];
+    for (let j = from; ; j++) {
+      if (j < keepStart || j >= keepEnd) {
+        const node = nodes[j - from];
+        if (node) created.push(node);
+      }
+      if (j === i) break;
+    }
+    rollbackRows(err, created);
   }
 
   // commit: dispose the previous fallback or the rows leaving the window

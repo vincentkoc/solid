@@ -30,6 +30,46 @@ const boom = (message = "boom") => {
 };
 
 describe("root dispose", () => {
+  it("stores the reported cleanup error without calling an inherited array setter", () => {
+    const failure = new Error("cleanup");
+    const stop = createRoot(dispose => {
+      onCleanup(() => {
+        throw failure;
+      });
+      return dispose;
+    });
+    const length = Array.prototype.length;
+    const prior = Object.getOwnPropertyDescriptor(Array.prototype, "0");
+    let writes = 0;
+    let caught: unknown;
+    try {
+      Object.defineProperty(Array.prototype, "0", {
+        configurable: true,
+        set(value) {
+          if (value === failure) writes++;
+          Object.defineProperty(this, "0", {
+            configurable: true,
+            enumerable: true,
+            writable: true,
+            value
+          });
+        }
+      });
+      try {
+        stop();
+      } catch (error) {
+        caught = error;
+      }
+    } finally {
+      if (prior) Object.defineProperty(Array.prototype, "0", prior);
+      else Reflect.deleteProperty(Array.prototype, "0");
+      Array.prototype.length = length;
+    }
+    expect(Array.prototype.length).toBe(length);
+    expect(caught).toBe(failure);
+    expect(writes).toBe(0);
+  });
+
   it("runs every cleanup in the tree and rethrows the first error after", () => {
     const log: string[] = [];
     let inner!: Owner;
