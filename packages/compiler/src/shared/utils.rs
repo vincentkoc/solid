@@ -271,7 +271,7 @@ pub(crate) fn opening_comment_is(source: &str, start: u32, end: u32, marker: &st
         .is_some_and(|(comment, _)| comment.trim_matches(is_js_whitespace) == marker)
 }
 
-pub(super) fn is_js_whitespace(character: char) -> bool {
+pub(crate) fn is_js_whitespace(character: char) -> bool {
     is_white_space(character) || is_line_terminator(character)
 }
 
