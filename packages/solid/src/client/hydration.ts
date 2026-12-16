@@ -579,12 +579,8 @@ export function subFetch<T>(fn: (prev?: T) => any, prev?: T) {
     // already constructed, and pulling it here would be a real consumption
     // under a fake Promise — an adapter minting its resolver through the
     // global at pull time is left with a dead entry in its queue.
-    if (
-      result &&
-      typeof result.next === "function" &&
-      typeof result[Symbol.asyncIterator] === "function"
-    ) {
-      const it = result[Symbol.asyncIterator]();
+    if (result && typeof result.next === "function" && isAsyncIterable(result)) {
+      const it = getAsyncIterator(result);
       if (it === result) it.next();
     }
     // The trace run's flight is never consumed (the serialized value is
@@ -599,11 +595,7 @@ export function subFetch<T>(fn: (prev?: T) => any, prev?: T) {
     // pull) — the throw continuing, not a catch — and the discarded flight
     // never settles against the node, so the served answer the wrapper
     // returns instead must not be judged as the body's own.
-    if (
-      IS_DEV &&
-      result &&
-      (typeof then === "function" || typeof result[Symbol.asyncIterator] === "function")
-    )
+    if (IS_DEV && result && (typeof then === "function" || isAsyncIterable(result)))
       forgetThrownRead();
     return result;
   } finally {
@@ -699,7 +691,7 @@ export function readHydratedValue(initP: any, refresh: () => void, options?: any
       }
       if (initP.s === 1)
         return isAsyncIterable(initP.v)
-          ? { [Symbol.asyncIterator]: () => normalizeIterator(initP.v[Symbol.asyncIterator]()) }
+          ? { [Symbol.asyncIterator]: () => normalizeIterator(getAsyncIterator(initP.v)) }
           : initP.v;
     }
     // Still in flight (or a loading window's): the runtime lands it, in a
@@ -1067,6 +1059,10 @@ export function isAsyncIterable(v: any): boolean {
   return v != null && typeof v[Symbol.asyncIterator] === "function";
 }
 
+function getAsyncIterator(iterable: any) {
+  return iterable[Symbol.asyncIterator]();
+}
+
 /**
  * Whether the current owner has no hydration id counter to consume — no
  * owner at all (`runWithOwner(null, …)`, a detached creation), or an owner
@@ -1107,7 +1103,7 @@ export function noHydrationId(): boolean {
  * @internal — shared with the store adapter module (store-hydration.ts).
  */
 export function wrapFirstYield(iterable: any, activate?: () => void, quiet?: any) {
-  const srcIt = iterable[Symbol.asyncIterator]();
+  const srcIt = getAsyncIterator(iterable);
   let step = 0;
   return {
     [Symbol.asyncIterator]() {
@@ -1198,7 +1194,7 @@ function hydrateSignalFromAsyncIterable(coreFn: Function, compute: any, options:
   const loaded = sharedConfig.load!(expectedId);
   if (!isAsyncIterable(loaded)) return null;
 
-  const base = normalizeIterator(loaded[Symbol.asyncIterator](), hasLoadingWindow(options));
+  const base = normalizeIterator(getAsyncIterator(loaded), hasLoadingWindow(options));
   // Terminal tracking for the live handover below. The wrapper thenable keeps
   // the base iterator's delivery timing: syncThenable runs its callback
   // synchronously, and windowless claims NEED that sync first value.
