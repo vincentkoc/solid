@@ -2568,13 +2568,19 @@ function closeAsyncIterator(iter: any, value?: any) {
   } catch {}
 }
 
-function tappedCloser<T>(iter: () => AsyncIterator<T>) {
+function closeIteratorOnce<T>(iter: () => AsyncIterator<T>) {
   let closed = false;
+  return (value?: any): void => {
+    if (closed) return;
+    closed = true;
+    closeAsyncIterator(iter(), value);
+  };
+}
+
+function tappedCloser<T>(iter: () => AsyncIterator<T>) {
+  const close = closeIteratorOnce(iter);
   return (value?: any): Promise<IteratorResult<T>> => {
-    if (!closed) {
-      closed = true;
-      closeAsyncIterator(iter(), value);
-    }
+    close(value);
     return Promise.resolve({ done: true, value });
   };
 }
@@ -3378,30 +3384,38 @@ export function createProjection<T extends object = {}>(
       let failure: { reason: unknown } | undefined;
       let pumping: Promise<void> | null = null;
       let consumers = 0;
+      const close = closeIteratorOnce(() => iter);
+      const fail = (reason: unknown) => {
+        failure = { reason };
+        logDone = true;
+      };
       const pump = () =>
         (pumping ??= iter.next().then(
           (r: IteratorResult<void | T>) => {
-            pumping = null;
-            if (disposed) {
-              logDone = true;
-              if (!r.done) closeAsyncIterator(iter);
-              return;
+            try {
+              if (disposed) {
+                const shouldClose = !r.done;
+                logDone = true;
+                if (shouldClose) close();
+                return;
+              }
+              if (r.done) {
+                logDone = true;
+                return;
+              }
+              const value = r.value;
+              if (value !== undefined && value !== draft) replaceState(draft, value as T);
+              log.push(patches.splice(0));
+            } catch (reason) {
+              fail(reason);
+              close();
+            } finally {
+              pumping = null;
             }
-            if (r.done) {
-              logDone = true;
-              return;
-            }
-            // Apply the replacement through the patch-recording draft BEFORE
-            // draining: its sets/deletes must ride in THIS batch, not sit
-            // unsent behind an already-emitted empty one (#2948).
-            const value = r.value;
-            if (value !== undefined && value !== draft) replaceState(draft, value as T);
-            log.push(patches.splice(0));
           },
-          (error: any) => {
+          (reason: unknown) => {
             pumping = null;
-            logDone = true;
-            failure = { reason: error };
+            fail(reason);
           }
         ));
       const subscribe = async function* (): AsyncGenerator<T | PatchOp[]> {
@@ -3437,7 +3451,7 @@ export function createProjection<T extends object = {}>(
           // hold; the LAST cancellation closes the source so generator
           // finally-blocks run. Traces are response-scoped, so nobody can
           // subscribe meaningfully after every consumer is gone.
-          if (--consumers === 0 && !logDone) closeAsyncIterator(iter);
+          if (--consumers === 0 && !logDone) close();
         }
       };
       projectionTraces.set(pending, { subscribe, array: Array.isArray(state) });
@@ -3462,7 +3476,7 @@ export function createProjection<T extends object = {}>(
                   return logDone;
                 }),
               () => {
-                if (!logDone) closeAsyncIterator(iter);
+                if (!logDone) close();
               }
             );
           },

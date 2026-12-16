@@ -4118,6 +4118,182 @@ describe("Async Iterable — createProjection", () => {
     }
   );
 
+  test.each(["done", "value", "replacement"])(
+    "projection trace readers share a failed continuation %s",
+    async trap => {
+      const { getProjectionTrace } = await import("../../src/server/signals.js");
+      const { context, serializeLog } = createStreamTrackingContext();
+      sharedConfig.context = context;
+      const reason = new Error(trap);
+      const close = vi.fn(() => Promise.resolve({ done: true as const, value: undefined }));
+      const fail = () => {
+        throw reason;
+      };
+      const next = vi
+        .fn()
+        .mockResolvedValueOnce({ done: false, value: { count: 0 } })
+        .mockResolvedValueOnce({ done: false, value: { count: 1 } })
+        .mockImplementationOnce(() => {
+          if (trap === "replacement")
+            return Promise.resolve({
+              done: false,
+              value: Object.defineProperty({}, "count", { enumerable: true, get: fail })
+            });
+          return Promise.resolve(Object.defineProperty({}, trap, { get: fail }));
+        })
+        .mockResolvedValue({ done: true });
+      const [dispose, trace] = createRoot(
+        stop => {
+          const store = createProjection(
+            (): AsyncIterable<{ count: number }> => ({
+              [Symbol.asyncIterator]: () => ({ next, return: close })
+            }),
+            { count: 0 }
+          );
+          return [stop, getProjectionTrace(store)!] as const;
+        },
+        { id: "t" }
+      );
+      try {
+        const fast = serializeLog[0].value[Symbol.asyncIterator]();
+        const slow = trace.subscribe()[Symbol.asyncIterator]();
+        for (const reader of [fast, slow])
+          expect((await reader.next()).value).toEqual({ count: 0 });
+        for (const reader of [fast, slow]) {
+          expect((await reader.next()).value).toEqual([[["count"], 1]]);
+          await expect(reader.next()).rejects.toBe(reason);
+        }
+        expect(next).toHaveBeenCalledTimes(3);
+        expect(close).toHaveBeenCalledTimes(1);
+      } finally {
+        dispose();
+      }
+    }
+  );
+
+  test("a reader joining a disposed pull receives its completion getter error", async () => {
+    const { getProjectionTrace } = await import("../../src/server/signals.js");
+    const { context, serializeLog } = createStreamTrackingContext();
+    sharedConfig.context = context;
+    const reason = new Error("completion");
+    let answer!: (r: IteratorResult<{ count: number }>) => void;
+    const step = new Promise<IteratorResult<{ count: number }>>(resolve => (answer = resolve));
+    const next = vi
+      .fn()
+      .mockResolvedValueOnce({ done: false, value: { count: 0 } })
+      .mockReturnValueOnce(step);
+    const [dispose, trace] = createRoot(
+      stop => {
+        const store = createProjection(
+          (): AsyncIterable<{ count: number }> => ({
+            [Symbol.asyncIterator]: () => ({ next })
+          }),
+          { count: 0 }
+        );
+        return [stop, getProjectionTrace(store)!] as const;
+      },
+      { id: "t" }
+    );
+    try {
+      const fast = serializeLog[0].value[Symbol.asyncIterator]();
+      const slow = trace.subscribe()[Symbol.asyncIterator]();
+      await fast.next();
+      await slow.next();
+      const waiting = fast.next();
+      expect(next).toHaveBeenCalledTimes(2);
+      dispose();
+      let joined!: Promise<IteratorResult<unknown>>;
+      answer({
+        get done(): false {
+          joined = slow.next();
+          throw reason;
+        },
+        value: { count: 1 }
+      });
+      await expect(waiting).rejects.toBe(reason);
+      await expect(joined).rejects.toBe(reason);
+      expect(next).toHaveBeenCalledTimes(2);
+    } finally {
+      dispose();
+    }
+  });
+
+  test("a rejected replacement closes its source and preserves its original error", async () => {
+    const { getProjectionTrace } = await import("../../src/server/signals.js");
+    const { context, serializeLog } = createStreamTrackingContext();
+    sharedConfig.context = context;
+    const failure = new Error("replacement getter");
+    const closed = vi.fn();
+    const [dispose, trace] = createRoot(
+      stop => {
+        const state = createProjection(
+          async function* () {
+            try {
+              yield { count: 0 };
+              yield {
+                get count(): number {
+                  throw failure;
+                }
+              };
+            } finally {
+              closed();
+              throw new Error("cleanup");
+            }
+          },
+          { count: 0 }
+        );
+        return [stop, getProjectionTrace(state)!] as const;
+      },
+      { id: "t" }
+    );
+    try {
+      const first = serializeLog[0].value[Symbol.asyncIterator]();
+      const second = trace.subscribe()[Symbol.asyncIterator]();
+      for (const reader of [first, second])
+        expect((await reader.next()).value).toEqual({ count: 0 });
+      for (const reader of [first, second]) await expect(reader.next()).rejects.toBe(failure);
+    } finally {
+      dispose();
+    }
+    expect(closed).toHaveBeenCalledTimes(1);
+  });
+
+  test("disposing a frame during a failed replacement closes its source once", async () => {
+    const { runInServerComponentScope } = await import("../../src/server/signals.js");
+    const { context } = createStreamTrackingContext();
+    let release!: () => void;
+    const released = new Promise<void>(resolve => (release = resolve));
+    const commit = vi.fn();
+    sharedConfig.context = { ...context, async: false, hold: () => release, commit };
+    const close = vi.fn(() => {
+      throw new Error("cleanup");
+    });
+    const next = vi.fn();
+    createRoot(dispose => {
+      next.mockResolvedValueOnce({ done: false, value: { count: 0 } }).mockResolvedValueOnce({
+        done: false,
+        value: {
+          get count(): number {
+            dispose();
+            throw new Error("replacement");
+          }
+        }
+      });
+      runInServerComponentScope(() =>
+        createProjection(
+          (): AsyncIterable<{ count: number }> => ({
+            [Symbol.asyncIterator]: () => ({ next, return: close })
+          }),
+          { count: 0 }
+        )
+      );
+    });
+    await released;
+    expect(next).toHaveBeenCalledTimes(2);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(commit).not.toHaveBeenCalled();
+  });
+
   test("server mode: error on second yield after successful first", async () => {
     const { context, serializeLog } = createStreamTrackingContext();
     sharedConfig.context = context;
