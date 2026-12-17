@@ -91,6 +91,54 @@ function compatible(a, b) {
   return a.nodeType === TEXT_NODE || a.nodeType === COMMENT_NODE;
 }
 
+function isFormElement(node) {
+  if (Reflect.get(Object.getPrototypeOf(document), "nodeType", node) !== ELEMENT_NODE) return false;
+  const elementProto =
+    document.defaultView?.Element.prototype ??
+    Object.getPrototypeOf(document.createElementNS(null, "e"));
+  return (
+    Reflect.get(elementProto, "localName", node) === "form" &&
+    Reflect.get(elementProto, "namespaceURI", node) === "http://www.w3.org/1999/xhtml"
+  );
+}
+
+function sameControlList(control, named) {
+  if (
+    !control ||
+    "nodeType" in control ||
+    Object.getPrototypeOf(control) !== Object.getPrototypeOf(named)
+  )
+    return false;
+  const proto =
+    document.defaultView?.NodeList.prototype ??
+    Object.getPrototypeOf(document.createDocumentFragment().childNodes);
+  const length = Reflect.get(proto, "length", control);
+  if (length !== Reflect.get(proto, "length", named)) return false;
+  for (let i = 0; i < length; i++)
+    if (proto.item.call(control, i) !== proto.item.call(named, i)) return false;
+  return true;
+}
+
+function firstChildOf(node) {
+  const descriptor = Object.getOwnPropertyDescriptor(node, "firstChild");
+  if (
+    descriptor &&
+    Object.prototype.hasOwnProperty.call(descriptor, "value") &&
+    descriptor.value &&
+    isFormElement(node)
+  ) {
+    const named = descriptor.value;
+    const proto =
+      document.defaultView?.HTMLFormElement.prototype ??
+      Object.getPrototypeOf(document.createElementNS("http://www.w3.org/1999/xhtml", "form"));
+    const controls = Reflect.get(proto, "elements", node);
+    const control = Object.getPrototypeOf(controls).namedItem.call(controls, "firstChild");
+    if (control === named || sameControlList(control, named))
+      return Reflect.get(proto, "firstChild", node);
+  }
+  return node.firstChild;
+}
+
 function callElementMethod(el, name, arg) {
   if (el.nodeName !== "FORM") return el[name](arg);
   return Reflect.apply(formMethod(el, name), el, [arg]);
@@ -257,8 +305,8 @@ export function reconcileChildren(
   ranges: any = null,
   grafts: any = null
 ) {
-  let oldChild = boundStart ? boundStart.nextSibling : parent.firstChild;
-  let newChild = source.firstChild;
+  let oldChild = boundStart ? boundStart.nextSibling : firstChildOf(parent);
+  let newChild = firstChildOf(source);
 
   while (newChild) {
     const nextNew = newChild.nextSibling;
@@ -393,16 +441,7 @@ function flushGrafts(node, ranges) {
   const type = node.nodeType;
   if (type !== ELEMENT_NODE) {
     if (type === null || typeof type !== "object") return;
-    const nodeProto = Object.getPrototypeOf(document);
-    if (Reflect.get(nodeProto, "nodeType", node) !== ELEMENT_NODE) return;
-    const elementProto =
-      document.defaultView?.Element.prototype ??
-      Object.getPrototypeOf(document.createElementNS(null, "e"));
-    if (
-      Reflect.get(elementProto, "localName", node) !== "form" ||
-      Reflect.get(elementProto, "namespaceURI", node) !== "http://www.w3.org/1999/xhtml"
-    )
-      return;
+    if (!isFormElement(node)) return;
   }
   let has = node.hasAttribute;
   if (typeof has !== "function") {

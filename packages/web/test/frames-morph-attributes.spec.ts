@@ -114,6 +114,106 @@ test.each(["getAttribute", "hasAttribute", "isEqualNode", "setAttribute"])(
   }
 );
 
+test.each([1, 2])("a frame updates children before %i named firstChild control(s)", count => {
+  const container = document.createElement("div");
+  const frame = createFrame(container);
+  const controls = '<input name="firstChild">'.repeat(count);
+  const apply = (version: number) =>
+    frame.apply({
+      version,
+      r: { "": { kind: "html", value: `<form><span>${version}</span>${controls}</form>` } }
+    });
+  try {
+    apply(1);
+    const form = container.querySelector("form")!;
+    const label = form.querySelector("span")!;
+    const inputs = Array.from(form.querySelectorAll("input"));
+    Object.defineProperty(form, "firstChild", { value: form.elements.namedItem("firstChild") });
+    inputs.forEach((input, i) => (input.value = `edit${i}`));
+    apply(2);
+    expect(container.querySelector("form")).toBe(form);
+    expect(form.querySelectorAll("span")).toHaveLength(1);
+    expect(form.querySelector("span")).toBe(label);
+    expect(label.textContent).toBe("2");
+    const updated = form.querySelectorAll("input");
+    expect(updated).toHaveLength(count);
+    inputs.forEach((input, i) => {
+      expect(updated[i]).toBe(input);
+      expect(input.value).toBe(`edit${i}`);
+    });
+  } finally {
+    frame.dispose();
+  }
+});
+
+test("a frame reads an own firstChild accessor on a form", () => {
+  const container = document.createElement("div");
+  const frame = createFrame(container);
+  const apply = (version: number) =>
+    frame.apply({
+      version,
+      r: { "": { kind: "html", value: `<form><span>${version}</span></form>` } }
+    });
+  try {
+    apply(1);
+    const form = container.querySelector("form")!;
+    const error = new Error("first child read");
+    Object.defineProperty(form, "firstChild", {
+      get() {
+        throw error;
+      }
+    });
+    expect(() => apply(2)).toThrow(error);
+    expect(form.querySelector("span")?.textContent).toBe("1");
+  } finally {
+    frame.dispose();
+  }
+});
+
+test("a frame uses the DOM child cursor without calling author-defined form collection methods", () => {
+  class ContactForm extends HTMLFormElement {
+    override get elements(): HTMLFormControlsCollection {
+      throw new Error("unexpected elements read");
+    }
+  }
+  customElements.define("x-frame-contact-cursor", ContactForm, { extends: "form" });
+  const root = document.createElement("main");
+  document.body.append(root);
+  const frame = createFrame(root);
+  const apply = (version: number) =>
+    frame.apply({
+      version,
+      r: {
+        "": {
+          kind: "html",
+          value: `<form is="x-frame-contact-cursor"><input name="firstChild"><span>${version}</span></form>`
+        }
+      }
+    });
+  try {
+    apply(1);
+    const form = root.querySelector("form")!;
+    expect(form).toBeInstanceOf(ContactForm);
+    const input = form.querySelector("input")!;
+    const collection = Reflect.get(HTMLFormElement.prototype, "elements", form);
+    Object.defineProperty(collection, "namedItem", {
+      value() {
+        throw new Error("unexpected namedItem call");
+      }
+    });
+    Object.defineProperty(form, "firstChild", { value: input });
+    input.value = "draft";
+    apply(2);
+    expect(root.querySelector("form")).toBe(form);
+    expect(form.querySelector("span")?.textContent).toBe("2");
+    expect(form.querySelector("input")).toBe(input);
+    expect(input.value).toBe("draft");
+  } finally {
+    frame.dispose();
+    root.remove();
+  }
+});
+
 test("matching a preserved custom element does not read its attributes collection", () => {
   class Preserved extends HTMLElement {
     override get attributes(): NamedNodeMap {
