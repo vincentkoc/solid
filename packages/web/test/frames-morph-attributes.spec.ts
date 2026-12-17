@@ -59,7 +59,7 @@ test("a frame retains a form with controls named after DOM methods", () => {
   }
 });
 
-test.each(["getAttribute", "isEqualNode"])(
+test.each(["getAttribute", "isEqualNode", "nodeType"])(
   "an unchanged frame retains a form with a control named %s next to SVG",
   name => {
     const container = document.createElement("div");
@@ -71,9 +71,11 @@ test.each(["getAttribute", "isEqualNode"])(
       const form = container.querySelector("form")!;
       const input = form.querySelector("input")!;
       Object.defineProperty(form, name, { value: input });
+      input.value = "edited";
       apply(2);
       expect(container.querySelector("form")).toBe(form);
       expect(form.elements.namedItem(name)).toBe(input);
+      expect(input.value).toBe("edited");
     } finally {
       frame.dispose();
     }
