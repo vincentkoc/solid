@@ -39,6 +39,65 @@ const tick = async () => {
 };
 
 describe("affects — propagation through derivation", () => {
+  it.each([0, 1])(
+    "keeps a remounted store reader pending until both marks settle, first %i (F-9, D-23)",
+    async first => {
+      let reads = 0;
+      const [store] = createStore(
+        new Proxy(
+          { n: 7 },
+          {
+            get(target, key, receiver) {
+              if (key === "n") reads++;
+              return Reflect.get(target, key, receiver);
+            }
+          }
+        )
+      );
+      const seen: boolean[] = [];
+      const reader = () =>
+        createRoot(stop => {
+          createRenderEffect(
+            () => [store.n, isPending(() => store.n)] as const,
+            ([, pending]) => {
+              seen.push(pending);
+            }
+          );
+          return stop;
+        });
+      const settle: Array<() => void> = [];
+      const mark = action(function* () {
+        affects(store, "n");
+        yield new Promise<void>(resolve => {
+          settle.push(resolve);
+        });
+      });
+      const stop = reader();
+      flush();
+      const done = [mark(), mark()];
+      flush();
+      expect(seen.at(-1)).toBe(true);
+      const before = reads;
+      stop();
+      expect(reads).toBe(before);
+      const [, write] = createSignal(0);
+      write(1);
+      flush();
+      seen.length = 0;
+      const stopAgain = reader();
+      flush();
+      expect(seen).toEqual([true]);
+      settle[first]();
+      await tick();
+      expect(seen).not.toContain(false);
+      settle[1 - first]();
+      await Promise.all(done);
+      flush();
+      expect(seen.filter(value => !value)).toEqual([false]);
+      stopAgain();
+    }
+  );
+
   it("a bare mark on a signal pends downstream memos until settle", async () => {
     const [count] = createSignal(1);
     let derived!: () => number;

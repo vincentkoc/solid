@@ -196,7 +196,7 @@ export function isHidden(node: object): boolean {
  * container nodes this flush committed (the owned-raw model's one mutation
  * point). */
 export let storeParkHook: ((t: Transaction) => void) | null = null;
-export let storeCommitHook: (() => void) | null = null;
+export let storeCommitHook: (() => (() => void) | void) | null = null;
 export function installStoreHooks(
   park: NonNullable<typeof storeParkHook>,
   commit: NonNullable<typeof storeCommitHook>
@@ -1302,13 +1302,14 @@ export class GlobalQueue implements IQueue {
     }
     // The store folds the pending backings whose container nodes committed
     // — this flush's, or a landing's (store/store.ts installs it).
-    storeCommitHook?.();
+    const retirePlain = storeCommitHook?.();
     // Marks declared outside a transaction: the flush that carried them
     // parked (something async below) — the window is the frame's, the marks
     // are its transaction's; else they release at the seam, verdict-only,
     // nothing to show (affects.ts).
     const live = t && liveTx(t);
     releaseAmbientMarksHook?.(live);
+    retirePlain?.();
     // The effect phase: lane work first (displayed ahead of the frame), then
     // this flush's runs, then the runs the landings held from earlier
     // flushes — as one pass would have queued them (#3540: a shell

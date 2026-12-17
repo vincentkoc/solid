@@ -508,6 +508,128 @@ describe("pay-for-use tree-shaking (#2883)", { timeout: 30_000 }, () => {
     expect(result).toBe("ok");
   });
 
+  it("retires a marked plain-store slot at the next commit without optimistic stores", async () => {
+    const fixture = `import { affects, createRenderEffect, createRoot, createSignal, createStore, flush } from "sigsrc";
+      export function run(mode) {
+        let reads = 0, onRead, onDescriptor, stopAgain;
+        const events = [];
+        const [store, setStore] = createStore(new Proxy({ n: 7 }, {
+          getOwnPropertyDescriptor(target, key) {
+            if (key === 'n' && onDescriptor) { const fn = onDescriptor; onDescriptor = undefined; fn(); }
+            return Reflect.getOwnPropertyDescriptor(target, key);
+          },
+          get(target, key, receiver) {
+            if (key === "n") {
+              reads++;
+              if (onRead) { const fn = onRead; onRead = undefined; fn(); }
+            }
+            return Reflect.get(target, key, receiver);
+          }
+        }));
+        const stop = createRoot(stop => {
+          createRenderEffect(() => store.n, () => {});
+          return stop;
+        });
+        affects(store, "n");
+        flush();
+        const before = reads;
+        stop();
+        const duringDisposal = reads - before;
+        if (mode === 'subscribe') onRead = () => {
+          stopAgain = createRoot(stop => {
+            createRenderEffect(() => store.n, n => { events.push(n); });
+            return stop;
+          });
+        };
+        if (mode === 'write') onRead = () => setStore(draft => { draft.n = 9; });
+        const [peer, set] = createSignal(0);
+        if (mode === "get-error" || mode === "descriptor-error") {
+          const stopPeer = createRoot(stop => {
+            createRenderEffect(peer, n => { events.push(n); });
+            return stop;
+          });
+          const fail = () => { throw Error("seed probe"); };
+          if (mode === "get-error") onRead = fail;
+          else onDescriptor = fail;
+          set(1);
+          flush();
+          set(2);
+          flush();
+          stopPeer();
+          return events;
+        }
+        set(1);
+        flush();
+        if (!mode) return [duringDisposal, reads - before];
+        const after = store.n;
+        setStore(draft => { draft.n = 10; });
+        flush();
+        stopAgain?.();
+        return [after, events];
+      }`;
+    const { bundledCode, retained } = await bundleFixture(fixture, false);
+    expect(retained).not.toContain("store/thinOptimistic.ts");
+    const url = `data:text/javascript;base64,${Buffer.from(bundledCode).toString("base64")}`;
+    const { run } = await import(/* @vite-ignore */ url);
+    expect(run()).toEqual([0, 1]);
+    expect(run("subscribe")).toEqual([7, [7, 10]]);
+    expect(run("write")).toEqual([9, []]);
+    expect(run("get-error")).toEqual([0, 1, 2]);
+    expect(run("descriptor-error")).toEqual([0, 1, 2]);
+  });
+
+  it.each([false, true])(
+    "preserves idle and throwing slot probes with optimistic stores %s",
+    async full => {
+      const fixture = `import { affects, createRenderEffect, createRoot, createSignal, createStore, flush } from "sigsrc";
+      ${full ? 'export { createOptimisticStore } from "sigsrc";' : ""}
+      export function run(early) {
+        const sentinel = Error("seed probe"), events = [];
+        let probes = 0, armed = false;
+        const [store] = createStore(new Proxy({ n: 7 }, {
+          get(target, key, receiver) {
+            if (key === "n" && armed) {
+              probes++;
+              if (!early) throw sentinel;
+            }
+            return Reflect.get(target, key, receiver);
+          }
+        }));
+        const [peer, set] = createSignal(0);
+        const stopPeer = createRoot(stop => {
+          createRenderEffect(peer, n => { events.push(n); });
+          return stop;
+        });
+        const stop = createRoot(stop => {
+          createRenderEffect(() => store.n, () => {});
+          return stop;
+        });
+        flush();
+        affects(store, "n");
+        if (!early) flush();
+        stop();
+        armed = true;
+        if (!early) set(1);
+        let threw = false;
+        try { flush(); } catch (e) {
+          if (e !== sentinel) throw e;
+          threw = true;
+        }
+        armed = false;
+        set(2);
+        flush();
+        stopPeer();
+        return [probes, threw, events];
+      }`;
+      const { bundledCode, retained } = await bundleFixture(fixture, false);
+      expect(retained.includes("store/thinOptimistic.ts")).toBe(full);
+      const url = `data:text/javascript;base64,${Buffer.from(bundledCode).toString("base64")}`;
+      const { run } = await import(/* @vite-ignore */ url);
+      expect(run(true)).toEqual([1, false, [0, 2]]);
+      expect(run(false)).toEqual([1, full, full ? [0, 2] : [0, 1, 2]]);
+    }
+  );
+
   it("createOptimistic loads the lane engine; the floor ceiling reflects its absence", async () => {
     const { retained } = await bundleFixture(
       `export { createSignal, createEffect, createRoot, flush, createOptimistic } from "sigsrc";`

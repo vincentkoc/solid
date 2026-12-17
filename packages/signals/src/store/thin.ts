@@ -74,6 +74,7 @@ import {
   question,
   resolveTx,
   schedule,
+  transactions,
   txOf,
   staleReader
 } from "../core/scheduler.js";
@@ -111,6 +112,7 @@ installStoreHooks(
     const s = staged;
     staged = null;
     if (s !== null) for (const n of s) release(n);
+    if (laneCarried !== null) return retirePlain;
   }
 );
 function retainSlot(node: any, live?: (n: any) => boolean): boolean {
@@ -150,15 +152,20 @@ function release(node: any, live?: (n: any) => boolean): void {
     const previous = node._value,
       raw = t.v,
       chain = t.c;
-    if (valueSlot) {
-      if (!matchesSeed(t, key, previous)) return;
-    } else {
-      if (t.h?.[key] !== node || chain !== null) return;
-      const present =
-        t.n?.[key] !== undefined || (t.l && L!.ix(key) !== -2)
-          ? valueOf(t, key) !== ABSENT
-          : hasOwn.call(raw, key);
-      if (previous !== present) return;
+    try {
+      if (valueSlot) {
+        if (!matchesSeed(t, key, previous)) return;
+      } else {
+        if (t.h?.[key] !== node || chain !== null) return;
+        const present =
+          t.n?.[key] !== undefined || (t.l && L!.ix(key) !== -2)
+            ? valueOf(t, key) !== ABSENT
+            : hasOwn.call(raw, key);
+        if (previous !== present) return;
+      }
+    } catch (error) {
+      if (live !== plainLive) throw error;
+      return;
     }
     const slots = valueSlot ? t.n : t.h;
     if (
@@ -192,6 +199,12 @@ export function releaseSettled(live: (n: any) => boolean): void {
     laneCarried = null;
     for (const n of s) release(n, live);
   }
+}
+function plainLive(n: Signal<any>): boolean {
+  return !!n._x?._marks || transactions.some(t => t._nodes.includes(n));
+}
+function retirePlain(): void {
+  releaseSettled(plainLive);
 }
 const ABSENT: any = Symbol(__DEV__ ? "ABSENT" : 0);
 
