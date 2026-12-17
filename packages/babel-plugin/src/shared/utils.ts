@@ -916,6 +916,76 @@ export function getAttributeNamed(
     });
 }
 
+export function resolveSpreadElementKeys(path: JSXElementPath): void {
+  const opening = path.get("openingElement");
+  if (
+    !opening.node.attributes.some(
+      attr =>
+        t.isJSXAttribute(attr) &&
+        t.isJSXIdentifier(attr.name) &&
+        (attr.name.name === "$key" || attr.name.name === "_key")
+    )
+  )
+    return;
+
+  const keys: JSXAttributePath[] = [];
+  let tail = -1,
+    maySpreadRawKey = false,
+    authored = 0;
+  for (const attr of opening.get("attributes")) {
+    if (attr.isJSXSpreadAttribute()) {
+      tail = keys.length;
+      const source = attr.node.argument;
+      maySpreadRawKey ||=
+        !t.isObjectExpression(source) ||
+        source.properties.some(
+          field =>
+            t.isSpreadElement(field) ||
+            field.computed ||
+            !t.isIdentifier(field.key) ||
+            field.key.name === "$key" ||
+            field.key.name === "__proto__"
+        );
+    } else if (
+      attr.isJSXAttribute() &&
+      t.isJSXIdentifier(attr.node.name) &&
+      (attr.node.name.name === "$key" || attr.node.name.name === "_key")
+    ) {
+      if (attr.node.name.name === "$key") authored++;
+      keys.push(attr);
+    }
+  }
+  if (
+    tail < 0 ||
+    keys.length < 2 ||
+    (authored > 1 && maySpreadRawKey) ||
+    keys.some(({ node: { value } }) => {
+      if (t.isStringLiteral(value)) return false;
+      if (
+        maySpreadRawKey ||
+        !t.isJSXExpressionContainer(value) ||
+        t.isJSXEmptyExpression(value.expression)
+      )
+        return true;
+      let containsJsx = false;
+      t.traverseFast(value.expression, node => {
+        if (t.isJSXElement(node) || t.isJSXFragment(node)) containsJsx = true;
+      });
+      return containsJsx;
+    })
+  )
+    return;
+  for (const key of keys)
+    if (t.isJSXIdentifier(key.node.name, { name: "$key" })) renameAttribute(key, "_key");
+
+  if (tail + 1 < keys.length) {
+    // The baked tail takes the winning value at the key's first object position.
+    const winner = keys[keys.length - 1].node;
+    for (const key of keys.slice(tail + 1)) key.remove();
+    keys[tail].replaceWith(winner);
+  }
+}
+
 /**
  * `$key` on an intrinsic element is entity identity — the element-level
  * spelling of the slot-call `$key` — and it is SERVER MARKUP identity: only
@@ -929,63 +999,8 @@ export function getAttributeNamed(
  */
 export function renameElementKey(path: JSXElementPath, ssr: boolean): void {
   if (ssr) {
-    const opening = path.get("openingElement");
-    if (
-      !opening.node.attributes.some(
-        attr =>
-          t.isJSXAttribute(attr) &&
-          t.isJSXIdentifier(attr.name) &&
-          (attr.name.name === "$key" || attr.name.name === "_key")
-      )
-    )
-      return;
-
-    const keys: JSXAttributePath[] = [];
-    let tail = -1,
-      maySpreadRawKey = false,
-      authored = 0;
-    for (const attr of opening.get("attributes")) {
-      if (attr.isJSXSpreadAttribute()) {
-        tail = keys.length;
-        const source = attr.node.argument;
-        maySpreadRawKey ||=
-          !t.isObjectExpression(source) ||
-          source.properties.some(
-            field =>
-              t.isSpreadElement(field) ||
-              field.computed ||
-              !t.isIdentifier(field.key) ||
-              field.key.name === "$key" ||
-              field.key.name === "__proto__"
-          );
-      } else if (
-        attr.isJSXAttribute() &&
-        t.isJSXIdentifier(attr.node.name) &&
-        (attr.node.name.name === "$key" || attr.node.name.name === "_key")
-      ) {
-        if (attr.node.name.name === "$key") authored++;
-        keys.push(attr);
-      }
-    }
-    if (
-      tail < 0 ||
-      keys.length < 2 ||
-      (authored > 1 && maySpreadRawKey) ||
-      keys.some(key => !t.isStringLiteral(key.node.value))
-    ) {
-      const first = keys.find(key => t.isJSXIdentifier(key.node.name, { name: "$key" }));
-      if (first) renameAttribute(first, "_key");
-      return;
-    }
-    for (const key of keys)
-      if (t.isJSXIdentifier(key.node.name, { name: "$key" })) renameAttribute(key, "_key");
-
-    if (tail + 1 < keys.length) {
-      // The baked tail takes the winning value at the key's first object position.
-      const winner = keys[keys.length - 1].node;
-      for (const key of keys.slice(tail + 1)) key.remove();
-      keys[tail].replaceWith(winner);
-    }
+    const first = getAttributeNamed(path, "$key");
+    if (first) renameAttribute(first, "_key");
     return;
   }
   for (const attr of path.get("openingElement").get("attributes")) {

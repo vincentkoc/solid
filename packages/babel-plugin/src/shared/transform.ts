@@ -17,7 +17,8 @@ import {
   escapeHTML,
   getConfig,
   transformSpecialCaseAttributes,
-  renameElementKey
+  renameElementKey,
+  resolveSpreadElementKeys
 } from "./utils";
 import { DOMWithState } from "../../../web/src/constants.js";
 import transformComponent from "./component";
@@ -57,12 +58,13 @@ export function transformJSX(path: NodePath<t.JSXElement | t.JSXFragment>, state
   const visit = (p: NodePath<t.JSXElement>) => {
     const tagName = getTagName(p.node);
     if (isComponent(tagName)) return;
-    if (!DOMWithState[tagName.toUpperCase()]) return;
+    const stateful = DOMWithState[tagName.toUpperCase()];
+    if (!stateful && config.generate !== "ssr") return;
     const tagRenderer = (config.renderers ?? []).find(r => r.elements.includes(tagName));
     const willBeDOM = tagRenderer?.name === "dom" || config.generate === "dom";
     const willBeSSR = !willBeDOM && config.generate === "ssr";
-    if (!willBeDOM && !willBeSSR) return;
-    transformSpecialCaseAttributes(p, tagName, willBeSSR);
+    if (willBeSSR) resolveSpreadElementKeys(p);
+    if (stateful && (willBeDOM || willBeSSR)) transformSpecialCaseAttributes(p, tagName, willBeSSR);
   };
   if (t.isJSXElement(path.node)) visit(path as NodePath<t.JSXElement>);
   path.traverse({ JSXElement: visit });

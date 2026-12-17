@@ -228,20 +228,24 @@ for (const compiler of ["babel", "oxc"]) {
         expect(read).not.toHaveBeenCalled();
       });
 
-      test.runIf(compiler === "babel")("keeps a shadowed raw spread key unread", async () => {
-        const read = vi.fn(() => {
-          throw Error("shadowed spread getter");
-        });
-        const code = 'export const Keys = p => <i {...p.fields} $key="old" $key="win" />;';
-        await renderSource(code, "Keys", {
-          fields: {
-            get $key() {
-              return read();
+      test.runIf(compiler === "babel").each(['"win"', "{p.win()}"])(
+        "keeps a raw spread key unread before %s",
+        async winner => {
+          const read = vi.fn(() => {
+            throw Error("shadowed spread getter");
+          });
+          const code = `export const Keys = p => <i {...p.fields} $key="old" $key=${winner} />;`;
+          await renderSource(code, "Keys", {
+            win: () => "win",
+            fields: {
+              get $key() {
+                return read();
+              }
             }
-          }
-        });
-        expect(read).not.toHaveBeenCalled();
-      });
+          });
+          expect(read).not.toHaveBeenCalled();
+        }
+      );
 
       test("skips a discarded getter when the last key is nullish", async () => {
         const fail = vi.fn(() => {
@@ -270,7 +274,7 @@ for (const compiler of ["babel", "oxc"]) {
         await expect(renderSource(code, "Keys")).rejects.toThrow(/classList.*on <b> was removed/);
       });
 
-      test.runIf(compiler === "oxc").each(["winner", null])(
+      test.each(["winner", null])(
         "reads the winning computed frame key at its first position: %s",
         async value => {
           const reads = [];
@@ -292,19 +296,14 @@ for (const compiler of ["babel", "oxc"]) {
         }
       );
 
-      test.runIf(compiler === "oxc")(
-        "validates JSX inside a shadowed computed tail key",
-        async () => {
-          const code =
-            'export const Keys = p => <i {...{}} $key={p.read(<b classList={{on:true}} />)} _key={p.read("winner")} />;';
-          await expect(renderSource(code, "Keys")).rejects.toThrow(/classList.*on <b> was removed/);
-        }
-      );
+      test("validates JSX inside a shadowed computed tail key", async () => {
+        const code =
+          'export const Keys = p => <i {...{}} $key={p.read(<b classList={{on:true}} />)} _key={p.read("winner")} />;';
+        await expect(renderSource(code, "Keys")).rejects.toThrow(/classList.*on <b> was removed/);
+      });
 
-      test.runIf(compiler === "oxc")(
-        "drops shadowed frame keys before capturing this",
-        async () => {
-          const code = `class Row extends class {} {
+      test("drops shadowed frame keys before capturing this", async () => {
+        const code = `class Row extends class {} {
           constructor() {
             const element = <i {...{}} $key={this.old} _key="kept" />;
             super();
@@ -312,12 +311,9 @@ for (const compiler of ["babel", "oxc"]) {
           }
         }
         export const View = () => new Row().element;`;
-          const html = await renderSource(code, "View");
-          expect(require("jsdom").JSDOM.fragment(html).firstChild.getAttribute("_key")).toBe(
-            "kept"
-          );
-        }
-      );
+        const html = await renderSource(code, "View");
+        expect(require("jsdom").JSDOM.fragment(html).firstChild.getAttribute("_key")).toBe("kept");
+      });
 
       test.runIf(compiler === "oxc")("omits templates from a shadowed frame key", () => {
         const code =
