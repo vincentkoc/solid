@@ -505,6 +505,42 @@ describe("Server reconcile", () => {
     expect(target.b).toBeUndefined();
   });
 
+  test("propagates a target getter failure on the second read of an undefined field", () => {
+    const failure = new Error("second read");
+    let reads = 0;
+    const target = {
+      get x(): undefined {
+        if (++reads === 2) throw failure;
+        return undefined;
+      }
+    };
+    let thrown;
+    try {
+      reconcile({ x: undefined })(target);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBe(failure);
+    expect(reads).toBe(2);
+  });
+
+  test("an unreadable descriptor after an indexed read does not block the next index", () => {
+    const rows = [undefined, 2];
+    let indexed = false;
+    const next = new Proxy([undefined, 9], {
+      get(target, key, receiver) {
+        if (key === "0") indexed = true;
+        return Reflect.get(target, key, receiver);
+      },
+      getOwnPropertyDescriptor(target, key) {
+        if (key === "0" && indexed) throw new Error("unreadable index");
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    reconcile(next)(rows);
+    expect(rows).toStrictEqual([undefined, 9]);
+  });
+
   test("reconciles array length when the replacement ends in holes", () => {
     const [state, set] = createStore({ rows: [1, 2, 3, 4] });
     const shorter = new Array<number>(2);

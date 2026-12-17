@@ -5123,6 +5123,36 @@ describe("createDeepProxy unit tests", () => {
     expect(target.items).toEqual([1, 2, 3]);
   });
 
+  test("omitting an already undefined index emits no removal for older clients to splice", async () => {
+    const { createDeepProxy, reconcile } = await import("../../src/server/signals.js");
+    const patches: import("../../src/server/signals.js").PatchOp[] = [];
+    const draft = createDeepProxy({ rows: [undefined, 2] }, patches);
+    const next = new Array<number>(2);
+    next[1] = 2;
+    reconcile(next)(draft.rows);
+    expect(patches).toEqual([]);
+    expect(draft.rows).toStrictEqual([undefined, 2]);
+  });
+
+  test("an indexed getter can remove a later key without patching a hole as undefined", async () => {
+    const { createDeepProxy, reconcile } = await import("../../src/server/signals.js");
+    const patches: import("../../src/server/signals.js").PatchOp[] = [];
+    const rows = new Array<number>(2);
+    rows[0] = 0;
+    const next = [1, 2];
+    Object.defineProperty(next, 0, {
+      get() {
+        delete next[1];
+        return 7;
+      }
+    });
+    const draft = createDeepProxy({ rows }, patches);
+    reconcile(next)(draft.rows);
+    expect(rows.length).toBe(2);
+    expect(Object.keys(rows)).toEqual(["0"]);
+    expect(patches).toStrictEqual([[["rows", "0"], 7]]);
+  });
+
   test("array shift produces single remove patch", async () => {
     const { createDeepProxy: deepProxy } = await import("../../src/server/signals.js");
     type P = import("../../src/server/signals.js").PatchOp;
