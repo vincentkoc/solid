@@ -360,6 +360,67 @@ describe.each(["babel", "oxc"])("%s", compiler => {
       }
     });
 
+    test("a spread input keeps authored live and default properties separate", async () => {
+      const source = `
+        import { render } from "@solidjs/web";
+        export const mount = (root, read) => render(() => (
+          <form>
+            <input {...{}} value={read()} defaultValue="reset" />
+            <input defaultValue="reset" {...{}} value={read()} />
+            <input type="checkbox" checked={false} defaultChecked {...{}} />
+          </form>
+        ), root);`;
+      const { mount } = await loadModule(compile(compiler, hydratable, source));
+      const root = document.createElement("div");
+      const read = vi.fn(() => "live");
+      const dispose = mount(root, read);
+      try {
+        const form = root.firstElementChild;
+        const [first, second, checkbox] = form.elements;
+        expect(read).toHaveBeenCalledTimes(2);
+        for (const input of [first, second]) {
+          expect([input.value, input.defaultValue]).toEqual(["live", "reset"]);
+          input.value = "edited";
+          expect(input.value).toBe("edited");
+        }
+        expect([checkbox.checked, checkbox.defaultChecked]).toEqual([false, true]);
+        form.reset();
+        expect([first.value, second.value, checkbox.checked]).toEqual(["reset", "reset", true]);
+      } finally {
+        dispose();
+      }
+    });
+
+    test("spread elements assign text, option and media defaults to their DOM properties", async () => {
+      const source = `
+        import { render } from "@solidjs/web";
+        export const mount = root => render(() => (
+          <form>
+            <textarea {...{}} value="live" defaultValue="reset" />
+            <select multiple><option {...{}} selected={false} defaultSelected /></select>
+            <audio {...{}} defaultMuted />
+            <video defaultMuted {...{}} />
+          </form>
+        ), root);`;
+      const { mount } = await loadModule(compile(compiler, hydratable, source));
+      const root = document.createElement("div");
+      const dispose = mount(root);
+      try {
+        const form = root.firstElementChild;
+        const [text, select, audio, video] = form.children;
+        const option = select.options[0];
+        expect([text.value, text.defaultValue]).toEqual(["live", "reset"]);
+        expect([option.selected, option.defaultSelected]).toEqual([false, true]);
+        for (const media of [audio, video]) {
+          expect([media.muted, media.defaultMuted]).toEqual([false, true]);
+        }
+        form.reset();
+        expect([text.value, option.selected]).toEqual(["reset", true]);
+      } finally {
+        dispose();
+      }
+    });
+
     test("a repeated input default keeps the independent live value", async () => {
       const source = `
         import { render } from "@solidjs/web";

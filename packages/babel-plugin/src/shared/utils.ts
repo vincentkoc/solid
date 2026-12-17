@@ -1029,8 +1029,7 @@ export function transformSpecialCaseAttributes(
       path.node.children = [child];
       attr.remove();
     } else if (isDefault && (isLiteral || isSSR)) {
-      // should inline
-      if (propName !== defaultAttrName) {
+      if (propName !== defaultAttrName && (isSSR || !hasSpread)) {
         renameAttribute(attr, defaultAttrName);
       }
     } else {
