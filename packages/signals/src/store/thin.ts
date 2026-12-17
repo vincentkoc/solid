@@ -161,7 +161,7 @@ function release(node: any, live?: (n: any) => boolean): void {
         const present =
           t.n?.[key] !== undefined || (t.l && L!.ix(key) !== -2)
             ? valueOf(t, key) !== ABSENT
-            : hasOwn.call(raw, key);
+            : owns(raw, key);
         if (previous !== present) return;
       }
     } catch (error) {
@@ -277,6 +277,9 @@ const DELEGATE = {};
 
 const targets = new WeakMap<object, Target>();
 const hasOwn = Object.prototype.hasOwnProperty;
+function owns(object: object, key: PropertyKey): boolean {
+  return hasOwn.call(object, key);
+}
 const lookupGetter = (Object.prototype as any).__lookupGetter__;
 const propertyIsEnumerable = Object.prototype.propertyIsEnumerable;
 const nodeOpts = { ownedWrite: true };
@@ -483,16 +486,12 @@ function peek(node: Signal<any>, t: Target, mode = 0): any {
 }
 function matchesSeed(t: Target, key: PropertyKey, value: any): boolean {
   if (t.c !== null) return value === DELEGATE;
-  if (value === ABSENT) return !hasOwn.call(t.v, key);
+  if (value === ABSENT) return !owns(t.v, key);
   const d = Object.getOwnPropertyDescriptor(t.v, key);
-  return (
-    d !== undefined &&
-    (hasOwn.call(d, "value") || d.get === undefined) &&
-    Object.is(value, t.v[key])
-  );
+  return d !== undefined && (owns(d, "value") || d.get === undefined) && Object.is(value, t.v[key]);
 }
 function seed(t: Target, key: PropertyKey): any {
-  return t.c !== null ? DELEGATE : hasOwn.call(t.v, key) ? t.v[key] : ABSENT;
+  return t.c !== null ? DELEGATE : owns(t.v, key) ? t.v[key] : ABSENT;
 }
 /** A chained target's node compares a read-through as the chain's value:
  * a guess the chain now says ends silently (A17, #3672). */
@@ -512,7 +511,7 @@ function nodeOf(t: Target, key: PropertyKey, init: any = seed(t, key)): Signal<a
     if (t._fam !== null) (node as any).pxv = null;
     n[key] = node;
     t.q = (t.q || 0) + 1;
-    if (!hasOwn.call(t.v, key)) t.x = true;
+    if (!owns(t.v, key)) t.x = true;
     if (t._fam !== null) t._fam.live.add(t as any);
   }
   return node;
@@ -642,11 +641,7 @@ function arrayMetadata(t: Target): OwnKey[] {
   const at = keys.length;
   const inherited = t.c !== null && new Set(base);
   for (const k of Reflect.ownKeys(n))
-    if (
-      meta(k) &&
-      !(inherited ? inherited.has(k) : hasOwn.call(t.v, k)) &&
-      valueOf(t, k, 2) !== ABSENT
-    )
+    if (meta(k) && !(inherited ? inherited.has(k) : owns(t.v, k)) && valueOf(t, k, 2) !== ABSENT)
       keys.push(k);
   return ordered(keys, at);
 }
@@ -660,9 +655,7 @@ function keysOf(t: Target): OwnKey[] {
     const keys: OwnKey[] = [];
     for (let i = 0; i < len; i++) {
       const present =
-        !t.l && t.c === null && t.n?.[i] === undefined
-          ? hasOwn.call(t.v, i)
-          : valueOf(t, i) !== ABSENT;
+        !t.l && t.c === null && t.n?.[i] === undefined ? owns(t.v, i) : valueOf(t, i) !== ABSENT;
       if (present) keys.push("" + i);
     }
     keys.push("length");
@@ -685,7 +678,7 @@ function keysOf(t: Target): OwnKey[] {
   const at = out.length;
   if (t.x)
     for (const key of Reflect.ownKeys(n))
-      if (!hasOwn.call(t.v, key) && peek(n[key], t, 2) !== ABSENT) out.push(key);
+      if (!owns(t.v, key) && peek(n[key], t, 2) !== ABSENT) out.push(key);
   return ordered(out, at);
 }
 /** A chained list's rows are the chain's while nothing of its own covers them. */
@@ -791,7 +784,7 @@ function write(t: Target, key: PropertyKey, v: any, cur: any = write): void {
   if (
     (!t.w || n0 === undefined) &&
     (v === ABSENT && n0 !== undefined && t._fam === null && t.c === null
-      ? !hasOwn.call(t.v, key)
+      ? !owns(t.v, key)
       : Object.is(seed(t, key), v))
   )
     return;
@@ -1012,8 +1005,8 @@ function stageRow(fam: StoreFamily, ov: any, nv: any, node: Signal<any>): boolea
   if (ct._fam !== fam) return false;
   const x = node._x!;
   for (const k of Reflect.ownKeys({ ...ov, ...nv })) {
-    const v = hasOwn.call(nv, k) ? nv[k] : ABSENT;
-    if (!Object.is(hasOwn.call(ov, k) ? ov[k] : ABSENT, v)) {
+    const v = owns(nv, k) ? nv[k] : ABSENT;
+    if (!Object.is(owns(ov, k) ? ov[k] : ABSENT, v)) {
       const m = nodeOf(ct, k);
       m._pendingValue = v;
       holdNode(m, x._transaction!);
@@ -1208,7 +1201,7 @@ const BASE: ProxyHandler<any> = {
       key !== "then" &&
       getObserver() === null &&
       !inDraft(t) &&
-      (node !== undefined || hasOwn.call(t.v, key))
+      (node !== undefined || owns(t.v, key))
     )
       checkPostAwaitRead(node, devRoot!.get(t) ?? t, undefined, key, false);
     // Dev strictRead: an untracked read in a labeled scope never updates
@@ -1231,7 +1224,7 @@ const BASE: ProxyHandler<any> = {
       if (i !== -2) return L!.get(t, i, tracked);
     }
     if (node === undefined) {
-      const own = hasOwn.call(t.v, key);
+      const own = owns(t.v, key);
       // Pollution guard; `constructor` withheld from drafts only (#4670).
       if (!own && polluting(t, key)) return undefined;
       // Accessors and prototype members run against the proxy.
@@ -1303,7 +1296,7 @@ const BASE: ProxyHandler<any> = {
           ? node._value !== ABSENT
           : node !== undefined
             ? peek(node, t, 2) !== ABSENT
-            : hasOwn.call(t.v, key);
+            : owns(t.v, key);
         const p = (h[key] = slot(t, here, isEqual, key));
         if (staged && (node._pendingValue !== ABSENT) !== here) {
           p._pendingValue = !here;
@@ -1318,7 +1311,7 @@ const BASE: ProxyHandler<any> = {
     }
     if (t.n?.[key] === undefined) return key in t.v;
     const v = valueOf(t, key, 2);
-    return v !== ABSENT || (!hasOwn.call(t.v, key) && key in t.v);
+    return v !== ABSENT || (!owns(t.v, key) && key in t.v);
   },
   ownKeys: _ => ownKeysOf(_[$S]),
   getOwnPropertyDescriptor(_, key) {
@@ -1490,7 +1483,7 @@ function chainGet(t: Target, key: PropertyKey, receiver: any): any {
   let node = t.n?.[key];
   // A prototype member (an array method) is the chained store's.
   const it: Target = t.c[$THIN];
-  if (node === undefined && !hasOwn.call(it.v, key) && it.n?.[key] === undefined && key in it.v)
+  if (node === undefined && !owns(it.v, key) && it.n?.[key] === undefined && key in it.v)
     return t.c[key];
   if (node === undefined && tr) node = nodeOf(t, key);
   const v = node === undefined ? DELEGATE : tr ? read(node) : peek(node, t);
@@ -1660,7 +1653,7 @@ function unchain(
 
 function replace(t: Target, next: any): void {
   if (next === t.v && t.n === null && t.k === null) return;
-  for (const key of keysOf(t)) if (!hasOwn.call(next, key)) write(t, key, ABSENT);
+  for (const key of keysOf(t)) if (!owns(next, key)) write(t, key, ABSENT);
   for (const key of ownOf(next)) write(t, key, t.s ? next[key] : held(t, next[key]));
 }
 
@@ -2005,7 +1998,7 @@ function reconcileTarget(
       for (let i = next.length; i < len; i++) write(t, i, ABSENT);
       write(t, "length", next.length);
     } else {
-      for (const key of keysOf(t)) if (!hasOwn.call(next, key)) write(t, key, ABSENT);
+      for (const key of keysOf(t)) if (!owns(next, key)) write(t, key, ABSENT);
       for (const key of ownOf(next)) {
         const value = next[key];
         rawThin(value);
@@ -2095,13 +2088,13 @@ function reconcileTarget(
   }
   // Keys `next` lacks go absent (`write` skips one already absent).
   if (t.c !== null) {
-    for (const key of keysOf(t)) if (!hasOwn.call(next, key)) write(t, key, ABSENT);
+    for (const key of keysOf(t)) if (!owns(next, key)) write(t, key, ABSENT);
   } else {
-    for (const key of (t.mk ??= ownOf(t.v))) if (!hasOwn.call(next, key)) write(t, key, ABSENT);
+    for (const key of (t.mk ??= ownOf(t.v))) if (!owns(next, key)) write(t, key, ABSENT);
     const n = t.n;
     if (n !== null && t.x)
       for (const key of Reflect.ownKeys(n))
-        if (!hasOwn.call(t.v, key) && !hasOwn.call(next, key)) write(t, key, ABSENT);
+        if (!owns(t.v, key) && !owns(next, key)) write(t, key, ABSENT);
   }
   const keys = ownOf(next);
   // Only a record with a key `Object.keys` leaves out can hide one.
@@ -2255,7 +2248,7 @@ export function thinSnapshot(
         allocate();
         if (deferred) {
           descriptors!.forEach((desc, key) => {
-            if (!hasOwn.call(desc, "value")) Object.defineProperty(copy, key, desc);
+            if (!owns(desc, "value")) Object.defineProperty(copy, key, desc);
             else if (typeof key !== "symbol" || desc.enumerable)
               Object.defineProperty(copy, key, {
                 ...desc,
@@ -2272,7 +2265,7 @@ export function thinSnapshot(
         if (t.r && k === "length") continue;
         const desc = Object.getOwnPropertyDescriptor(copy ?? raw, k);
         if (copy === null && desc) descriptors!.set(k, desc);
-        if (!desc || !hasOwn.call(desc, "value")) continue;
+        if (!desc || !owns(desc, "value")) continue;
         const result = visit(desc.value, family);
         const put = (c: any, deferred: boolean) => {
           start(deferred);
