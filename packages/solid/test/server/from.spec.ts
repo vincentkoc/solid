@@ -4,6 +4,7 @@ import {
   createMemo,
   createRoot,
   from,
+  getOwner,
   NotReadyError,
   onCleanup,
   runWithOwner
@@ -184,6 +185,67 @@ test("an unrelated cleanup can open an iterator that still belongs to its live o
   }
   expect(log).toEqual(["open", "close", "owner"]);
 });
+
+test.each(["brand", "subscribe", "open"] as const)(
+  "a memo retry during %s cannot transfer the source to the next pass",
+  async stage => {
+    let owner!: ReturnType<typeof getOwner>;
+    let pass = 0;
+    const log: string[] = [];
+    const [read, dispose] = createRoot(
+      stop =>
+        [
+          createMemo(
+            () => {
+              if (++pass > 1) return 7;
+              owner = getOwner();
+              onCleanup(() => log.push("cleanup"));
+              throw new NotReadyError(Promise.resolve());
+            },
+            { sync: true, lazy: true }
+          ),
+          stop
+        ] as const
+    );
+    try {
+      expect(read).toThrow(NotReadyError);
+      await Promise.resolve();
+      const raw = {
+        get [LIVE_SOURCE]() {
+          if (stage === "brand") read();
+          return false;
+        },
+        get subscribe() {
+          if (stage === "subscribe") read();
+          return undefined;
+        },
+        [Symbol.asyncIterator]() {
+          log.push("open");
+          if (stage === "open") read();
+          return {
+            async next() {
+              return { done: false as const, value: 3 };
+            },
+            async return() {
+              log.push("close");
+              return { done: true as const, value: undefined };
+            }
+          };
+        }
+      };
+      const iterable = runWithOwner(owner, () => from(raw));
+      const opened = iterable[Symbol.asyncIterator]();
+      const expected = stage === "open" ? ["open", "cleanup", "close"] : ["cleanup"];
+      expect(log).toEqual(expected);
+      expect(pass).toBe(2);
+      expect(await opened.next()).toEqual({ done: true, value: undefined });
+      await opened.return!();
+      expect(log).toEqual(expected);
+    } finally {
+      dispose();
+    }
+  }
+);
 
 test.each(["brand", "subscribe"] as const)(
   "disposal during %s lookup cannot adopt a replacement root",
