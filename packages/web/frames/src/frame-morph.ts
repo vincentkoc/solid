@@ -8,7 +8,7 @@
 import {
   afterRange,
   claimedAttr,
-  isFrameElement,
+  FRAME_ID_ATTR,
   preservesOpen,
   slotEnd,
   slotStartId,
@@ -390,7 +390,14 @@ export function reconcileChildren(
  * graft site claims just stay detached — exactly what removal meant.
  */
 function flushGrafts(node, ranges) {
-  if (node.nodeType !== ELEMENT_NODE || isFrameElement(node)) return;
+  if (node.nodeType !== ELEMENT_NODE) return;
+  let has = node.hasAttribute;
+  if (typeof has !== "function") {
+    const proto = Object.getPrototypeOf(node);
+    if (Reflect.get(proto, "localName", node) === "form")
+      has = Reflect.get(proto, "hasAttribute", node);
+  }
+  if (Reflect.apply(has, node, [FRAME_ID_ATTR])) return;
   let n = node.firstChild;
   while (n) {
     const id = slotStartId(n);

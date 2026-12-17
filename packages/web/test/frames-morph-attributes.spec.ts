@@ -266,3 +266,68 @@ test("a nested frame keeps its slot when a form control shadows nodeType", () =>
     frame.dispose();
   }
 });
+
+test("grafting a slot into a new form keeps the original textarea with a hasAttribute control", () => {
+  class Destination extends HTMLFormElement {
+    connectedCallback() {
+      const input = this.elements.namedItem("hasAttribute");
+      if (input) Object.defineProperty(this, "hasAttribute", { value: input });
+    }
+  }
+  customElements.define("x-slot-graft-form", Destination, { extends: "form" });
+  const root = document.createElement("main");
+  document.body.append(root);
+  const frame = createFrame(root);
+  const slot = "<!--slot:contact:start--><!--slot:contact:end-->";
+  const apply = (version: number, value: string) =>
+    frame.apply({ version, r: { "": { kind: "html", value } } });
+  try {
+    apply(1, "<section>" + slot + "</section>");
+    const start = root.firstElementChild!.firstChild!;
+    const end = start.nextSibling;
+    const field = document.createElement("textarea");
+    field.value = "typed";
+    start.parentNode!.insertBefore(field, end);
+    apply(2, '<form is="x-slot-graft-form"><input name="hasAttribute">' + slot + "</form>");
+    const form = root.querySelector("form")!;
+    expect(form).toBeInstanceOf(Destination);
+    expect(form.firstElementChild!.nextSibling).toBe(start);
+    expect(start.nextSibling).toBe(field);
+    expect(field.nextSibling).toBe(end);
+    expect(field.value).toBe("typed");
+  } finally {
+    frame.dispose();
+    root.remove();
+  }
+});
+
+test("grafting through a custom element uses its attribute method without reading its node name", () => {
+  class Box extends HTMLElement {
+    override get nodeName(): string {
+      throw new Error("unexpected node name read");
+    }
+  }
+  customElements.define("x-slot-graft-box", Box);
+  const root = document.createElement("main");
+  document.body.append(root);
+  const frame = createFrame(root);
+  const slot = "<!--slot:contact:start--><!--slot:contact:end-->";
+  const apply = (version: number, value: string) =>
+    frame.apply({ version, r: { "": { kind: "html", value } } });
+  try {
+    apply(1, "<section>" + slot + "</section>");
+    const start = root.firstElementChild!.firstChild!;
+    const field = document.createElement("textarea");
+    field.value = "typed";
+    start.parentNode!.insertBefore(field, start.nextSibling);
+    apply(2, "<article><x-slot-graft-box>" + slot + "</x-slot-graft-box></article>");
+    const box = root.querySelector("x-slot-graft-box")!;
+    expect(box).toBeInstanceOf(Box);
+    expect(box.firstChild).toBe(start);
+    expect(field.parentNode).toBe(box);
+    expect(field.value).toBe("typed");
+  } finally {
+    frame.dispose();
+    root.remove();
+  }
+});
