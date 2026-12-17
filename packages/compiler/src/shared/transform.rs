@@ -20,6 +20,10 @@ pub(crate) trait JsxTransform<'a>: VisitMut<'a> {
     /// The `_self$` alias expression for a `this` capture (Babel's
     /// `transformThis` uid).
     fn capture_this(&mut self, span: Span) -> Expression<'a>;
+    fn handles_dom_tag(&self, _name: &str) -> bool {
+        false
+    }
+
     /// Marks a function expression as the callee of its own call (an IIFE);
     /// Babel's `Scope.push` hoists `var` uids into such functions as
     /// parameters. Only the SSR transform tracks these. Keyed by node address
@@ -259,6 +263,44 @@ pub(crate) fn iife_callee_addr(call: &oxc_ast::ast::CallExpression<'_>) -> Optio
     }
 }
 
+fn remove_shadowed_input_defaults<'a>(
+    target: &impl JsxTransform<'a>,
+    element: &mut JSXElement<'a>,
+) {
+    use oxc_ast::ast::{JSXAttributeItem, JSXAttributeName, JSXElementName};
+    let opening = &mut element.opening_element;
+    let JSXElementName::Identifier(name) = &opening.name else {
+        return;
+    };
+    if !name.name.eq_ignore_ascii_case("input")
+        || !target.handles_dom_tag(name.name.as_str())
+        || opening.attributes.len() < 2
+        || opening
+            .attributes
+            .iter()
+            .any(|attr| matches!(attr, JSXAttributeItem::SpreadAttribute(_)))
+    {
+        return;
+    }
+    let mut seen_value = false;
+    let mut seen_checked = false;
+    opening.attributes.reverse();
+    opening.attributes.retain(|attr| {
+        let JSXAttributeItem::Attribute(attr) = attr else {
+            return true;
+        };
+        let JSXAttributeName::Identifier(name) = &attr.name else {
+            return true;
+        };
+        match name.name.as_str() {
+            "defaultValue" => !std::mem::replace(&mut seen_value, true),
+            "defaultChecked" => !std::mem::replace(&mut seen_checked, true),
+            _ => true,
+        }
+    });
+    opening.attributes.reverse();
+}
+
 /// Port of Babel's `transformThis`: before a JSX root lowers, every `this`
 /// belonging to the root's function parent — in expression positions *and*
 /// JSX tag names, at any depth that doesn't cross a non-arrow function or
@@ -304,6 +346,7 @@ pub(crate) fn replace_this_in_jsx_root<'a, T: JsxTransform<'a>>(
         fn visit_class(&mut self, _class: &mut oxc_ast::ast::Class<'a>) {}
 
         fn visit_jsx_element(&mut self, element: &mut JSXElement<'a>) {
+            remove_shadowed_input_defaults(self.target, element);
             if Some(element.span) != self.root_element_span {
                 replace_jsx_name_this(self.target, &mut element.opening_element.name);
             }
@@ -615,6 +658,12 @@ macro_rules! impl_function_parent_accessors {
 }
 
 impl<'a> JsxTransform<'a> for AstDomTransform<'a, '_> {
+    fn handles_dom_tag(&self, tag: &str) -> bool {
+        self.renderer_elements
+            .as_ref()
+            .is_none_or(|elements| elements.iter().any(|name| name == tag))
+    }
+
     fn has_error(&self) -> bool {
         self.error.is_some()
     }
@@ -758,6 +807,12 @@ impl<'a> JsxTransform<'a> for AstSsrTransform<'a, '_> {
 }
 
 impl<'a> JsxTransform<'a> for AstUniversalTransform<'a, '_> {
+    fn handles_dom_tag(&self, tag: &str) -> bool {
+        self.dynamic_dom
+            .as_ref()
+            .is_some_and(|dom| dom.handles_dom_tag(tag))
+    }
+
     fn has_error(&self) -> bool {
         self.error.is_some()
     }

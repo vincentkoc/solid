@@ -48,8 +48,6 @@ export function transformJSX(path: NodePath<t.JSXElement | t.JSXFragment>, state
 
   const config = getConfig(path);
 
-  const replace = transformThis(path);
-
   // Pre-pass: normalize stateful DOM attributes (value/defaultValue/checked/etc)
   // BEFORE transformNode runs so the parent's detectExpressions sees the
   // resulting `prop:*` attributes and reserves an element id when needed.
@@ -68,6 +66,7 @@ export function transformJSX(path: NodePath<t.JSXElement | t.JSXFragment>, state
   };
   if (t.isJSXElement(path.node)) visit(path as NodePath<t.JSXElement>);
   path.traverse({ JSXElement: visit });
+  const replace = transformThis(path);
 
   const result = transformNode(
     path,

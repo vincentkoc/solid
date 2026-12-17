@@ -460,6 +460,82 @@ describe.each(["babel", "oxc"])("%s", compiler => {
       expect(input.hasAttribute("_key")).toBe(false);
     });
 
+    test("mixed literal and computed defaults use only the winning binding", async () => {
+      const inputs = [],
+        controls = [];
+      for (let position = -1; position <= 2; position++) {
+        for (const attrs of [
+          ['defaultValue="old"', "defaultValue={p.read()}"],
+          ["defaultValue={p.shadowed()}", 'defaultValue="win"']
+        ]) {
+          const shadowed = attrs[0];
+          if (position >= 0) attrs.splice(position, 0, "{...{}}");
+          inputs.push(`<input ${attrs.join(" ")} />`);
+          controls.push(`<input ${attrs.filter(a => a !== shadowed).join(" ")} />`);
+        }
+      }
+      const source = `export const view = p => <main>${inputs.join("")}</main>;
+        export const control = p => <main>${controls.join("")}</main>;`;
+      const { view, control } = await loadModule(compile(compiler, hydratable, source));
+      const read = vi.fn(() => "win"),
+        shadowed = vi.fn(() => "old");
+      const main = view({ read, shadowed });
+      const reference = control({ read: () => "win" });
+      expect(Array.from(main.children, input => input.value)).toEqual(Array(8).fill("win"));
+      expect(Array.from(main.children, input => input.defaultValue)).toEqual(
+        Array.from(reference.children, input => input.defaultValue)
+      );
+      expect(shadowed).not.toHaveBeenCalled();
+      expect(read).toHaveBeenCalledTimes(4);
+    });
+
+    test("an earlier computed checkbox default stays unread when a literal wins", async () => {
+      const source =
+        'export const view=p=><form><input type="checkbox" defaultChecked={p.old()} defaultChecked={false}/><input type="checkbox" defaultChecked={p.old()} defaultChecked/></form>';
+      const { view } = await loadModule(compile(compiler, hydratable, source));
+      const old = vi.fn(() => {
+        throw new Error("shadowed checkbox default");
+      });
+      const form = view({ old });
+      const [unchecked, checked] = form.elements;
+      expect([
+        unchecked.checked,
+        unchecked.defaultChecked,
+        checked.checked,
+        checked.defaultChecked
+      ]).toEqual([false, false, true, true]);
+      unchecked.checked = true;
+      checked.checked = false;
+      form.reset();
+      expect([unchecked.checked, checked.checked]).toEqual([false, true]);
+      expect(old).not.toHaveBeenCalled();
+    });
+
+    test("a discarded input default does not capture this before super", async () => {
+      const source = `export class FormRow extends Object {
+        constructor() {
+          const element = <input defaultValue={this.loser} defaultValue="win" />;
+          super();
+          this.element = element;
+        }
+        render() { return <input defaultValue="old" defaultValue={this.element.value} />; }
+      }`;
+      const { FormRow } = await loadModule(compile(compiler, hydratable, source));
+      const row = new FormRow();
+      expect(row.element.defaultValue).toBe("win");
+      expect(row.render().defaultValue).toBe("win");
+    });
+
+    test("mixed-case intrinsic inputs retain the winning default when validation is off", async () => {
+      const source = 'export const view=p=><inPut defaultValue={p.old()} defaultValue="win" />;';
+      const { view } = await loadModule(compile(compiler, hydratable, source, { validate: false }));
+      const old = vi.fn(() => "old");
+      const input = view({ old });
+      expect(input).toBeInstanceOf(HTMLInputElement);
+      expect([input.value, input.defaultValue]).toEqual(["win", "win"]);
+      expect(old).not.toHaveBeenCalled();
+    });
+
     test("an input value beside defaultValue lands on that input", () => {
       const { root, dispose } = mount("inputValue");
       try {

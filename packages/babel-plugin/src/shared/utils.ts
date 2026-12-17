@@ -962,6 +962,16 @@ export function transformSpecialCaseAttributes(
   const hasSpread = path.node.openingElement.attributes.some(a => t.isJSXSpreadAttribute(a));
 
   const hasOrHadAttribute: Record<string, boolean> = {};
+  if (!isSSR && !hasSpread && tagName === "INPUT") {
+    const defaults = new Map<string, NodePath<t.JSXAttribute>>();
+    for (const attr of path.get("openingElement").get("attributes")) {
+      if (!attr.isJSXAttribute() || !t.isJSXIdentifier(attr.node.name)) continue;
+      const key = attr.node.name.name;
+      if (key !== "defaultValue" && key !== "defaultChecked") continue;
+      defaults.get(key)?.remove();
+      defaults.set(key, attr);
+    }
+  }
   const tail = new Map<string, NodePath<t.JSXAttribute>>();
   if (isSSR && hasSpread && ["INPUT", "OPTION", "AUDIO", "VIDEO"].includes(tagName)) {
     const attributes = path.get("openingElement").get("attributes");
