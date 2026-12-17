@@ -450,6 +450,16 @@ describe.each(["babel", "oxc"])("%s", compiler => {
       }
     });
 
+    test("repeated form defaults set the last value and frame keys stay off the DOM", async () => {
+      const source =
+        'export const view = () => <input {...{}} defaultValue="old" $key="old" defaultValue="win" $key="win" />;';
+      const { view } = await loadModule(compile(compiler, hydratable, source));
+      const input = view();
+      expect(input.value).toBe("win");
+      expect(input.hasAttribute("$key")).toBe(false);
+      expect(input.hasAttribute("_key")).toBe(false);
+    });
+
     test("an input value beside defaultValue lands on that input", () => {
       const { root, dispose } = mount("inputValue");
       try {
