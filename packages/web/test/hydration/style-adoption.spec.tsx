@@ -107,6 +107,56 @@ describe("#3180: style bindings during hydration", () => {
     expect(div.style.fontWeight).toBe("");
   });
 
+  test("can drop the priority of a claimed style getter without changing its color", () => {
+    container.innerHTML = '<div _hk="0" style="color:red !important"></div>';
+    const div = container.firstElementChild as HTMLDivElement;
+    const [tone, setTone] = createSignal("red !important");
+    const styles = () => {
+      const current = tone();
+      return {
+        get color() {
+          return current;
+        }
+      };
+    };
+    dispose = hydrate(() => <div style={styles()} />, container);
+    expect(div.style.getPropertyPriority("color")).toBe("important");
+    setTone("red");
+    flush();
+    expect(div.style.color).toBe("red");
+    expect(div.style.getPropertyPriority("color")).toBe("");
+  });
+
+  test("preserves the claimed value when a style getter returns the same client color", () => {
+    container.innerHTML = '<div _hk="0" style="--tone:red"></div>';
+    const div = container.firstElementChild as HTMLDivElement;
+    const [revision, setRevision] = createSignal(0);
+    const seen: number[] = [];
+    const key = () => {
+      seen.push(revision());
+      return "--tone";
+    };
+    dispose = hydrate(
+      () => (
+        <div
+          style={{
+            get [key()]() {
+              return "blue";
+            }
+          }}
+        />
+      ),
+      container
+    );
+
+    expect(div.style.getPropertyValue("--tone")).toBe("red");
+    setRevision(1);
+    flush();
+    expect(seen).toContain(1);
+    expect(container.firstElementChild).toBe(div);
+    expect(div.style.getPropertyValue("--tone")).toBe("red");
+  });
+
   test("spread style object preserves server styles", () => {
     container.innerHTML = '<div _hk="0" style="color:red"></div>';
     const div = container.firstElementChild as HTMLDivElement;
