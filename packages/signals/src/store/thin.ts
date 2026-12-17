@@ -113,7 +113,7 @@ installStoreHooks(
     if (s !== null) for (const n of s) release(n);
   }
 );
-function retainSlot(node: any, settled?: boolean): boolean {
+function retainSlot(node: any, live?: (n: any) => boolean): boolean {
   if (node._subs !== null) return true;
   if (
     node._pendingValue !== NOT_PENDING ||
@@ -122,9 +122,12 @@ function retainSlot(node: any, settled?: boolean): boolean {
     (staged ??= new Set()).add(node);
     return true;
   }
-  if (node._x !== null && !settled) {
-    (laneCarried ??= new Set()).add(node);
-    return true;
+  if (node._x !== null) {
+    if (node._host._fam?.node) return true;
+    if (!live || live(node)) {
+      (laneCarried ??= new Set()).add(node);
+      return true;
+    }
   }
   return false;
 }
@@ -132,8 +135,8 @@ function retainSlot(node: any, settled?: boolean): boolean {
  * says what it says (#3351): nothing is lost, the next read re-creates it
  * from the seed. A target with no node leaves its family's live index. A
  * written node, or one a frame still carries, stays. */
-function release(node: any, settled?: boolean): void {
-  if (retainSlot(node, settled)) return;
+function release(node: any, live?: (n: any) => boolean): void {
+  if (retainSlot(node, live)) return;
   const t: Target = node._host;
   const key = node._key;
   if (key === $TRACK) {
@@ -164,7 +167,7 @@ function release(node: any, settled?: boolean): void {
       t.v !== raw ||
       t.c !== chain ||
       !Object.is(previous, node._value) ||
-      retainSlot(node, settled)
+      retainSlot(node, live)
     )
       return;
     delete slots[key];
@@ -187,8 +190,7 @@ export function releaseSettled(live: (n: any) => boolean): void {
   const s = laneCarried;
   if (s !== null) {
     laneCarried = null;
-    for (const n of s)
-      live(n) || n._host._fam?.node ? (laneCarried ??= new Set()).add(n) : release(n, true);
+    for (const n of s) release(n, live);
   }
 }
 const ABSENT: any = Symbol(__DEV__ ? "ABSENT" : 0);

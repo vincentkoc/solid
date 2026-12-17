@@ -1,6 +1,7 @@
 import { Session } from "node:inspector/promises";
 import {
   action,
+  affects,
   createEffect,
   createMemo,
   createOptimisticStore,
@@ -39,6 +40,29 @@ async function collectGarbage() {
     inspector.disconnect();
   }
 }
+
+it("releases a derived store after its last marked reader is disposed", async () => {
+  const ref = (() => {
+    const seed = { n: 1 };
+    const stop = createRoot(dispose => {
+      const [store] = createStore(draft => {
+        draft.n = 2;
+      }, seed);
+      createRenderEffect(
+        () => store.n,
+        () => {}
+      );
+      affects(store, "n");
+      return dispose;
+    });
+    flush();
+    stop();
+    flush();
+    return new WeakRef(seed);
+  })();
+  await collectGarbage();
+  expect(ref.deref()).toBeUndefined();
+});
 
 it.each([
   [false, false],
