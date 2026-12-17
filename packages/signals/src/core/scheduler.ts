@@ -1665,13 +1665,16 @@ export function laneDirty(node: Signal<any> | Computed<any>, l: Transaction): vo
   }
 }
 
+export function effectRunner(
+  node: Computed<unknown> & { _boundRunEffect?: () => void }
+): () => void {
+  return (node._boundRunEffect ??= GlobalQueue._runEffect.bind(null, node));
+}
+
 /** An effect owes a run: marked, and its bound runner queued in its phase. */
 export function queueEffectRun(node: any): void {
   node._modified = true;
-  globalQueue.enqueue(
-    node._type,
-    (node._boundRunEffect ??= GlobalQueue._runEffect.bind(null, node))
-  );
+  globalQueue.enqueue(node._type, effectRunner(node));
 }
 
 /** One lane, or two of one link group (#3335): one reveal unit. */
