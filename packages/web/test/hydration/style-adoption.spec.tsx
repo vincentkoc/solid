@@ -157,6 +157,28 @@ describe("#3180: style bindings during hydration", () => {
     expect(div.style.getPropertyValue("--tone")).toBe("red");
   });
 
+  test("inspects each previous style proxy descriptor once", () => {
+    container.innerHTML = '<div _hk="0" style="color:red"></div>';
+    const div = container.firstElementChild as HTMLDivElement;
+    let descriptorReads = 0;
+    const previous = new Proxy(
+      { color: "red" },
+      {
+        getOwnPropertyDescriptor(target, key) {
+          if (key === "color" && ++descriptorReads > 1) throw new Error("descriptor already read");
+          return Reflect.getOwnPropertyDescriptor(target, key);
+        }
+      }
+    );
+    const [styles, setStyles] = createSignal(previous);
+    dispose = hydrate(() => <div style={styles()} />, container);
+    expect(descriptorReads).toBe(0);
+    setStyles({ color: "green" });
+    flush();
+    expect(descriptorReads).toBe(1);
+    expect(div.style.color).toBe("green");
+  });
+
   test("spread style object preserves server styles", () => {
     container.innerHTML = '<div _hk="0" style="color:red"></div>';
     const div = container.firstElementChild as HTMLDivElement;
