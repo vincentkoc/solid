@@ -60,6 +60,7 @@ pub(crate) struct AstSsrTransform<'a, 'source> {
     /// The memo wrapper import name; `None` disables memo wrapping.
     memo_wrapper: Option<String>,
     static_marker: String,
+    pub(crate) resolve_frame_keys: bool,
     /// The `validate` option: malformed template markup is a compile error.
     validate: bool,
     uses_ssr: bool,
@@ -270,6 +271,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
             location_base,
             memo_wrapper,
             static_marker,
+            resolve_frame_keys: true,
             validate,
             uses_ssr: false,
             uses_create_component: false,
@@ -1607,11 +1609,17 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
         self.uses_ssr_element = true;
         let do_not_escape = (tag_name == "script" || tag_name == "style")
             && !self.foreign_raw_text_spans.contains(&element.span);
+        let frame_tail = if self.resolve_frame_keys {
+            super::frame_keys::FrameTail::for_opening(&element.opening_element)
+        } else {
+            None
+        };
         let (props, tail) = self.spread_props(
             &tag_name,
             &element.opening_element.attributes,
             !element.children.is_empty(),
             element.span,
+            frame_tail,
         )?;
         let children = self.spread_children_expression(&tag_name, element, do_not_escape)?;
         // Plain SSR evaluates a named `ref` expression without calling the
@@ -1708,6 +1716,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
         attributes: &[JSXAttributeItem<'a>],
         has_children: bool,
         element_span: Span,
+        frame_tail: Option<super::frame_keys::FrameTail>,
     ) -> Result<(
         Expression<'a>,
         Option<(std::vec::Vec<String>, std::vec::Vec<TailPart<'a>>)>,
@@ -1734,23 +1743,6 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
             .iter()
             .rposition(|attr| matches!(attr, JSXAttributeItem::SpreadAttribute(_)))
             .unwrap_or(0);
-        let frame_key = |attr: &oxc_ast::ast::JSXAttribute<'_>| {
-            matches!(&attr.name, oxc_ast::ast::JSXAttributeName::Identifier(id)
-                if matches!(id.name.as_str(), "$key" | "_key"))
-        };
-        let mut quoted_frame_tail = None;
-        for (i, item) in attributes.iter().enumerate().skip(last_spread + 1) {
-            if let JSXAttributeItem::Attribute(attr) = item
-                && frame_key(attr)
-            {
-                if !matches!(attr.value, Some(JSXAttributeValue::StringLiteral(_))) {
-                    quoted_frame_tail = None;
-                    break;
-                }
-                let (_, winner) = quoted_frame_tail.get_or_insert((i, attr.as_ref()));
-                *winner = attr.as_ref();
-            }
-        }
         let mut skip_keys = std::vec::Vec::new();
         let mut tail: std::vec::Vec<TailPart<'a>> = std::vec::Vec::new();
         let mut prop_objects = std::vec::Vec::new();
@@ -1781,14 +1773,18 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                 }
                 JSXAttributeItem::Attribute(attr) => {
                     let mut attr = attr.as_ref();
-                    if i > last_spread
-                        && let Some((first, winner)) = quoted_frame_tail
-                        && frame_key(attr)
+                    if let Some(keys) = frame_tail
+                        && i >= keys.first
+                        && i <= keys.last
                     {
-                        if i != first {
+                        if i == keys.first {
+                            let JSXAttributeItem::Attribute(winner) = &attributes[keys.last] else {
+                                unreachable!()
+                            };
+                            attr = winner.as_ref();
+                        } else if i == keys.last || keys.shadowed(i, &attributes[i]) {
                             continue;
                         }
-                        attr = winner;
                     }
                     if i > last_spread
                         && matches!(tag_name, "input" | "option" | "audio" | "video")

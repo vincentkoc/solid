@@ -270,6 +270,150 @@ for (const compiler of ["babel", "oxc"]) {
         await expect(renderSource(code, "Keys")).rejects.toThrow(/classList.*on <b> was removed/);
       });
 
+      test.runIf(compiler === "oxc").each(["winner", null])(
+        "reads the winning computed frame key at its first position: %s",
+        async value => {
+          const reads = [];
+          const html = await renderSource(
+            'export const Keys = p => <i {...{}} $key={p.read("shadowed")} title={p.read("title")} _key={p.read("winner")} />;',
+            "Keys",
+            {
+              read(name) {
+                reads.push(name);
+                return name === "winner" ? value : name;
+              }
+            }
+          );
+          const node = require("jsdom").JSDOM.fragment(html).firstChild;
+          expect(reads).toEqual(["winner", "title"]);
+          expect(node.getAttribute("_key")).toBe(value);
+          expect(node.getAttribute("title")).toBe("title");
+          expect(html.match(/ _key=/g) || []).toHaveLength(value === null ? 0 : 1);
+        }
+      );
+
+      test.runIf(compiler === "oxc")(
+        "validates JSX inside a shadowed computed tail key",
+        async () => {
+          const code =
+            'export const Keys = p => <i {...{}} $key={p.read(<b classList={{on:true}} />)} _key={p.read("winner")} />;';
+          await expect(renderSource(code, "Keys")).rejects.toThrow(/classList.*on <b> was removed/);
+        }
+      );
+
+      test.runIf(compiler === "oxc")(
+        "drops shadowed frame keys before capturing this",
+        async () => {
+          const code = `class Row extends class {} {
+          constructor() {
+            const element = <i {...{}} $key={this.old} _key="kept" />;
+            super();
+            this.element = element;
+          }
+        }
+        export const View = () => new Row().element;`;
+          const html = await renderSource(code, "View");
+          expect(require("jsdom").JSDOM.fragment(html).firstChild.getAttribute("_key")).toBe(
+            "kept"
+          );
+        }
+      );
+
+      test.runIf(compiler === "oxc")("omits templates from a shadowed frame key", () => {
+        const code =
+          'export const View = () => <i {...{}} $key={false && <b>unused-template</b>} _key="kept" />;';
+        const output = compileOxc(code, "shadowed-frame-key", { generate: "ssr", hydratable });
+        expect(output).not.toContain("unused-template");
+      });
+
+      test.runIf(compiler === "oxc")(
+        "keeps array properties when a JSX frame key is shadowed",
+        async () => {
+          const fields = Object.assign([], { "data-owned": "retained" });
+          const read = vi.fn(() => {
+            throw Error("shadowed spread key");
+          });
+          Object.defineProperty(fields, "_key", { enumerable: true, get: read });
+          const html = await renderSource(
+            'export const View = p => <i {...p.fields} $key={<b/>} _key="winner" />;',
+            "View",
+            { fields }
+          );
+          const node = require("jsdom").JSDOM.fragment(html).firstChild;
+          expect([node.getAttribute("data-owned"), node.getAttribute("_key")]).toEqual([
+            "retained",
+            "winner"
+          ]);
+          expect(read).not.toHaveBeenCalled();
+        }
+      );
+
+      test.runIf(compiler === "oxc")(
+        "keeps eager JSX field initializers in source order",
+        async () => {
+          const code = `export const View = p => {
+          const Lose = () => p.read("old"), Key = () => p.read("key");
+          return <a {...{}} $key={<Lose/>} href={/*@static*/ p.read("href")} _key={/*@static*/ <Key/>} />;
+        };`;
+          const reads = [],
+            failure = Error("href");
+          await expect(
+            renderSource(code, "View", {
+              read(name) {
+                reads.push(name);
+                if (name === "href") throw failure;
+                return name;
+              }
+            })
+          ).rejects.toBe(failure);
+          expect(reads).toEqual(["href"]);
+        }
+      );
+
+      test.runIf(compiler === "oxc").each(["href", "jsx"])(
+        "reads a JSX-only key before a later source attribute: %s",
+        async kind => {
+          const tag = kind === "href" ? "a" : "i";
+          const field = kind === "href" ? 'href={p.read("later")}' : "title={<Later/>}";
+          const code = `export const View = p => {
+            const Lose = () => p.read("loser"), Key = () => p.read("key"), Later = () => p.read("later");
+            return <${tag} {...{}} $key={<Lose/>} _key={<Key/>} ${field} />;
+          };`;
+          const reads = [],
+            failure = Error("later attribute");
+          await expect(
+            renderSource(code, "View", {
+              read(name) {
+                reads.push(name);
+                if (name === "later") throw failure;
+                return name;
+              }
+            })
+          ).rejects.toBe(failure);
+          expect(reads).toEqual(["key", "later"]);
+        }
+      );
+
+      test.runIf(compiler === "oxc")(
+        "keeps a mixed frame key in its emitted markup position",
+        async () => {
+          const code = `export const View = p => {
+          const Lose = () => p.read("loser");
+          return <i {...{}} $key={<Lose/>} title={p.read("title")} _key={p.read("key")} />;
+        };`;
+          const reads = [];
+          const html = await renderSource(code, "View", {
+            read(name) {
+              reads.push(name);
+              return name;
+            }
+          });
+          const node = require("jsdom").JSDOM.fragment(html).firstChild;
+          expect(reads).toEqual(["title", "key"]);
+          expect(node.getAttributeNames().filter(k => k !== "_hk")).toEqual(["title", "_key"]);
+        }
+      );
+
       test("reads only the winning repeated form default after a spread", async () => {
         const old = vi.fn(() => {
           throw new Error("shadowed defaultValue");

@@ -20,6 +20,10 @@ pub(crate) trait JsxTransform<'a>: VisitMut<'a> {
     /// The `_self$` alias expression for a `this` capture (Babel's
     /// `transformThis` uid).
     fn capture_this(&mut self, span: Span) -> Expression<'a>;
+    fn resolve_frame_keys(&self) -> bool {
+        false
+    }
+
     fn handles_dom_tag(&self, _name: &str) -> bool {
         false
     }
@@ -344,6 +348,24 @@ pub(crate) fn replace_this_in_jsx_root<'a, T: JsxTransform<'a>>(
         }
 
         fn visit_class(&mut self, _class: &mut oxc_ast::ast::Class<'a>) {}
+
+        fn visit_jsx_opening_element(&mut self, opening: &mut oxc_ast::ast::JSXOpeningElement<'a>) {
+            if self.target.resolve_frame_keys()
+                && let Some(keys) = crate::ssr::frame_keys::FrameTail::for_opening(opening)
+            {
+                self.visit_jsx_element_name(&mut opening.name);
+                if let Some(args) = &mut opening.type_arguments {
+                    self.visit_ts_type_parameter_instantiation(args);
+                }
+                for (i, attr) in opening.attributes.iter_mut().enumerate() {
+                    if !keys.shadowed(i, attr) {
+                        self.visit_jsx_attribute_item(attr);
+                    }
+                }
+            } else {
+                walk_mut::walk_jsx_opening_element(self, opening);
+            }
+        }
 
         fn visit_jsx_element(&mut self, element: &mut JSXElement<'a>) {
             remove_shadowed_input_defaults(self.target, element);
@@ -737,6 +759,10 @@ impl<'a> JsxTransform<'a> for AstDomTransform<'a, '_> {
 }
 
 impl<'a> JsxTransform<'a> for AstSsrTransform<'a, '_> {
+    fn resolve_frame_keys(&self) -> bool {
+        self.resolve_frame_keys
+    }
+
     fn has_error(&self) -> bool {
         self.error.is_some()
     }

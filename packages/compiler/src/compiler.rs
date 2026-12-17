@@ -1,4 +1,4 @@
-use oxc_allocator::Allocator;
+use oxc_allocator::{Allocator, CloneIn};
 use oxc_ast::ast::Program;
 use oxc_ast_visit::VisitMut;
 use oxc_codegen::{Codegen, CodegenOptions};
@@ -427,22 +427,35 @@ fn compile_lowered<'a>(
             }
         }
         Generate::Ssr => {
-            let mut transform = AstSsrTransform::new(
-                allocator,
-                source,
-                &options.module_name,
-                options.hydratable,
-                options.wrap_conditionals,
-                options.source_names.components,
-                location_base(options),
-                wrapper_name(&options.memo_wrapper, "memo"),
-                options.static_marker.clone(),
-                options.validate,
-                options.built_ins.clone(),
-            );
-            if options.hoist_props {
-                transform.enable_hoist_props();
+            let new_transform = || {
+                let mut transform = AstSsrTransform::new(
+                    allocator,
+                    source,
+                    &options.module_name,
+                    options.hydratable,
+                    options.wrap_conditionals,
+                    options.source_names.components,
+                    location_base(options),
+                    wrapper_name(&options.memo_wrapper, "memo"),
+                    options.static_marker.clone(),
+                    options.validate,
+                    options.built_ins.clone(),
+                );
+                if options.hoist_props {
+                    transform.enable_hoist_props();
+                }
+                transform
+            };
+            if crate::ssr::frame_keys::needs_original_validation(&program) {
+                // Validate shadowed JSX in its original bindings without registering output for it.
+                let mut validation = new_transform();
+                validation.resolve_frame_keys = false;
+                validation.visit_program(&mut program.clone_in(allocator));
+                if let Some(error) = validation.error {
+                    return Err(CompileError::transform(error));
+                }
             }
+            let mut transform = new_transform();
             transform.visit_program(&mut program);
             if let Some(error) = transform.error.take() {
                 return Err(CompileError::transform(error));
