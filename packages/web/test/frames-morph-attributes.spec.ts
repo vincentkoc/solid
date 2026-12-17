@@ -214,6 +214,45 @@ test("a frame uses the DOM child cursor without calling author-defined form coll
   }
 });
 
+test.each(["insertBefore", "removeChild", "matches"])(
+  "a retained form updates attributes and children with a control named %s",
+  name => {
+    const root = document.createElement("main");
+    const frame = createFrame(root);
+    const apply = (version: number, tail: boolean) =>
+      frame.apply({
+        version,
+        r: {
+          "": {
+            kind: "html",
+            value: `<form _key="row" class="v${version}"><input name="${name}"><span>${version}</span>${tail ? "<b>tail</b>" : ""}</form>`
+          }
+        }
+      });
+    try {
+      apply(1, false);
+      const form = root.querySelector("form")!;
+      const field = form.querySelector("input")!;
+      const label = form.querySelector("span")!;
+      Object.defineProperty(form, name, { value: field });
+      field.value = "edited";
+      apply(2, true);
+      expect(form.querySelector("b")?.textContent).toBe("tail");
+      expect(label.textContent).toBe("2");
+      apply(3, false);
+      expect(root.querySelector("form")).toBe(form);
+      expect(form.className).toBe("v3");
+      expect(form.querySelector("b")).toBeNull();
+      expect(form.querySelector("span")).toBe(label);
+      expect(label.textContent).toBe("3");
+      expect(form.querySelector("input")).toBe(field);
+      expect(field.value).toBe("edited");
+    } finally {
+      frame.dispose();
+    }
+  }
+);
+
 test("matching a preserved custom element does not read its attributes collection", () => {
   class Preserved extends HTMLElement {
     override get attributes(): NamedNodeMap {

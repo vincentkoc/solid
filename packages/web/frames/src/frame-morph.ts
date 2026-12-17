@@ -119,8 +119,8 @@ function sameControlList(control, named) {
   return true;
 }
 
-function firstChildOf(node) {
-  const descriptor = Object.getOwnPropertyDescriptor(node, "firstChild");
+function namedFormPrototype(node, name) {
+  const descriptor = Object.getOwnPropertyDescriptor(node, name);
   if (
     descriptor &&
     Object.prototype.hasOwnProperty.call(descriptor, "value") &&
@@ -132,11 +132,26 @@ function firstChildOf(node) {
       document.defaultView?.HTMLFormElement.prototype ??
       Object.getPrototypeOf(document.createElementNS("http://www.w3.org/1999/xhtml", "form"));
     const controls = Reflect.get(proto, "elements", node);
-    const control = Object.getPrototypeOf(controls).namedItem.call(controls, "firstChild");
-    if (control === named || sameControlList(control, named))
-      return Reflect.get(proto, "firstChild", node);
+    const control = Object.getPrototypeOf(controls).namedItem.call(controls, name);
+    if (control === named || sameControlList(control, named)) return proto;
   }
-  return node.firstChild;
+  return null;
+}
+
+function firstChildOf(node) {
+  const proto = namedFormPrototype(node, "firstChild");
+  return proto ? Reflect.get(proto, "firstChild", node) : node.firstChild;
+}
+
+function callNodeMethod(node, name, args) {
+  const method = node[name];
+  return Reflect.apply(
+    typeof method !== "function" && namedFormPrototype(node, name)
+      ? Reflect.get(Object.getPrototypeOf(node), name, node)
+      : method,
+    node,
+    args
+  );
 }
 
 function callElementMethod(el, name, arg) {
@@ -197,7 +212,8 @@ export function morphAttributes(oldEl, newEl, claim) {
   // reassert; `href`/`action` transitions re-claim even when the element no
   // longer matches the selector (removal must fire, mirroring compiled
   // setAttribute). Direct claims, not subtree sweeps.
-  if (claim && (reclaim || (changed && oldEl.matches(CLAIMED_ELEMENTS)))) claim(oldEl, true);
+  if (claim && (reclaim || (changed && callNodeMethod(oldEl, "matches", [CLAIMED_ELEMENTS]))))
+    claim(oldEl, true);
 }
 
 /** Morph `oldNode` in place to match `newNode` (assumed `compatible`). */
@@ -238,7 +254,7 @@ function moveRangeBefore(parent, start, id, ref) {
   while (n) {
     const next = n.nextSibling;
     const isEnd = n.nodeType === COMMENT_NODE && n.data === end;
-    parent.insertBefore(n, ref);
+    callNodeMethod(parent, "insertBefore", [n, ref]);
     if (isEnd) break;
     n = next;
   }
@@ -248,7 +264,7 @@ function moveRangeBefore(parent, start, id, ref) {
  *  before `ref` within `parent`. */
 function placeRange(parent, range, id, ref) {
   if (range.nodeType === 11 /* DOCUMENT_FRAGMENT_NODE: stashed range */) {
-    parent.insertBefore(range, ref);
+    callNodeMethod(parent, "insertBefore", [range, ref]);
   } else {
     moveRangeBefore(parent, range, id, ref);
   }
@@ -265,7 +281,7 @@ function adoptRange(parent, start, id, ref, claim) {
   while (n) {
     const next = n.nextSibling;
     const isEnd = n.nodeType === COMMENT_NODE && n.data === end;
-    parent.insertBefore(n, ref);
+    callNodeMethod(parent, "insertBefore", [n, ref]);
     // Fresh server-sent placeholder content: claim indiscriminately (the
     // slot mount that later fills the range claims its own output through
     // compiled creation).
@@ -341,7 +357,7 @@ export function reconcileChildren(
     }
 
     if (!old) {
-      parent.insertBefore(newChild, boundEnd);
+      callNodeMethod(parent, "insertBefore", [newChild, boundEnd]);
       if (claim) claim(newChild);
       if (grafts) grafts.push(newChild);
       newChild = nextNew;
@@ -350,7 +366,7 @@ export function reconcileChildren(
     if (isSlotMarker(old)) {
       // Old slot anchor: flow new server content in front of it without
       // disturbing the client-owned range.
-      parent.insertBefore(newChild, old);
+      callNodeMethod(parent, "insertBefore", [newChild, old]);
       if (claim) claim(newChild);
       if (grafts) grafts.push(newChild);
       newChild = nextNew;
@@ -382,7 +398,7 @@ export function reconcileChildren(
         ahead = aheadPid !== null ? afterRange(ahead, aheadPid) : ahead.nextSibling;
       }
       if (ahead && ahead !== boundEnd) {
-        parent.insertBefore(ahead, old);
+        callNodeMethod(parent, "insertBefore", [ahead, old]);
         morphNode(ahead, newChild, claim, ranges, grafts);
         newChild = nextNew;
         continue;
@@ -390,7 +406,7 @@ export function reconcileChildren(
     }
     // No match anywhere: place the new node and leave the old one for later
     // matching or removal.
-    parent.insertBefore(newChild, old);
+    callNodeMethod(parent, "insertBefore", [newChild, old]);
     if (claim) claim(newChild);
     if (grafts) grafts.push(newChild);
     newChild = nextNew;
@@ -412,7 +428,7 @@ export function reconcileChildren(
       oldChild = after;
       continue;
     }
-    parent.removeChild(oldChild);
+    callNodeMethod(parent, "removeChild", [oldChild]);
     oldChild = next;
   }
 }
