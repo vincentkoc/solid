@@ -1738,6 +1738,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
         let mut tail: std::vec::Vec<TailPart<'a>> = std::vec::Vec::new();
         let mut prop_objects = std::vec::Vec::new();
         let mut running_props = std::vec::Vec::new();
+        let mut repeated_tail_fields = std::vec::Vec::new();
         for (i, attr) in attributes.iter().enumerate() {
             match attr {
                 JSXAttributeItem::SpreadAttribute(spread) => {
@@ -1762,6 +1763,26 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                     prop_objects.push(argument);
                 }
                 JSXAttributeItem::Attribute(attr) => {
+                    let mut attr = attr;
+                    if i > last_spread
+                        && matches!(tag_name, "input" | "option" | "audio" | "video")
+                        && let oxc_ast::ast::JSXAttributeName::Identifier(id) = &attr.name
+                        && dom_with_state(tag_name, id.name.as_str()).is_some()
+                    {
+                        if repeated_tail_fields.contains(&id.name) {
+                            continue;
+                        }
+                        if let Some(winner) = attributes[i + 1..].iter().rev().find_map(|item| {
+                            match item {
+                                JSXAttributeItem::Attribute(later)
+                                    if matches!(&later.name, oxc_ast::ast::JSXAttributeName::Identifier(name) if name.name == id.name) => Some(later),
+                                _ => None,
+                            }
+                        }) {
+                            repeated_tail_fields.push(id.name);
+                            attr = winner;
+                        }
+                    }
                     if let Some(property) = self.spread_prop_property(
                         tag_name,
                         attr,

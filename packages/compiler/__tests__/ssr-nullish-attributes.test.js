@@ -175,6 +175,87 @@ for (const compiler of ["babel", "oxc"]) {
         );
         return keys.renderToString(() => keys[name](props));
       };
+      test("reads only the winning repeated form default after a spread", async () => {
+        const old = vi.fn(() => {
+          throw new Error("shadowed defaultValue");
+        });
+        const last = vi.fn(() => "final");
+        const html = await renderSource(
+          "export const Keys = p => <input {...{}} defaultValue={p.old()} defaultValue={p.last()} />;",
+          "Keys",
+          { old, last }
+        );
+        const node = require("jsdom").JSDOM.fragment(html).firstChild;
+        expect(node.getAttribute("value")).toBe("final");
+        expect(node.hasAttribute("defaultValue")).toBe(false);
+        expect(old).not.toHaveBeenCalled();
+        expect(last).toHaveBeenCalledOnce();
+      });
+
+      test.each([0, 1, 2])(
+        "serializes the final input default with a spread at position %i",
+        async index => {
+          const attrs = [
+            'defaultValue={p.read("old")}',
+            'title={p.read("title")}',
+            'defaultValue={p.read("reset")}'
+          ];
+          attrs.splice(index, 0, "{...p.fields}");
+          const calls = [];
+          const html = await renderSource(
+            `export const Keys = p => <input value={p.read("live")} ${attrs.join(" ")} />;`,
+            "Keys",
+            { fields: {}, read: label => (calls.push(label), label) }
+          );
+          expect(html.match(/ value=/g)).toHaveLength(1);
+          const node = require("jsdom").JSDOM.fragment(html).firstChild;
+          expect(node.defaultValue).toBe("reset");
+          expect(node.hasAttribute("defaultValue")).toBe(false);
+          expect(calls).toEqual(
+            index === 1 || index === 2 ? ["title", "reset"] : ["reset", "title"]
+          );
+        }
+      );
+
+      test.each([
+        ["input", "checked", "defaultChecked"],
+        ["option", "selected", "defaultSelected"],
+        ["audio", "muted", "defaultMuted"],
+        ["video", "muted", "defaultMuted"]
+      ])(
+        "omits a false winning %s default without reading the live value",
+        async (tag, live, saved) => {
+          const calls = [];
+          const html = await renderSource(
+            `export const Keys = p => <${tag} {...{}} ${saved}={p.read("old")} ${live}={p.read("live")} ${saved}={p.read("reset")} />;`,
+            "Keys",
+            { read: label => (calls.push(label), label !== "reset") }
+          );
+          const node = require("jsdom").JSDOM.fragment(html).firstChild;
+          expect(node.hasAttribute(live)).toBe(false);
+          expect(node.hasAttribute(saved)).toBe(false);
+          expect(calls).toEqual(["reset"]);
+        }
+      );
+
+      test("a trailing input default suppresses its spread aliases before reading", async () => {
+        const fields = {
+          get value() {
+            throw new Error("shadowed spread value");
+          },
+          get defaultValue() {
+            throw new Error("shadowed spread default");
+          }
+        };
+        const html = await renderSource(
+          'export const Keys = p => <input {...p.fields} defaultValue="old" defaultValue="reset" />;',
+          "Keys",
+          { fields }
+        );
+        expect(html.match(/ value=/g)).toHaveLength(1);
+        expect(require("jsdom").JSDOM.fragment(html).firstChild.defaultValue).toBe("reset");
+      });
+
       test("reads a style getter with its original receiver", async () => {
         const read = vi.fn(value => value);
         const write = vi.fn();
