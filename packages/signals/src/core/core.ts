@@ -1658,7 +1658,7 @@ export function spectate<T>(fn: () => T): T {
   }
 }
 
-export function prepareComputed(comp: Computed<unknown>, refresh: boolean): void {
+export function prepareComputed(comp: Computed<unknown>): void {
   if (comp._flags & REACTIVE_LAZY) {
     comp._flags &= ~REACTIVE_LAZY;
     recompute(comp as Computed<any>, true);
@@ -1679,8 +1679,6 @@ export function prepareComputed(comp: Computed<unknown>, refresh: boolean): void
       }
       recompute(comp as Computed<any>, true);
     }
-  } else if (refresh) {
-    updateIfNecessary(comp);
   }
 }
 
@@ -1840,7 +1838,7 @@ export function read<T>(el: any): T {
         (el._flags & REACTIVE_DISPOSED) !== 0 &&
         (el._config & CONFIG_AUTO_DISPOSE) !== 0 &&
         !(el._statusFlags & STATUS_UNINITIALIZED);
-    prepareComputed(el as Computed<unknown>, false);
+    prepareComputed(el as Computed<unknown>);
   }
 
   if (

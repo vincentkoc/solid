@@ -394,7 +394,7 @@ function verdictValue(el: Signal<any> | Computed<any>, c: Computed<any> | null):
   probing = false;
   latestActive = false;
   setVerdict(null);
-  prepareComputed(owner, false);
+  prepareComputed(owner);
   if (c && tracking) {
     link(el, c);
     // Record where this staging was asked, for `holdStaging` (#4544).

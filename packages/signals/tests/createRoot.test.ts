@@ -97,6 +97,145 @@ it("should not resurrect a dependency-free computation queued before disposal (#
   expect(cleanups).toBe(1);
 });
 
+it.each([false, true])(
+  "keeps a retired memo disposed after a last-subscriber write (flush=%s)",
+  flushInside => {
+    const [second, setSecond] = createSignal(0);
+    const events: string[] = [];
+    let released = false;
+    let owner!: Owner;
+    const [first] = createSignal(true, {
+      unobserved() {
+        if (released) return;
+        released = true;
+        setSecond(1);
+        if (flushInside) flush();
+      }
+    });
+    const dispose = createRoot(stop => {
+      createMemo(() => {
+        owner ??= getOwner()!;
+        if (!released) first();
+        const value = second();
+        events.push("run" + value);
+        onCleanup(() => events.push("cleanup" + value));
+      });
+      return stop;
+    });
+
+    dispose();
+    const atReturn = flushInside ? ["run0", "run1", "cleanup0", "cleanup1"] : ["run0", "cleanup0"];
+    expect(events).toEqual(atReturn);
+    expect(isDisposed(owner)).toBe(true);
+    flush();
+    setSecond(2);
+    flush();
+    expect(events).toEqual(atReturn);
+    expect(isDisposed(owner)).toBe(true);
+  }
+);
+
+it("finishes disposing a memo that rereads a source from its unobserved hook", () => {
+  const [second, setSecond] = createSignal(0);
+  let calls = 0;
+  const [first] = createSignal(0, {
+    unobserved() {
+      if (++calls > 8) return;
+      setSecond(value => value + 1);
+      flush();
+    }
+  });
+  const seen: number[] = [];
+  const dispose = createRoot(stop => {
+    createMemo(() => {
+      first();
+      seen.push(second());
+    });
+    return stop;
+  });
+  dispose();
+  expect(calls).toBe(1);
+  expect(seen).toEqual([0, 1]);
+  setSecond(2);
+  flush();
+  expect(seen).toEqual([0, 1]);
+});
+
+it("wakes a lazy memo reobserved while releasing its inputs", () => {
+  const seen: number[] = [];
+  const [second, setSecond] = createSignal(0);
+  let closeNew: (() => void) | undefined;
+  let read!: () => number;
+  const [first] = createSignal(0, {
+    unobserved() {
+      if (closeNew) return;
+      closeNew = runWithOwner(null, () =>
+        createRoot(stop => {
+          createRenderEffect(read, value => void seen.push(value));
+          return stop;
+        })
+      );
+      setSecond(1);
+    }
+  });
+  const closeSource = createRoot(stop => {
+    read = createMemo(
+      () => {
+        first();
+        return second();
+      },
+      { lazy: true }
+    );
+    return stop;
+  });
+  const closeOld = createRoot(stop => {
+    createRenderEffect(read, () => {});
+    return stop;
+  });
+  flush();
+  closeOld();
+  flush();
+  setSecond(2);
+  flush();
+  expect(seen).toEqual([0, 1, 2]);
+  closeSource();
+  setSecond(3);
+  flush();
+  expect(seen).toEqual([0, 1, 2]);
+  closeNew!();
+});
+
+it("keeps a queued dormant memo disposed after its producer dies", () => {
+  const [second, setSecond] = createSignal(0);
+  const [first] = createSignal(0, { unobserved: () => void setSecond(1) });
+  let owner!: Owner;
+  let read!: () => number;
+  const seen: number[] = [];
+  const closeSource = createRoot(stop => {
+    read = createMemo(
+      () => {
+        first();
+        owner ??= getOwner()!;
+        const value = second();
+        seen.push(value);
+        return value;
+      },
+      { lazy: true }
+    );
+    return stop;
+  });
+  const closeReader = createRoot(stop => {
+    createRenderEffect(read, () => {});
+    return stop;
+  });
+  flush();
+  closeReader();
+  closeSource();
+  flush();
+  expect(seen).toEqual([0]);
+  expect(isDisposed(owner)).toBe(true);
+});
+
 it("should return result", () => {
   const result = createRoot(dispose => {
     dispose();

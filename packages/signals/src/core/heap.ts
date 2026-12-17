@@ -1,7 +1,8 @@
-import { creatorPass, ext } from "./core.js";
+import { creatorPass, ext, prepareComputed } from "./core.js";
 import {
   REACTIVE_CHECK,
   REACTIVE_DIRTY,
+  REACTIVE_DISPOSED,
   REACTIVE_IN_HEAP,
   REACTIVE_IN_HEAP_HEIGHT,
   REACTIVE_RECOMPUTING_DEPS
@@ -122,12 +123,16 @@ export function markNode(el: Computed<unknown>, newState = REACTIVE_DIRTY) {
 
 export function runHeap(recompute: (el: Computed<unknown>) => void): void {
   marked = false;
-  for (minHeight = 0; minHeight <= maxHeight; minHeight++) {
-    let el = heapBuckets[minHeight];
-    while (el !== undefined) {
-      if (el._flags & REACTIVE_IN_HEAP) recompute(el);
-      else adjustHeight(el);
-      el = heapBuckets[minHeight];
+  for (minHeight = 0; heapHasWork(); minHeight++) {
+    let el: Computed<unknown> | undefined;
+    while ((el = heapBuckets[minHeight]) !== undefined) {
+      if (el._flags & REACTIVE_DISPOSED) {
+        deleteFromHeap(el);
+        if (el._subs) prepareComputed(el);
+      } else {
+        const run = el._flags & REACTIVE_IN_HEAP ? recompute : adjustHeight;
+        run(el);
+      }
     }
   }
   maxHeight = 0;
