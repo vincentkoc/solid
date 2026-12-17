@@ -177,3 +177,92 @@ test("a preserved custom form reads inherited method getters with the form as re
     container.remove();
   }
 });
+
+test.each([false, true])(
+  "a frame respects slot ownership under a form with a hasAttribute control (nested: %s)",
+  nested => {
+    const container = document.createElement("div");
+    const frame = createFrame(container);
+    const slot = "<!--slot:contact:start--><!--slot:contact:end-->";
+    const apply = (version: number) =>
+      frame.apply({
+        version,
+        r: {
+          "": {
+            kind: "html",
+            value:
+              '<form _key="contact"' +
+              (nested ? ' data-fid="child" data-preserve' : "") +
+              '><input name="hasAttribute"><input name="localName">' +
+              (version === 1 || nested ? slot : "") +
+              "</form><section>" +
+              (version === 2 ? slot : "") +
+              "</section>"
+          }
+        }
+      });
+    try {
+      apply(1);
+      const form = container.querySelector("form")!;
+      const input = form.firstElementChild!;
+      Object.defineProperty(form, "hasAttribute", { value: input });
+      const second = input.nextElementSibling!;
+      Object.defineProperty(form, "localName", { value: second });
+      const start = second.nextSibling!;
+      const typed = document.createElement("textarea");
+      typed.value = "draft";
+      form.insertBefore(typed, start.nextSibling);
+      apply(2);
+      expect(container.querySelector("form")).toBe(form);
+      expect(form.firstElementChild).toBe(input);
+      const section = container.querySelector("section")!;
+      expect(section.firstChild?.nodeValue).toBe("slot:contact:start");
+      expect(section.firstChild === start).toBe(!nested);
+      expect(typed.parentNode).toBe(nested ? form : section);
+      expect(container.querySelector("textarea")).toBe(typed);
+      expect(typed.value).toBe("draft");
+    } finally {
+      frame.dispose();
+    }
+  }
+);
+
+test("a nested frame keeps its slot when a form control shadows nodeType", () => {
+  const container = document.createElement("div");
+  const frame = createFrame(container);
+  const slot = "<!--slot:contact:start--><!--slot:contact:end-->";
+  const apply = (version: number) =>
+    frame.apply({
+      version,
+      r: {
+        "": {
+          kind: "html",
+          value:
+            '<div data-preserve><form data-fid="child"><input name="nodeType">' +
+            slot +
+            "</form></div><section>" +
+            (version === 2 ? slot : "") +
+            "</section>"
+        }
+      }
+    });
+  try {
+    apply(1);
+    const form = container.querySelector("form")!;
+    const input = form.firstElementChild!;
+    Object.defineProperty(form, "nodeType", { value: input });
+    const start = input.nextSibling!;
+    const typed = document.createElement("textarea");
+    typed.value = "draft";
+    form.insertBefore(typed, start.nextSibling);
+    apply(2);
+    const section = container.querySelector("section")!;
+    expect(section.firstChild?.nodeValue).toBe("slot:contact:start");
+    expect(section.firstChild).not.toBe(start);
+    expect(start.parentNode).toBe(form);
+    expect(typed.parentNode).toBe(form);
+    expect(typed.value).toBe("draft");
+  } finally {
+    frame.dispose();
+  }
+});

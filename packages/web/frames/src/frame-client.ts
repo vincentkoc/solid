@@ -980,12 +980,6 @@ export function deferredFrames(): any[] {
 export function releaseDeferHolds(): void {
   for (const f of liveFrames) f.releaseDeferHold();
 }
-/** Whether `root` holds a slot range: the first `slot:` comment ends the walk. */
-function hasSlotRange(root: Node): boolean {
-  const w = root.ownerDocument!.createTreeWalker(root, 0x80);
-  for (let n; (n = w.nextNode()); ) if ((n as Comment).data.startsWith("slot:")) return true;
-  return false;
-}
 /** @internal The innermost live frame whose element contains `node`. */
 export function liveFrameAt(node: Node): any {
   let hit;
@@ -1211,7 +1205,7 @@ class FrameImpl {
       this.#defers = !!deferDriver && !!(options.defer || this.#outer?.defers);
       // Only a frame with an occurrence to owe defers: one with none (no
       // `slot:` comment in its markup) syncs now and lets hydration end.
-      this.#deferred = this.#defers && !!(this.#slots || this.#outer) && hasSlotRange(element);
+      this.#deferred = this.#defers && !!(this.#slots || this.#outer) && !!this.#scanSlots();
     }
     // Register last, after all fields are initialized: registration may flush
     // buffered chunks straight into `apply`.
@@ -1604,7 +1598,7 @@ class FrameImpl {
     // "#" — so one callback services N occurrences from an iterated render
     // prop.
     const found = new Map();
-    this.#collectSlots(found, root);
+    this.#scanSlots(found, root);
     if (root) this.#found = undefined;
     else ((this.#found = found), this.#waiting.clear());
     const waiting = this.#mountFound(found);
@@ -1891,7 +1885,7 @@ class FrameImpl {
     let found = this.#deferFound;
     if (!found) {
       found = this.#deferFound = new Map();
-      this.#collectSlots(found);
+      this.#scanSlots(found);
     }
     for (const [id, start] of found) {
       found.delete(id);
@@ -1921,7 +1915,7 @@ class FrameImpl {
     let found = this.#deferFound;
     if (!found) {
       found = this.#deferFound = new Map();
-      this.#collectSlots(found);
+      this.#scanSlots(found);
     }
     const start = found.get(id);
     if (!start) return false;
@@ -2083,10 +2077,56 @@ class FrameImpl {
     return props;
   }
 
-  /** Collect this frame's own top-level slot ranges (bounded to its
-   *  content, or to `root`, a detached fragment being revealed). */
-  #collectSlots(found, root?) {
-    collectSlots(root || this.#element, found);
+  /**
+   * Collect slot ranges (`slot:<key>:start`) in `root`'s subtree into `out`,
+   * keyed by slot id. Without an output map, report whether any slot-prefixed
+   * comment exists for deferred adoption. Collection skips a range's interior
+   * and slots inside a nested frame/region element — those are child-owned
+   * (the child discovers, with callbacks and records threaded down), so slots
+   * belonging to nested frames / client content are ignored.
+   *
+   * ONE pass per walk, as a TreeWalker over comments alone (`whatToShow` —
+   * no filter callback: one costs a JS call per node, more than the walk it
+   * was to save; measured on the HN story page, 11.7 ms against 6.1): the
+   * platform steps over text nodes and elements natively, and a comment's
+   * data is tested by prefix before any regex runs, so the marker vocabulary
+   * a page's comments mostly ARE (`$`/`/` hole pairs, `lh:` live holes) never
+   * reaches one. A range's interior is skipped by stepping the walker to its
+   * end marker (a sibling scan from the start); the end marker missing is the
+   * truncated range (dev reports it) and the rest of that sibling list is
+   * abandoned, as before. A slot start inside a nested frame element is that
+   * frame's: its ancestry is tested once per start marker, not per node.
+   */
+  #scanSlots(out?, root?) {
+    root ||= this.#element;
+    // `NodeFilter.SHOW_COMMENT`, as a literal (the same on every platform).
+    const w = root.ownerDocument.createTreeWalker(root, 0x80);
+    let n;
+    markers: while ((n = w.nextNode())) {
+      if (!n.data.startsWith("slot:")) continue;
+      if (!out) return true;
+      const id = slotStartId(n);
+      if (!id) continue;
+      for (let p = n.parentNode; p !== root; p = p.parentNode) {
+        let has = p.hasAttribute;
+        if (typeof has !== "function") {
+          const proto = Object.getPrototypeOf(p);
+          if (Reflect.get(proto, "localName", p) === "form")
+            has = Reflect.get(proto, "hasAttribute", p);
+        }
+        if (Reflect.apply(has, p, [FRAME_ID_ATTR])) continue markers;
+      }
+      if (!out.has(id)) out.set(id, n);
+      let end = findMarker(n, slotEnd(id));
+      if (!end) {
+        if ("_SOLID_DEV_") devReportRange(id);
+        // Resume after a truncated range's parent, past every remaining descendant.
+        end = n.parentNode;
+        if (end === root) break;
+        while (end.lastChild) end = end.lastChild;
+      }
+      w.currentNode = end;
+    }
   }
 
   /** The `pl-<name>` template in `root` (a segment's content being
@@ -2160,7 +2200,7 @@ class FrameImpl {
       e: this.#element,
       t: this.#liveTargets,
       c: this.#claimTree,
-      k: found => this.#collectSlots(found),
+      k: found => this.#scanSlots(found),
       s: () => this.#shows,
       x: (key, record) => (
         this.#appliedHoles.set(key, record),
@@ -2238,7 +2278,7 @@ class FrameImpl {
       // empty marker pair and the record dedupe then never re-invoked — the
       // occurrence's live interior was silently destroyed.
       const ranges = new Map();
-      this.#collectSlots(ranges);
+      this.#scanSlots(ranges);
       // Identity-first (DR-5): the reconcile resolves every incoming marker
       // pair against this index — in its own pass, and through graft sites
       // recorded as wholesale-inserted subtrees land — so a live range is
@@ -2602,53 +2642,6 @@ function findPlaceholder(n, end, id) {
 }
 
 /**
- * Collect slot ranges (`slot:<key>:start`) in `root`'s subtree into `out`,
- * keyed by slot id. Descends through server-owned elements but never into a
- * range's interior or a nested frame/region element — those are child-owned
- * (the child discovers, with callbacks and records threaded down), so slots
- * belonging to nested frames / client content are ignored.
- *
- * ONE pass per walk, as a TreeWalker over comments alone (`whatToShow` —
- * no filter callback: one costs a JS call per node, more than the walk it
- * was to save; measured on the HN story page, 11.7 ms against 6.1): the
- * platform steps over text nodes and elements natively, and a comment's
- * data is tested by prefix before any regex runs, so the marker vocabulary
- * a page's comments mostly ARE (`$`/`/` hole pairs, `lh:` live holes) never
- * reaches one. A range's interior is skipped by stepping the walker to its
- * end marker (a sibling scan from the start); the end marker missing is the
- * truncated range (dev reports it) and the rest of that sibling list is
- * abandoned, as before. A slot start inside a nested frame element is that
- * frame's: its ancestry is tested once per start marker, not per node.
- */
-function collectSlots(root, out) {
-  // `NodeFilter.SHOW_COMMENT`, as a literal (the same on every platform).
-  const w = root.ownerDocument.createTreeWalker(root, 0x80);
-  let n, p;
-  while ((n = w.nextNode())) {
-    if (!n.data.startsWith("slot:")) continue;
-    const id = slotStartId(n);
-    if (!id) continue;
-    for (p = n.parentNode; p !== root; p = p.parentNode) if (p.hasAttribute(FRAME_ID_ATTR)) break;
-    if (p !== root) continue;
-    if (!out.has(id)) out.set(id, n);
-    const end = findMarker(n, slotEnd(id));
-    if (end) {
-      w.currentNode = end;
-      continue;
-    }
-    if ("_SOLID_DEV_") devReportRange(id);
-    // Truncated: abandon the rest of this sibling list. Step over the
-    // parent's subtree: from its deepest last descendant, the walker's
-    // `nextNode` climbs out (a `nextSibling` call would stop at an accepted
-    // parent).
-    p = n.parentNode;
-    if (p === root) return;
-    while (p.lastChild) p = p.lastChild;
-    w.currentNode = p;
-  }
-}
-
-/**
  * Walk a slot range's interior — every node between `start` and the range's
  * end marker — calling `cb` on each. The next sibling is captured before the
  * callback runs, so callbacks may detach the node. Returns the end marker
@@ -2709,7 +2702,7 @@ function findMarker(start, end) {
 
 /**
  * Dev-only range integrity finding: a slot start marker whose end marker is
- * not a later sibling (`collectSlots` found none) means the range was
+ * not a later sibling (the slot scan found none) means the range was
  * corrupted between the producer and here. Reports the two known corruption
  * causes loudly instead of letting collection silently truncate at the
  * broken range.
