@@ -360,6 +360,30 @@ describe.each(["babel", "oxc"])("%s", compiler => {
       }
     });
 
+    test("a repeated input default keeps the independent live value", async () => {
+      const source = `
+        import { render } from "@solidjs/web";
+        export const mount = (root, read) => render(() => (
+          <form><input {...{}} defaultValue="old" value={read()} defaultValue="reset" /></form>
+        ), root);`;
+      const { mount } = await loadModule(compile(compiler, hydratable, source));
+      const root = document.createElement("div");
+      const read = vi.fn(() => "live");
+      const dispose = mount(root, read);
+      try {
+        const form = root.firstElementChild;
+        const input = form.firstElementChild;
+        expect(read).toHaveBeenCalledTimes(1);
+        expect(input.value).toBe("live");
+        expect(input.defaultValue).toBe("reset");
+        input.value = "edited";
+        form.reset();
+        expect(input.value).toBe("reset");
+      } finally {
+        dispose();
+      }
+    });
+
     test("an input value beside defaultValue lands on that input", () => {
       const { root, dispose } = mount("inputValue");
       try {
