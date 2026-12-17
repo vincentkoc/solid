@@ -1575,12 +1575,10 @@ function checkUnscopedHole(snapshot, accessor, parent) {
   unscopedHoleAllocatedIds(snapshot.next, after, accessor.name ? { name: accessor.name } : {});
 }
 
-// Hydration-time behaviors reached from the hot insert/event paths, installed
-// by hydrate() so client-only bundles shake the implementations. Call sites
-// guard on the null slot; only hydrate() can assign it (#2883). Rollup folds
-// the guards away entirely in CSR bundles; esbuild keeps the ~30-byte residue
-// but drops these bodies once nothing else references them.
-let hydrationRt = null;
+// Install the hooks on hydration so client-only bundles can drop their implementations (#2883).
+let claimInitial = null;
+let reclaimRegion = null;
+let dedupEvent = null;
 // The `<select value>` reapply hook (`writeSelectValue`, below); declared
 // ahead of its readers so a bundle with no select binding folds the guard.
 let selectInsert = null;
@@ -1635,54 +1633,58 @@ function checkParserMoved(parent: Element, node: Element): void {
   });
 }
 
+// insert(): claim the parent's childNodes as the initial current on
+// hydration, dropping server text-hole separators.
+function claimInitialNodes(parent, multi, initial) {
+  if (isHydrating(parent)) {
+    if (!multi && initial === undefined && parent)
+      initial = collectClaimNodes(parent.childNodes, true);
+    else if (Array.isArray(initial)) collectClaimNodes(initial);
+  }
+  return initial;
+}
+
+// A streamed `$df` fragment swap replaces a hole's region out from under
+// its bookkeeping (Loading fallback claimed during hydration, settled
+// content swapped in later). When the tracked nodes are gone
+// mid-hydration, re-claim the live region so the content pass can match
+// loose text positionally — elements recover through the registry, text
+// only has position. The region is `parent`'s children, or for
+// marker-bounded holes the nodes back to the matching `<!--$-->` start.
+// A sole primitive (text the claim kept raw: a `<Loading>`'s string or
+// number fallback, `0` included; only a markerless hole holds one)
+// tracks no node, so it cannot tell a swap happened: the region is
+// re-claimed (#4374).
+function reclaimHydrationRegion(current, parent, marker) {
+  if (!sharedConfig.hydrating || current == null || !parent.isConnected) return current;
+  // A swap can take a middle node of the region, past a live head (#4807).
+  if (Array.isArray(current) ? current.every(n => !n || n.isConnected) : current.isConnected)
+    return current;
+  if (!marker) return collectClaimNodes(parent.childNodes, true);
+  const nodes = [];
+  for (let node = marker.previousSibling, depth = 0; node; node = node.previousSibling) {
+    const value = node.nodeType === 8 && node.nodeValue;
+    if (value === "/") depth++;
+    else if (value === "$" && depth-- === 0) break;
+    nodes.push(node);
+  }
+  return collectClaimNodes(nodes.reverse());
+}
+
+// eventHandler(): replayed server events are deduped against the live
+// event queue during hydration.
+function isReplayedEvent(e) {
+  return !!(
+    sharedConfig.registry &&
+    sharedConfig.events &&
+    sharedConfig.events.find(([el, ev]) => ev === e)
+  );
+}
+
 export function installHydrationRuntime() {
-  hydrationRt = {
-    // insert(): claim the parent's childNodes as the initial current on
-    // hydration, dropping server text-hole separators.
-    claimInitial(parent, multi, initial) {
-      if (isHydrating(parent)) {
-        if (!multi && initial === undefined && parent)
-          initial = collectClaimNodes(parent.childNodes, true);
-        else if (Array.isArray(initial)) collectClaimNodes(initial);
-      }
-      return initial;
-    },
-    // A streamed `$df` fragment swap replaces a hole's region out from under
-    // its bookkeeping (Loading fallback claimed during hydration, settled
-    // content swapped in later). When the tracked nodes are gone
-    // mid-hydration, re-claim the live region so the content pass can match
-    // loose text positionally — elements recover through the registry, text
-    // only has position. The region is `parent`'s children, or for
-    // marker-bounded holes the nodes back to the matching `<!--$-->` start.
-    // A sole primitive (text the claim kept raw: a `<Loading>`'s string or
-    // number fallback, `0` included; only a markerless hole holds one)
-    // tracks no node, so it cannot tell a swap happened: the region is
-    // re-claimed (#4374).
-    reclaimRegion(current, parent, marker) {
-      if (!sharedConfig.hydrating || current == null || !parent.isConnected) return current;
-      // A swap can take a middle node of the region, past a live head (#4807).
-      if (Array.isArray(current) ? current.every(n => !n || n.isConnected) : current.isConnected)
-        return current;
-      if (!marker) return collectClaimNodes(parent.childNodes, true);
-      const nodes = [];
-      for (let node = marker.previousSibling, depth = 0; node; node = node.previousSibling) {
-        const value = node.nodeType === 8 && node.nodeValue;
-        if (value === "/") depth++;
-        else if (value === "$" && depth-- === 0) break;
-        nodes.push(node);
-      }
-      return collectClaimNodes(nodes.reverse());
-    },
-    // eventHandler(): replayed server events are deduped against the live
-    // event queue during hydration.
-    dedupEvent(e) {
-      return !!(
-        sharedConfig.registry &&
-        sharedConfig.events &&
-        sharedConfig.events.find(([el, ev]) => ev === e)
-      );
-    }
-  };
+  claimInitial = claimInitialNodes;
+  reclaimRegion = reclaimHydrationRegion;
+  dedupEvent = isReplayedEvent;
 }
 
 // Drop the `<!--!$-->` text-hole separators the server emits so adjacent
@@ -1771,7 +1773,7 @@ export function insert(parent, accessor, marker, current, options) {
     options = { ...options, name: spreadName + ".children", loc: spreadLoc };
   const multi = marker !== undefined;
   if (multi && !current) current = [];
-  if (hydrationRt !== null) current = hydrationRt.claimInitial(parent, multi, current);
+  if (claimInitial !== null) current = claimInitial(parent, multi, current);
   if (!isFunction(accessor)) {
     accessor = normalize(accessor, current, multi, true);
     if (!isFunction(accessor)) {
@@ -1792,7 +1794,7 @@ export function insert(parent, accessor, marker, current, options) {
   let ran = false;
   effect(
     () => {
-      if (hydrationRt !== null) current = hydrationRt.reclaimRegion(current, parent, marker);
+      if (reclaimRegion !== null) current = reclaimRegion(current, parent, marker);
       // Dev: bracket an unscoped accessor's evaluation while hydrating — a
       // scoped one owns its ids; this effect is transparent, so anything an
       // unscoped one builds takes ids from the enclosing counter, and a key
@@ -1815,7 +1817,7 @@ export function insert(parent, accessor, marker, current, options) {
         again && !(options && options.schedule) ? { ...options, schedule: true } : options;
       effect(
         () => (
-          hydrationRt !== null && (current = hydrationRt.reclaimRegion(current, parent, marker)),
+          reclaimRegion !== null && (current = reclaimRegion(current, parent, marker)),
           normalize(value, current, multi)
         ),
         inner => {
@@ -3172,7 +3174,7 @@ function defineEventField(event, name, value) {
 }
 
 function eventHandler(e, container, state) {
-  if (hydrationRt !== null && hydrationRt.dedupEvent(e)) return;
+  if (dedupEvent?.(e)) return;
   const prev = e[$$EVENT_OWNER];
   let resumeNode;
   if (prev) {
@@ -3274,7 +3276,7 @@ function keepPending(value, current) {
 
 function insertExpression(parent, value, current, marker) {
   if ("_SOLID_DEV_") tagElement(parent);
-  if (hydrationRt !== null && isHydrating(parent)) {
+  if (claimInitial !== null && isHydrating(parent)) {
     // A hydrating render is a claim pass, not a mutation pass — but the
     // caller's `current` bookkeeping must stay HONEST about what the DOM
     // holds. A render whose nodes never entered the DOM (a boundary's
@@ -3326,7 +3328,7 @@ function insertExpression(parent, value, current, marker) {
   // nodes, and reverses them when a sibling's `nextSibling` is the
   // boundary's first node. So the tracked nodes must all be among the items,
   // in the same order — a removal or a reorder still reconciles.
-  if (hydrationRt !== null && sharedConfig.hydrating && value && value.length !== 0) {
+  if (claimInitial !== null && sharedConfig.hydrating && value && value.length !== 0) {
     const tracked = [].concat(current ?? []);
     const items = [].concat(value);
     let matched = 0;
@@ -3465,7 +3467,7 @@ function normalize(value, current, multi, doNotUnwrap) {
   if (multi && !Array.isArray(value)) value = [value != null ? value : ""];
   // Before the text adoption below, so a waiting boundary's kept nodes hold
   // their positions (see keepPending).
-  if (hydrationRt !== null) value = keepPending(value, current);
+  if (claimInitial !== null) value = keepPending(value, current);
   // Primitives pass through RAW: normalize runs in the compute phase, where
   // a transition fork must not touch the live DOM (and must not pay a text
   // node allocation per changed value only for reconcile to swap it in).
@@ -3482,7 +3484,7 @@ function normalize(value, current, multi, doNotUnwrap) {
   // lands.
   // Only hydrate() raises `hydrating`, and it installs the runtime first: the
   // guard folds away in client-only bundles with the claim it gates.
-  if (hydrationRt !== null && sharedConfig.hydrating && Array.isArray(value)) {
+  if (claimInitial !== null && sharedConfig.hydrating && Array.isArray(value)) {
     for (let i = 0, len = value.length; i < len; i++) {
       const item = value[i],
         prev = current && current[i];
