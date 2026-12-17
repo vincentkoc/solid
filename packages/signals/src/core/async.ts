@@ -484,7 +484,7 @@ export function handleAsync<T>(
     onError?.(error, stillPending);
   };
 
-  const asyncWrite = (value: T, then?: () => void) => {
+  const asyncWrite = (value: T, streamItem?: boolean) => {
     if (el._x?._inFlight !== result) return;
     // Dev: a value after a throw into this pass means the body caught it (D-42).
     if (__DEV__) caughtReadFlightSettled(el, result as object, true);
@@ -518,8 +518,8 @@ export function handleAsync<T>(
     schedule();
     // A write's flush already queued carries this landing with the others ahead
     // of it (F-10, D-22). Flushing now would re-ask before their reactions ran (#4495).
-    if (then || !carried) flush();
-    then?.();
+    if (streamItem || !carried) flush();
+    return true;
   };
 
   // A pending node's flight counts as an observer, so settling runs the
@@ -570,82 +570,74 @@ export function handleAsync<T>(
       ext(el)._flightTeardown = close;
     } else close();
 
-    // Release before each pull, or an unobserved stream pumps forever (#2935).
-    // A protocol throw settles as this flight's error, not a rejection (#4112).
-    const iterateOrRelease = () => {
-      try {
-        if (!settleAutodispose()) iterate();
-      } catch (e) {
-        handleError(e);
-      }
-    };
-
     const iterate = (): boolean => {
       while (!completed) {
         let syncResult: IteratorResult<T>,
-          syncError: unknown,
+          syncError: [unknown] | undefined,
           resolved = false,
-          rejected = false,
           isSync = true;
         // Like `for await`, accept a bare IteratorResult as a settled step.
         const step = it.next();
-        const settled: PromiseLike<IteratorResult<T>> = isThenable(step)
-          ? step
-          : { then: onSettle => void onSettle!(step) as any };
-        settled.then(
-          r => {
-            // Only the initial drain has a caller for the stash; later sync steps write
-            // through, or the value is dropped.
-            if (isSync && initialRead) {
-              syncResult = r;
-              resolved = true;
-              if (r.done) completed = true;
-            } else if (el._x?._inFlight !== result) {
-              return;
-            } else if (!r.done) {
-              hadValue = true;
-              asyncWrite(r.value, iterateOrRelease);
+        const settle = (r: IteratorResult<T>) => {
+          // Only the initial drain has a caller for the stash; later sync steps write
+          // through, or the value is dropped.
+          if (isSync && initialRead) {
+            syncResult = r;
+            resolved = true;
+            if (r.done) completed = true;
+          } else if (el._x?._inFlight !== result) {
+            return;
+          } else if (!r.done) {
+            hadValue = true;
+            return asyncWrite(r.value, true);
+          } else {
+            completed = true;
+            if (hadValue) {
+              schedule();
+              flush();
             } else {
-              completed = true;
-              if (hadValue) {
-                schedule();
-                flush();
-              } else {
-                asyncWrite(undefined as T);
-              }
-              settleAutodispose();
+              asyncWrite(undefined as T);
             }
-          },
-          e => {
-            if (isSync && initialRead) {
-              syncError = e;
-              rejected = true;
-            } else if (el._x?._inFlight === result) {
-              completed = true;
-              handleError(e);
-              settleAutodispose();
-            }
+            settleAutodispose();
           }
-        );
+        };
+        if (isThenable(step))
+          step.then(
+            r => {
+              if (settle(r)) {
+                try {
+                  if (!settleAutodispose()) iterate();
+                } catch (e) {
+                  handleError(e);
+                }
+              }
+            },
+            e => {
+              if (isSync && initialRead) {
+                syncError = [e];
+              } else if (el._x?._inFlight === result) {
+                completed = true;
+                handleError(e);
+                settleAutodispose();
+              }
+            }
+          );
+        else if (settle(step) && !settleAutodispose()) continue;
         isSync = false;
-        if (rejected) {
+        if (syncError) {
           completed = true;
-          handleError(syncError);
-          if (initialRead) throw syncError;
-          return true;
+          handleError(syncError[0]);
+          throw syncError[0];
         }
-        if (resolved && !syncResult!.done) {
-          syncValue = syncResult!.value;
-          hadValue = true;
-          continue;
-        }
-        return resolved && syncResult!.done;
+        if (!resolved) return false;
+        if (syncResult!.done) return syncResult!.done;
+        syncValue = syncResult!.value;
+        hadValue = true;
       }
       return true;
     };
 
     const immediatelyDone = iterate();
-    // Later calls run from `asyncWrite`, where a rethrow would be unhandled.
     initialRead = false;
     if (!owner) liveLanded = hadValue || immediatelyDone;
     return true;

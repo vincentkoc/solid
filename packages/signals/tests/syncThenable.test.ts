@@ -8,6 +8,7 @@ import {
   flush,
   onCleanup,
   refresh,
+  runWithOwner,
   type SourceAccessor
 } from "../src/index.js";
 
@@ -528,6 +529,112 @@ describe("sync async iterator support", () => {
       expect([returns, pulls]).toEqual([1, 1]);
     }
   );
+
+  it.each(["resolve", "reject"] as const)(
+    "handles a late %s callback from a reentrant iterator pull that threw",
+    async outcome => {
+      type Reply = (result: IteratorResult<number>) => void;
+      let first!: Reply;
+      let late!: Reply;
+      let reject!: (reason: Error) => void;
+      let pulls = 0;
+      const failure = new Error("iterator");
+      const source = {
+        [Symbol.asyncIterator]() {
+          return {
+            next() {
+              switch (pulls++) {
+                case 0:
+                  return {
+                    then(ok: Reply) {
+                      first = ok;
+                      ok({ done: false, value: 0 });
+                    }
+                  };
+                case 1:
+                  runWithOwner(null, () => first({ done: false, value: 7 }));
+                  return { done: false, value: 1 };
+                case 2:
+                  return {
+                    then(ok: Reply, bad: typeof reject) {
+                      late = ok;
+                      reject = bad;
+                      throw failure;
+                    }
+                  };
+                case 3:
+                  return new Promise(() => {});
+                default:
+                  return doneResult<number>();
+              }
+            }
+          };
+        }
+      };
+      const painted: unknown[] = [];
+      const dispose = createRoot(stop => {
+        const read = createMemo(() => source as unknown as AsyncIterable<number>);
+        const boundary = createErrorBoundary(
+          () => createLoadingBoundary(read, () => "loading")(),
+          caught => caught()
+        );
+        createRenderEffect(boundary, value => {
+          painted.push(value);
+        });
+        return stop;
+      });
+      try {
+        flush();
+        expect(painted).toEqual([1]);
+        if (outcome === "resolve") late({ done: false, value: 42 });
+        else reject(failure);
+        await Promise.resolve();
+        flush();
+        expect(painted).toEqual([1, outcome === "resolve" ? 42 : failure]);
+        expect(pulls).toBe(outcome === "resolve" ? 5 : 4);
+      } finally {
+        dispose();
+      }
+    }
+  );
+
+  it("drains a long burst of bare yields after a pending pull", async () => {
+    const count = 12_000;
+    const gate = Promise.withResolvers<IteratorResult<number>>();
+    let pulls = 0;
+    let painted = 0;
+    let stop!: () => void;
+    const source = {
+      [Symbol.asyncIterator]() {
+        return {
+          next() {
+            const value = pulls++;
+            if (!value) return gate.promise;
+            return { done: value > count, value };
+          }
+        };
+      }
+    };
+    const read = createRoot(dispose => {
+      stop = dispose;
+      const value = createMemo(() => source as unknown as AsyncIterable<number>);
+      createRenderEffect(value, () => {
+        painted++;
+      });
+      return value;
+    });
+    try {
+      flush();
+      gate.resolve({ done: false, value: 0 });
+      await gate.promise;
+      flush();
+      expect(read()).toBe(count);
+      expect(painted).toBe(count + 1);
+      expect(pulls).toBe(count + 2);
+    } finally {
+      stop();
+    }
+  });
 
   it("should call async iterator return when invalidated", () => {
     let returnCalls = 0;
