@@ -84,8 +84,21 @@ function isSlotMarker(node) {
 function compatible(a, b) {
   if (a.nodeType !== b.nodeType) return false;
   if (a.nodeType === ELEMENT_NODE)
-    return a.nodeName === b.nodeName && a.getAttribute("_key") === b.getAttribute("_key");
+    return (
+      a.nodeName === b.nodeName &&
+      callElementMethod(a, "getAttribute", "_key") === callElementMethod(b, "getAttribute", "_key")
+    );
   return a.nodeType === TEXT_NODE || a.nodeType === COMMENT_NODE;
+}
+
+function callElementMethod(el, name, arg) {
+  if (el.nodeName !== "FORM") return el[name](arg);
+  const method = el[name];
+  return Reflect.apply(
+    typeof method === "function" ? method : Reflect.get(Object.getPrototypeOf(el), name, el),
+    el,
+    [arg]
+  );
 }
 
 function attributesOf(el) {
@@ -119,7 +132,7 @@ export function morphAttributes(oldEl, newEl, claim) {
     if (keepOpen && name === "open") continue;
     const previous = namespaceURI
       ? oldEl.getAttributeNS(namespaceURI, localName)
-      : oldEl.getAttribute(name);
+      : callElementMethod(oldEl, "getAttribute", name);
     if (previous !== value) {
       if (namespaceURI) oldEl.setAttributeNS(namespaceURI, name, value);
       else oldEl.setAttribute(name, value);
@@ -145,11 +158,11 @@ function morphNode(oldNode, newNode, claim, ranges, grafts) {
     // by the morph — for server DOM that a third-party widget has taken over
     // (a rich editor, a chart) or any state the deny-list above can't name.
     // The element stays matched in position; only its interior is frozen.
-    if (oldNode.hasAttribute("data-preserve")) return;
+    if (callElementMethod(oldNode, "hasAttribute", "data-preserve")) return;
     // An identical subtree has nothing to morph: one native compare instead
     // of walking it. Not while slot ranges are indexed for relocation — a
     // skipped subtree would leave its ranges looking unmatched.
-    if (!ranges?.size && oldNode.isEqualNode(newNode)) return;
+    if (!ranges?.size && callElementMethod(oldNode, "isEqualNode", newNode)) return;
     morphAttributes(oldNode, newNode, claim);
     reconcileChildren(oldNode, newNode, null, null, claim, ranges, grafts);
   } else if (oldNode.data !== newNode.data) {

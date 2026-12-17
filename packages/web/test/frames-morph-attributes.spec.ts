@@ -78,3 +78,102 @@ test.each(["getAttribute", "isEqualNode"])(
     }
   }
 );
+
+test.each(["getAttribute", "hasAttribute", "isEqualNode"])(
+  "a changed sibling retains a form with a control named %s",
+  name => {
+    const container = document.createElement("div");
+    const frame = createFrame(container);
+    const apply = (version: number) =>
+      frame.apply({
+        version,
+        r: {
+          "": {
+            kind: "html",
+            value: `<div><i>${version}</i><form _key="contact" ${version === 3 ? 'action="/send"' : ""}><input name="${name}"></form></div>`
+          }
+        }
+      });
+    try {
+      apply(1);
+      const form = container.querySelector("form")!;
+      const input = form.querySelector("input")!;
+      Object.defineProperty(form, name, { value: input });
+      apply(2);
+      expect(container.querySelector("i")?.textContent).toBe("2");
+      apply(3);
+      expect(form.getAttributeNode("action")?.value).toBe("/send");
+      expect(container.querySelector("form")).toBe(form);
+      expect(form.elements.namedItem(name)).toBe(input);
+    } finally {
+      frame.dispose();
+    }
+  }
+);
+
+test("matching a preserved custom element does not read its attributes collection", () => {
+  class Preserved extends HTMLElement {
+    override get attributes(): NamedNodeMap {
+      throw new Error("attributes read");
+    }
+  }
+  customElements.define("x-frame-preserved-attrs", Preserved);
+  const container = document.createElement("div");
+  document.body.append(container);
+  const frame = createFrame(container);
+  const apply = (version: number) =>
+    frame.apply({
+      version,
+      r: {
+        "": {
+          kind: "html",
+          value: `<x-frame-preserved-attrs data-preserve><b>${version}</b></x-frame-preserved-attrs>`
+        }
+      }
+    });
+  try {
+    apply(1);
+    const retained = container.firstElementChild;
+    expect(retained).toBeInstanceOf(Preserved);
+    apply(2);
+    expect(container.firstElementChild).toBe(retained);
+    expect(retained?.textContent).toBe("1");
+  } finally {
+    frame.dispose();
+    container.remove();
+  }
+});
+
+test("a preserved custom form reads inherited method getters with the form as receiver", () => {
+  class PreservedForm extends HTMLFormElement {}
+  Object.defineProperty(PreservedForm.prototype, "getAttribute", {
+    get(this: HTMLFormElement) {
+      return Element.prototype.getAttribute.bind(this);
+    }
+  });
+  customElements.define("x-frame-preserved-form", PreservedForm, { extends: "form" });
+  const container = document.createElement("div");
+  document.body.append(container);
+  const frame = createFrame(container);
+  const apply = (version: number) =>
+    frame.apply({
+      version,
+      r: {
+        "": {
+          kind: "html",
+          value: `<form is="x-frame-preserved-form" data-preserve><b>${version}</b></form>`
+        }
+      }
+    });
+  try {
+    apply(1);
+    const retained = container.firstElementChild;
+    expect(retained).toBeInstanceOf(PreservedForm);
+    apply(2);
+    expect(container.firstElementChild).toBe(retained);
+    expect(retained?.textContent).toBe("1");
+  } finally {
+    frame.dispose();
+    container.remove();
+  }
+});
