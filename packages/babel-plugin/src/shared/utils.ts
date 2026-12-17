@@ -975,18 +975,22 @@ export function transformSpecialCaseAttributes(
   const tail = new Map<string, NodePath<t.JSXAttribute>>();
   if (isSSR && hasSpread && ["INPUT", "OPTION", "AUDIO", "VIDEO"].includes(tagName)) {
     const attributes = path.get("openingElement").get("attributes");
-    let first = attributes.length;
-    while (first && !attributes[first - 1].isJSXSpreadAttribute()) first--;
-    for (const attr of attributes.slice(first)) {
+    const leading = new Map<string, NodePath<t.JSXAttribute>>();
+    const firstSpread = attributes.findIndex(attr => attr.isJSXSpreadAttribute());
+    let firstTail = attributes.length;
+    while (firstTail && !attributes[firstTail - 1].isJSXSpreadAttribute()) firstTail--;
+    for (const [index, attr] of attributes.entries()) {
+      if (index >= firstSpread && index < firstTail) continue;
       if (!attr.isJSXAttribute() || !t.isJSXIdentifier(attr.node.name)) continue;
       const key = attr.node.name.name;
       if (!Object.hasOwn(DOMWithState[tagName], key)) continue;
-      const previous = tail.get(key);
+      const group = index < firstSpread ? leading : tail;
+      const previous = group.get(key);
       if (previous) {
         const winner = attr.node;
         attr.remove();
         previous.replaceWith(winner);
-      } else tail.set(key, attr);
+      } else group.set(key, attr);
     }
   }
 

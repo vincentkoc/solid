@@ -217,6 +217,19 @@ for (const compiler of ["babel", "oxc"]) {
         }
       );
 
+      test("a repeated leading input default keeps its first property position", async () => {
+        const calls = [];
+        const html = await renderSource(
+          'export const Keys = p => <input defaultValue={p.read("old")} title={p.read("title")} defaultValue={p.read("reset")} {...p.fields} />;',
+          "Keys",
+          { fields: {}, read: label => (calls.push(label), label) }
+        );
+        const node = require("jsdom").JSDOM.fragment(html).firstChild;
+        expect(node.defaultValue).toBe("reset");
+        expect(node.title).toBe("title");
+        expect(calls).toEqual(["reset", "title"]);
+      });
+
       test.each([
         ["input", "checked", "defaultChecked"],
         ["option", "selected", "defaultSelected"],
@@ -254,6 +267,38 @@ for (const compiler of ["babel", "oxc"]) {
         );
         expect(html.match(/ value=/g)).toHaveLength(1);
         expect(require("jsdom").JSDOM.fragment(html).firstChild.defaultValue).toBe("reset");
+      });
+
+      test.each([
+        ["input", "value", "defaultValue"],
+        ["input", "checked", "defaultChecked"],
+        ["option", "selected", "defaultSelected"],
+        ["audio", "muted", "defaultMuted"],
+        ["video", "muted", "defaultMuted"]
+      ])("a final spread owns %s.%s after repeated named defaults", async (tag, live, saved) => {
+        for (const trailing of ["", "{...{}}"]) {
+          const calls = [];
+          const html = await renderSource(
+            `export const Keys = p => <${tag} ${saved}={p.read("old")} ${live}={p.read("live")} ${saved}={p.read("saved")} ${live}={p.read("later")} {...p.fields} ${trailing} />;`,
+            "Keys",
+            {
+              read(label) {
+                calls.push(label);
+                return live === "value" ? label : true;
+              },
+              fields: {
+                get [live]() {
+                  calls.push("spread");
+                  return live === "value" ? "" : false;
+                }
+              }
+            }
+          );
+          const node = require("jsdom").JSDOM.fragment(html).firstChild;
+          expect(node.getAttribute(live)).toBe(live === "value" ? "" : null);
+          expect(node.hasAttribute(saved)).toBe(false);
+          expect(calls).toEqual(["spread"]);
+        }
       });
 
       test("reads a style getter with its original receiver", async () => {
