@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { expect, test } from "vitest";
 import { createFrame } from "../frames/src/frame-client.js";
+import { graft } from "../frames/src/frame-morph.js";
 
 test("a frame morph preserves XML and XLink attribute namespaces on a retained SVG element", () => {
   const container = document.createElement("div");
@@ -267,39 +268,57 @@ test("a nested frame keeps its slot when a form control shadows nodeType", () =>
   }
 });
 
-test("grafting a slot into a new form keeps the original textarea with a hasAttribute control", () => {
-  class Destination extends HTMLFormElement {
-    connectedCallback() {
-      const input = this.elements.namedItem("hasAttribute");
-      if (input) Object.defineProperty(this, "hasAttribute", { value: input });
+test.each([
+  { name: "hasAttribute", count: 1, nested: false },
+  { name: "nodeType", count: 1, nested: false },
+  { name: "nodeType", count: 2, nested: false },
+  { name: "nodeType", count: 1, nested: true }
+])(
+  "grafting into a form with $count $name controls respects ownership (nested: $nested)",
+  ({ name, count, nested }) => {
+    class Destination extends HTMLFormElement {
+      connectedCallback() {
+        Object.defineProperty(this, name, { value: this.elements.namedItem(name) });
+      }
+    }
+    const tag = `x-slot-graft-${name.toLowerCase()}-${count}-${nested}`;
+    customElements.define(tag, Destination, { extends: "form" });
+    const root = document.createElement("main");
+    document.body.append(root);
+    const frame = createFrame(root);
+    const slot = "<!--slot:contact:start--><!--slot:contact:end-->";
+    const apply = (version: number, value: string) =>
+      frame.apply({ version, r: { "": { kind: "html", value } } });
+    try {
+      apply(1, "<section>" + slot + "</section>");
+      const source = root.firstElementChild!;
+      const start = source.firstChild!,
+        end = start.nextSibling;
+      const field = document.createElement("textarea");
+      field.value = "typed";
+      source.insertBefore(field, end);
+      const inputs = `<input name="${name}">`.repeat(count);
+      apply(2, `<form is="${tag}"${nested ? ' data-fid="child"' : ""}>${inputs}${slot}</form>`);
+      const form = root.querySelector("form")!;
+      expect(form).toBeInstanceOf(Destination);
+      expect(form.isConnected).toBe(true);
+      expect(source.isConnected).toBe(false);
+      const controls = form.querySelectorAll("input");
+      expect(controls).toHaveLength(count);
+      const targetStart = controls[count - 1].nextSibling;
+      expect(targetStart?.nodeType).toBe(Node.COMMENT_NODE);
+      expect(targetStart?.nodeValue).toBe("slot:contact:start");
+      expect(targetStart === start).toBe(!nested);
+      expect(field.parentNode).toBe(nested ? source : form);
+      expect(start.nextSibling).toBe(field);
+      expect(field.nextSibling).toBe(end);
+      expect(field.value).toBe("typed");
+    } finally {
+      frame.dispose();
+      root.remove();
     }
   }
-  customElements.define("x-slot-graft-form", Destination, { extends: "form" });
-  const root = document.createElement("main");
-  document.body.append(root);
-  const frame = createFrame(root);
-  const slot = "<!--slot:contact:start--><!--slot:contact:end-->";
-  const apply = (version: number, value: string) =>
-    frame.apply({ version, r: { "": { kind: "html", value } } });
-  try {
-    apply(1, "<section>" + slot + "</section>");
-    const start = root.firstElementChild!.firstChild!;
-    const end = start.nextSibling;
-    const field = document.createElement("textarea");
-    field.value = "typed";
-    start.parentNode!.insertBefore(field, end);
-    apply(2, '<form is="x-slot-graft-form"><input name="hasAttribute">' + slot + "</form>");
-    const form = root.querySelector("form")!;
-    expect(form).toBeInstanceOf(Destination);
-    expect(form.firstElementChild!.nextSibling).toBe(start);
-    expect(start.nextSibling).toBe(field);
-    expect(field.nextSibling).toBe(end);
-    expect(field.value).toBe("typed");
-  } finally {
-    frame.dispose();
-    root.remove();
-  }
-});
+);
 
 test("grafting through a custom element uses its attribute method without reading its node name", () => {
   class Box extends HTMLElement {
@@ -330,4 +349,68 @@ test("grafting through a custom element uses its attribute method without readin
     frame.dispose();
     root.remove();
   }
+});
+
+test("an opaque custom element does not interrupt a sibling slot graft", () => {
+  class Opaque extends HTMLElement {
+    connectedCallback() {
+      Object.defineProperty(this, "nodeType", { value: {} });
+    }
+    override get localName(): string {
+      throw new Error("unexpected local name read");
+    }
+  }
+  customElements.define("x-graft-opaque-kind", Opaque);
+  const root = document.createElement("main");
+  document.body.append(root);
+  const frame = createFrame(root);
+  const slot = "<!--slot:contact:start--><!--slot:contact:end-->";
+  const apply = (version: number, value: string) =>
+    frame.apply({ version, r: { "": { kind: "html", value } } });
+  try {
+    apply(1, "<section>" + slot + "</section>");
+    const start = root.firstElementChild!.firstChild!;
+    const field = document.createElement("textarea");
+    field.value = "typed";
+    start.parentNode!.insertBefore(field, start.nextSibling);
+    apply(
+      2,
+      "<article><x-graft-opaque-kind></x-graft-opaque-kind><div>" + slot + "</div></article>"
+    );
+    const target = root.querySelector("article > div")!;
+    expect(target.firstChild).toBe(start);
+    expect(field.parentNode).toBe(target);
+    expect(field.value).toBe("typed");
+  } finally {
+    frame.dispose();
+    root.remove();
+  }
+});
+
+test.each([
+  ["http://www.w3.org/1999/xhtml", "form", true],
+  ["http://www.w3.org/1999/xhtml", "h:form", true],
+  ["urn:example:forms", "form", false]
+] as const)("grafting respects the namespace of an XML form (%s, %s)", (ns, name, moves) => {
+  const xml = document.implementation.createDocument(ns, name);
+  const form = xml.documentElement;
+  const input = xml.createElementNS(ns, "input");
+  input.setAttribute("name", "nodeType");
+  const slot = () => [xml.createComment("slot:a:start"), xml.createComment("slot:a:end")];
+  const incoming = slot();
+  form.append(input, ...incoming);
+  Object.defineProperty(form, "nodeType", { value: input });
+  const source = xml.createDocumentFragment();
+  const [start, end] = slot();
+  const field = document.createElement("textarea");
+  field.value = "draft";
+  source.append(start, field, end);
+  const ranges = new Map([["a", source]]);
+  graft([form], ranges);
+  expect(input.nextSibling).toBe(moves ? start : incoming[0]);
+  expect(field.parentNode).toBe(moves ? form : source);
+  expect(start.nextSibling).toBe(field);
+  expect(field.nextSibling).toBe(end);
+  expect(field.value).toBe("draft");
+  expect(ranges.has("a")).toBe(!moves);
 });

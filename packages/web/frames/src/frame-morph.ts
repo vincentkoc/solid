@@ -390,7 +390,20 @@ export function reconcileChildren(
  * graft site claims just stay detached — exactly what removal meant.
  */
 function flushGrafts(node, ranges) {
-  if (node.nodeType !== ELEMENT_NODE) return;
+  const type = node.nodeType;
+  if (type !== ELEMENT_NODE) {
+    if (type === null || typeof type !== "object") return;
+    const nodeProto = Object.getPrototypeOf(document);
+    if (Reflect.get(nodeProto, "nodeType", node) !== ELEMENT_NODE) return;
+    const elementProto =
+      document.defaultView?.Element.prototype ??
+      Object.getPrototypeOf(document.createElementNS(null, "e"));
+    if (
+      Reflect.get(elementProto, "localName", node) !== "form" ||
+      Reflect.get(elementProto, "namespaceURI", node) !== "http://www.w3.org/1999/xhtml"
+    )
+      return;
+  }
   let has = node.hasAttribute;
   if (typeof has !== "function") {
     const proto = Object.getPrototypeOf(node);
