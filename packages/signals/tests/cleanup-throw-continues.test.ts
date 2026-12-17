@@ -310,6 +310,35 @@ describe("inside a flush", () => {
     disposeSource();
   });
 
+  it("reports a cleanup's ignored schedule once after an effect halts", () => {
+    const [value, setValue] = createSignal(0);
+    const stopEffect = createRoot(dispose => {
+      createEffect(value, () => boom("effect"));
+      return dispose;
+    });
+    const stopCleanup = createRoot(dispose => {
+      onCleanup(() => boom("cleanup"));
+      return dispose;
+    });
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(flush).toThrow("effect");
+      error.mockClear();
+      expect(stopCleanup).toThrow("cleanup");
+      expect(error.mock.calls.map(([message]) => String(message))).toEqual([
+        expect.stringContaining("REACTIVITY_HALTED")
+      ]);
+      error.mockClear();
+      setValue(1);
+      flush();
+      expect(error).not.toHaveBeenCalled();
+      expect(stopCleanup).not.toThrow();
+    } finally {
+      error.mockRestore();
+      stopEffect();
+    }
+  });
+
   it("a halt drops a collected cleanup error: a later dispose does not throw it", () => {
     const [go, setGo] = createSignal(false);
     const disposeOther = createRoot(dispose => {
