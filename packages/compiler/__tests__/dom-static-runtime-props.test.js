@@ -409,8 +409,13 @@ describe.each(["babel", "oxc"])("%s", compiler => {
         const form = root.firstElementChild;
         const [text, select, audio, video] = form.children;
         const option = select.options[0];
+        const nativeSelect = document.createElement("select");
+        nativeSelect.multiple = true;
+        const nativeOption = nativeSelect.appendChild(document.createElement("option"));
+        nativeOption.selected = false;
+        nativeOption.defaultSelected = true;
         expect([text.value, text.defaultValue]).toEqual(["live", "reset"]);
-        expect([option.selected, option.defaultSelected]).toEqual([false, true]);
+        expect([option.selected, option.defaultSelected]).toEqual([nativeOption.selected, true]);
         for (const media of [audio, video]) {
           expect([media.muted, media.defaultMuted]).toEqual([false, true]);
         }
