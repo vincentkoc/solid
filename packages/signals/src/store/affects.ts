@@ -22,6 +22,7 @@
  * nodes and records come through `GlobalQueue._storeEngine`, and node birth and the
  * untracked traps reach back through `affectsHooks` (hooks.ts).
  */
+import { CONFIG_SLOT_NODE } from "../core/constants.js";
 import { GlobalQueue, releaseMarksHook } from "../core/scheduler.js";
 import type { Computed, Signal } from "../core/types.js";
 import { installAffectsHooks, type AffectsHooks } from "./hooks.js";
@@ -119,10 +120,30 @@ function covering(t: StoreTarget, key: PropertyKey | undefined, skip?: Marked): 
   return null;
 }
 
+const settled = new WeakMap<Marked, WeakRef<Marked>>();
+let carried: Map<Marked | WeakRef<Marked>, Marked | undefined> | null = null;
+
 /** The store's side: node birth and the untracked traps call it (store.ts,
  * through `affectsHooks`) — with no live mark too: an empty scope map is
  * no work. */
 const hooks: AffectsHooks = {
+  _carry(node, live) {
+    const slots = (carried ??= new Map());
+    const ref = !slots.has(node) && settled.get(node);
+    if (!ref) slots.set(node, node);
+    else if (live || node._x!._marks) slots.set(ref, node);
+    else if (!slots.has(ref)) slots.set(ref, undefined);
+  },
+  _drain(legacy, visit) {
+    const slots = carried;
+    carried = null;
+    if (legacy !== null) for (const n of legacy) visit(n);
+    if (slots !== null)
+      for (const [key, held] of slots) {
+        const n = held ?? (key as WeakRef<Marked>).deref();
+        if (n !== undefined && !legacy?.has(n)) visit(n);
+      }
+  },
   // A node born on a record a live mark covers inherits it (released with
   // the carrier's last registration).
   _born(t, node, key) {
@@ -148,6 +169,8 @@ export function installStoreAffects(): void {
 /** The carrier's last mark released (affects.ts): its scope dies, and the
  * nodes that inherited the mark release theirs. */
 export function releaseMarkScope(carrier: Marked): void {
+  if (carrier._config & CONFIG_SLOT_NODE && typeof WeakRef === "function" && !settled.has(carrier))
+    settled.set(carrier, new WeakRef(carrier));
   const entry = scopes.get(carrier);
   if (entry === undefined) return;
   scopes.delete(carrier);

@@ -453,3 +453,103 @@ describe("affects — propagation through derivation", () => {
     dispose();
   });
 });
+
+describe("marked slot retirement", () => {
+  const turn = () => new Promise<void>(resolve => setTimeout(resolve, 0));
+  const watch = (read: () => number, deliver: (n: number) => void = () => {}) =>
+    createRoot(stop => {
+      createRenderEffect(read, deliver);
+      return stop;
+    });
+
+  it("delivers a settled slot’s first throwing probe at the next real flush", async () => {
+    const sentinel = Error("backing");
+    let armed = false,
+      reads = 0;
+    const events: number[] = [];
+    const [store] = createStore(
+      new Proxy(
+        { n: 7 },
+        {
+          get(raw, key, receiver) {
+            if (armed && key === "n") {
+              reads++;
+              if (reads === 1) throw sentinel;
+            }
+            return Reflect.get(raw, key, receiver);
+          }
+        }
+      )
+    );
+    const stop = watch(() => store.n);
+    const [peer, set] = createSignal(0);
+    const stopPeer = watch(peer, n => {
+      events.push(n);
+    });
+    affects(store, "n");
+    flush();
+    await turn();
+    armed = true;
+    stop();
+    await turn();
+    expect(reads).toBe(0);
+    set(1);
+    let caught: unknown;
+    try {
+      flush();
+    } catch (error) {
+      caught = error;
+    }
+    armed = false;
+    set(2);
+    flush();
+    stopPeer();
+    expect(caught).toBe(sentinel);
+    expect(events).toEqual([0, 2]);
+    expect(reads).toBe(1);
+    expect(store.n).toBe(7);
+  });
+
+  it("visits an older reentrant retry before a newly disposed slot", async () => {
+    const log: PropertyKey[] = [];
+    let armed = false,
+      remount = true;
+    const [store, write] = createStore(
+      new Proxy(
+        { a: 0, b: 0 },
+        {
+          get(raw, key, receiver) {
+            if (armed && (key === "a" || key === "b")) {
+              log.push(key);
+              if (key === "a" && remount) {
+                remount = false;
+                watch(() => store.a)();
+              }
+            }
+            return Reflect.get(raw, key, receiver);
+          }
+        }
+      )
+    );
+    const stopA = watch(() => store.a),
+      stopB = watch(() => store.b);
+    write(draft => {
+      draft.a = 2;
+      draft.b = 2;
+    });
+    affects(store, "a");
+    affects(store, "b");
+    flush();
+    await turn();
+    const [, set] = createSignal(0);
+    stopA();
+    armed = true;
+    set(1);
+    flush();
+    expect(log.splice(0)).toEqual(["a"]);
+    stopB();
+    set(2);
+    flush();
+    expect(log).toEqual(["a", "b"]);
+  });
+});

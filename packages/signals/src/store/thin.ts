@@ -112,7 +112,7 @@ installStoreHooks(
     const s = staged;
     staged = null;
     if (s !== null) for (const n of s) release(n);
-    if (laneCarried !== null) return retirePlain;
+    if (laneCarried !== null || affectsHooks !== null) return retirePlain;
   }
 );
 function retainSlot(node: any, live?: (n: any) => boolean): boolean {
@@ -127,7 +127,8 @@ function retainSlot(node: any, live?: (n: any) => boolean): boolean {
   if (node._x !== null) {
     if (node._host._fam?.node) return true;
     if (!live || live(node)) {
-      (laneCarried ??= new Set()).add(node);
+      if (affectsHooks !== null) affectsHooks._carry(node, !!live);
+      else (laneCarried ??= new Set()).add(node);
       return true;
     }
   }
@@ -195,10 +196,9 @@ let laneCarried: Set<any> | null = null;
  * keeps them: its re-run can bring a displaced guess back (#4336). */
 export function releaseSettled(live: (n: any) => boolean): void {
   const s = laneCarried;
-  if (s !== null) {
-    laneCarried = null;
-    for (const n of s) release(n, live);
-  }
+  laneCarried = null;
+  if (affectsHooks !== null) affectsHooks._drain(s, n => release(n, live));
+  else if (s !== null) for (const n of s) release(n, live);
 }
 function plainLive(n: Signal<any>): boolean {
   return !!n._x?._marks || transactions.some(t => t._nodes.includes(n));

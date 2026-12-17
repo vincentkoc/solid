@@ -64,6 +64,39 @@ it("releases a derived store after its last marked reader is disposed", async ()
   expect(ref.deref()).toBeUndefined();
 });
 
+function watchSlot<T extends object>(store: T, key: keyof T): () => void {
+  return createRoot(stop => {
+    createRenderEffect(
+      () => store[key],
+      () => {}
+    );
+    return stop;
+  });
+}
+
+it.each([
+  [false, false],
+  [true, false],
+  [false, true],
+  [true, true]
+])(
+  "releases an idle plain store when its last reader leaves (settled: %s, inherited: %s)",
+  async (settled, inherited) => {
+    const ref = (() => {
+      const seed = { n: 7 };
+      const [store] = createStore(seed);
+      if (inherited) affects(store);
+      const stop = watchSlot(store, "n");
+      if (!inherited) affects(store, "n");
+      if (settled) flush();
+      stop();
+      return new WeakRef(seed);
+    })();
+    await collectGarbage();
+    expect(ref.deref()).toBeUndefined();
+  }
+);
+
 it.each([
   [false, false],
   [false, true],

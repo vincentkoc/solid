@@ -14,6 +14,8 @@ import type { StoreFamily, StoreTarget } from "./target.js";
  * live mark; an untracked verdict probe through a record with no node is
  * witnessed. */
 export interface AffectsHooks {
+  _carry(node: Signal<any>, live: boolean): void;
+  _drain(legacy: Set<Signal<any>> | null, visit: (n: Signal<any>) => void): void;
   _born(t: StoreTarget, node: Signal<any>, key: PropertyKey): void;
   _witness(t: StoreTarget, key: PropertyKey | undefined): void;
 }
