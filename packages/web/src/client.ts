@@ -252,6 +252,7 @@ class DelegatedOwners extends Map {
   handlers: Map<string, EventListener> | null = null;
 }
 const delegatedContainers = new Map();
+const delegatedOwners = container => delegatedContainers.get(container);
 
 function voidFn() {}
 
@@ -562,12 +563,12 @@ export function registerDelegatedRoot(root) {
   // A root is a container that owns itself: `getDelegatedRoot` reads that
   // off the owner map (which already counts the registrations), so a mount pays
   // for no second counter.
-  registerDelegatedContainer(root, root);
+  registerDelegatedContainer(root);
 } /** Event-delegation plumbing (Portal/custom-root wiring). Integration plumbing. @internal */
 export function unregisterDelegatedRoot(root: MountableElement): void;
 
 export function unregisterDelegatedRoot(root) {
-  unregisterDelegatedContainer(root, root);
+  unregisterDelegatedContainer(root);
 } /** Event-delegation plumbing (Portal/custom-root wiring). Integration plumbing. @internal */
 export function registerDelegatedContainer(
   container: MountableElement,
@@ -576,7 +577,7 @@ export function registerDelegatedContainer(
 
 export function registerDelegatedContainer(container, owner = container) {
   if (!container || !owner) return;
-  let state = delegatedContainers.get(container);
+  let state = delegatedOwners(container);
   if (!state) delegatedContainers.set(container, (state = new DelegatedOwners()));
   state.set(owner, (state.get(owner) || 0) + 1);
   delegatedEvents?.forEach(name => attachDelegatedEvent(name, container, state));
@@ -587,18 +588,16 @@ export function unregisterDelegatedContainer(
 ): void;
 
 export function unregisterDelegatedContainer(container, owner = container) {
-  const state = delegatedContainers.get(container);
+  const state = delegatedOwners(container);
   if (!state) return;
   const count = state.get(owner);
   if (count > 1) state.set(owner, count - 1);
   else state.delete(owner);
   if (state.size) return;
-  if (delegatedEvents) {
-    state.handlers?.forEach((handler, name) => {
-      container.removeEventListener(name, resetDelegatedEvent, true);
-      container.removeEventListener(name, handler);
-    });
-  }
+  state.handlers?.forEach((handler, name) => {
+    container.removeEventListener(name, resetDelegatedEvent, true);
+    container.removeEventListener(name, handler);
+  });
   delegatedContainers.delete(container);
 }
 
@@ -610,13 +609,13 @@ function resetDelegatedEvent(e) {
 
 function attachDelegatedEvent(name, container, state) {
   const handlers = (state.handlers ||= new Map());
-  if (handlers.has(name)) return;
+  if (delegatedOwners(container) !== state || handlers.has(name)) return;
   const handler = "_SOLID_OBSERVE_"
     ? e => dispatchAsInteraction(e, () => eventHandler(e, container, state))
     : e => eventHandler(e, container, state);
   handlers.set(name, handler);
   container.addEventListener(name, resetDelegatedEvent, true);
-  container.addEventListener(name, handler);
+  if (delegatedOwners(container) === state) container.addEventListener(name, handler);
 }
 
 // === Interaction provenance (observe tier) ===
@@ -698,7 +697,7 @@ export function getDelegatedRoot(node: MountableElement): MountableElement | und
 
 export function getDelegatedRoot(node) {
   while (node) {
-    if (delegatedContainers.get(node)?.has(node)) return node;
+    if (delegatedOwners(node)?.has(node)) return node;
     node = parentOf(node);
   }
 }
