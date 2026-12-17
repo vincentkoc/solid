@@ -1030,7 +1030,7 @@ export class GlobalQueue implements IQueue {
   _running: boolean = false;
   declare static _update: (el: Computed<unknown>) => void;
   declare static _dispose: (el: Computed<unknown>, self: boolean, zombie?: boolean) => void;
-  declare static _runEffect: (el: Computed<unknown>) => void;
+  declare static _runEffect: (el: Computed<unknown>, type: number) => void;
   /** A slot node's truth is in flight (its family's derive — store/store.ts). */
   declare static _slotFlight: ((n: Signal<any>) => boolean) | undefined;
   /** A store guess written by a derive re-asking in another hold's lane:
@@ -1666,8 +1666,8 @@ export function laneDirty(node: Signal<any> | Computed<any>, l: Transaction): vo
 }
 
 export function effectRunner(
-  node: Computed<unknown> & { _boundRunEffect?: () => void }
-): () => void {
+  node: Computed<unknown> & { _boundRunEffect?: QueueCallback }
+): QueueCallback {
   return (node._boundRunEffect ??= GlobalQueue._runEffect.bind(null, node));
 }
 

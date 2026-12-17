@@ -286,7 +286,7 @@ function runEffect(node: Effect<any>, type: number): void {
   if (__OBSERVE__ && attrHooks !== null) attrHooks.effectRunEnd(node);
 }
 
-GlobalQueue._runEffect = runEffect as (el: Computed<unknown>) => void;
+GlobalQueue._runEffect = runEffect as typeof GlobalQueue._runEffect;
 
 export interface TrackedEffect extends Computed<void> {
   _modified: boolean;
