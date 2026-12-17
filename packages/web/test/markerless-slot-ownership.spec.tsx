@@ -88,6 +88,34 @@ describe("slot ownership in a markerless hole", () => {
     dispose();
   });
 
+  test.each([null, undefined])(
+    "a scalar keeps a node reclaimed from an array until its own clear (marker=%s)",
+    scalarMarker => {
+      const node = document.createElement("span");
+      const parent = document.createElement("div");
+      const marker = parent.appendChild(document.createComment("end"));
+      const [array, setArray] = createSignal<Node[]>([node]);
+      const [scalar, setScalar] = createSignal<Node | null>(null);
+      const dispose = render(() => {
+        insert(parent, array, marker);
+        insert(parent, scalar, scalarMarker);
+        return parent;
+      }, document.createElement("div"));
+      try {
+        setScalar(node);
+        flush();
+        setArray([]);
+        flush();
+        expect(node.parentNode).toBe(parent);
+        setScalar(null);
+        flush();
+        expect(node.parentNode).toBe(null);
+      } finally {
+        dispose();
+      }
+    }
+  );
+
   test("a slot that reconciles does not remove nodes a markerless sibling slot claimed", () => {
     const [n1, n2, n3] = ["1", "2", "3"].map(t =>
       Object.assign(document.createElement("i"), { textContent: t })

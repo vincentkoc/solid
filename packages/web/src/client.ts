@@ -187,6 +187,7 @@ export const waitAsset = (promise: Promise<unknown>): void => {
 };
 
 import reconcileArrays from "./reconcile.js";
+import { claimSlot } from "./internal/slot.js";
 import { DOMWithState } from "./constants.js";
 import {
   HEAD_ELIGIBLE_TAGS,
@@ -3371,7 +3372,7 @@ function insertExpression(parent, value, current, marker) {
     } else {
       parent.appendChild(value);
     }
-    if (marker || value[$$SLOT]) value[$$SLOT] = marker || parent;
+    claimSlot(value, marker, parent);
   } else if (Array.isArray(value)) {
     const currentArray = Array.isArray(current);
     // Commit-time text materialization (normalize left primitives raw): a
@@ -3578,7 +3579,7 @@ function cleanChildren(parent, current, marker, replacement) {
       } else inserted = true;
     }
   } else if (replacement) parent.insertBefore(replacement, marker);
-  if (replacement && (marker || replacement[$$SLOT])) replacement[$$SLOT] = marker || parent;
+  if (replacement) claimSlot(replacement, marker, parent);
 }
 
 function gatherHydratable(element, root) {

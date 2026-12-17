@@ -1,6 +1,7 @@
 // @ts-nocheck
 // Slightly modified version of: https://github.com/WebReflection/udomdiff/blob/master/index.js
 import { $$SLOT, $$INDEX } from "./constants.js";
+import { claimSlot } from "./internal/slot.js";
 
 const connectedDocument = (node: Node): Document | false =>
   Reflect.get(Node.prototype, "isConnected", node) &&
@@ -43,7 +44,7 @@ export default function reconcileArrays(parentNode: any, a: any[], b: any[], mar
     const doc = movableParent();
     if (doc && connectedDocument(n) === doc) parentNode.moveBefore(n, ref);
     else parentNode.insertBefore(n, ref);
-    if (marker || n[$$SLOT]) n[$$SLOT] = slot;
+    claimSlot(n, marker, parentNode);
   };
   // First mount: skip the diff's setup, which cost spa-navigation mounts ~8%.
   if (!aEnd) {
@@ -160,7 +161,7 @@ export default function reconcileArrays(parentNode: any, a: any[], b: any[], mar
             const newNode = b[bStart++];
             aStart++;
             movableParent() ? insert(newNode, anchor) : parentNode.replaceChild(newNode, anchor);
-            if (marker || newNode[$$SLOT]) newNode[$$SLOT] = slot;
+            claimSlot(newNode, marker, parentNode);
           }
         } else aStart++;
       } else {
