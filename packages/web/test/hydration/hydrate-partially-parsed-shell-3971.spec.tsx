@@ -11,9 +11,9 @@
  * Server markup (renderToString of the same component):
  *   <main _hk=0><p>one</p><!--$--><button _hk=1 disabled>edit</button><!--/--></main>
  */
-import { afterEach, describe, expect, test } from "vitest";
-import { createSignal, enableHydration, flush } from "solid-js";
-import { hydrate } from "@solidjs/web";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { createSignal, enableHydration, flush, onHydrationEnd } from "solid-js";
+import { hydrate, render } from "@solidjs/web";
 
 enableHydration();
 
@@ -131,6 +131,86 @@ describe("hydrate() started mid-parse (#3971)", () => {
     flush();
     expect(serverButton.disabled).toBe(false);
     dispose();
+  });
+
+  test("disposing parked roots detaches only their own starts", async () => {
+    setup({ s: {} });
+    const hy = (globalThis as any)._$HY;
+    const mounts: number[] = [];
+    const roots = [0, 1, 2].map(i =>
+      hydrate(
+        () => {
+          mounts.push(i);
+          return null;
+        },
+        container.appendChild(document.createElement("div")),
+        { renderId: "a" }
+      )
+    );
+    const [first, middle, last] = hy.sp;
+    const remove = vi.spyOn(document, "removeEventListener");
+    try {
+      hy.s.a = 1;
+      hy.sw("a");
+      roots[1]();
+      roots[1]();
+      expect(hy.sp).toEqual([first, last]);
+      expect(remove).toHaveBeenCalledWith("DOMContentLoaded", middle[1]);
+      await tick();
+      expect(mounts).toEqual([0, 2]);
+    } finally {
+      for (const dispose of roots) dispose();
+      remove.mockRestore();
+    }
+    expect(hy.sp).toHaveLength(0);
+  });
+
+  test("cancellation during listener removal prevents a parked root from mounting", async () => {
+    setup({ s: {} });
+    const hy = (globalThis as any)._$HY;
+    const mount = vi.fn(() => null);
+    const dispose = hydrate(mount, container);
+    const remove = document.removeEventListener.bind(document);
+    const listener = vi
+      .spyOn(document, "removeEventListener")
+      .mockImplementation((type, fn, options) => {
+        remove(type, fn, options);
+        if (type === "DOMContentLoaded") dispose();
+      });
+    try {
+      hy.s[""] = 1;
+      hy.sw("");
+      await tick();
+      expect(mount).not.toHaveBeenCalled();
+    } finally {
+      listener.mockRestore();
+      dispose();
+    }
+  });
+
+  test("cancelling in a hydration-end callback preserves its replacement root", async () => {
+    setup({ s: {} });
+    container.replaceChildren();
+    const button = document.createElement("button");
+    let stopReplacement: (() => void) | undefined;
+    const dispose = hydrate(() => {
+      onHydrationEnd(() => {
+        dispose();
+        stopReplacement = render(() => button, container);
+      });
+      return null;
+    }, container);
+
+    try {
+      const hy = (globalThis as any)._$HY;
+      hy.s[""] = 1;
+      hy.sw("");
+      await tick();
+      expect(container.firstChild).toBe(button);
+    } finally {
+      stopReplacement?.();
+      dispose();
+    }
   });
 
   test("dispose before the marker cancels the parked start", async () => {

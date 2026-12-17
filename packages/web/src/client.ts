@@ -2539,6 +2539,10 @@ function loadModuleAssets(mapping) {
   }
   return pending.length ? Promise.all(pending).then(() => {}) : undefined;
 }
+function wakeShell(key) {
+  this.forEach(([id, start]) => (!key || id === key) && queueMicrotask(start));
+}
+
 /**
  * Resumes a server-rendered tree on the client, attaching event listeners
  * and reactive bindings without reconstructing the DOM. Returns a `dispose`
@@ -2579,19 +2583,26 @@ export function hydrate(code, element, options = {}) {
   // marker ("") also releases ids re-entered inside it (<Hydration id>). `s`
   // is set by the server bootstrap only: a hand-built `_$HY` never parks.
   if (hy.s && !hy.s[id] && !hy.s[""] && !hy.done && document.readyState === "loading") {
-    let started, disposer;
-    // Re-entering hydrate() passes the gate: the marker has set its key, or
-    // the parser is done.
-    const start = () => started || ((started = true), (disposer = hydrate(code, element, options)));
-    // The marker calls `_$HY.sw(renderId)`; starts ride a microtask so they
-    // run once the marker script has finished, before parsing resumes. A
-    // root render's ("") marker covers every id re-entered inside it.
-    (hy.sp || (hy.sp = [])).push([id, start]);
-    hy.sw = key => hy.sp.forEach(([k, f]) => (!key || k === key) && queueMicrotask(f));
-    document.addEventListener("DOMContentLoaded", start, { once: true });
+    let disposer;
+    const waiting = (hy.sp ||= []);
+    const ready = "DOMContentLoaded";
+    const entry = [id, start];
+
+    function start() {
+      const index = waiting.indexOf(entry);
+      if (index < 0) return;
+      waiting.splice(index, 1);
+      document.removeEventListener(ready, start);
+      if (code) disposer = hydrate(code, element, options);
+    }
+
+    waiting.push(entry);
+    hy.sw = wakeShell.bind(waiting);
+    document.addEventListener(ready, start);
     return () => {
-      started = true;
-      disposer && disposer();
+      code = undefined;
+      start();
+      disposer?.();
     };
   }
   const mount = () => render(code, element, [...element.childNodes], options);
