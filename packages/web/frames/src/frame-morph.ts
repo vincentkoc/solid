@@ -91,11 +91,16 @@ function compatible(a, b) {
   return a.nodeType === TEXT_NODE || a.nodeType === COMMENT_NODE;
 }
 
+function elementPrototype() {
+  return (
+    document.defaultView?.Element.prototype ??
+    Object.getPrototypeOf(document.createElementNS(null, "e"))
+  );
+}
+
 function isFormElement(node) {
   if (Reflect.get(Object.getPrototypeOf(document), "nodeType", node) !== ELEMENT_NODE) return false;
-  const elementProto =
-    document.defaultView?.Element.prototype ??
-    Object.getPrototypeOf(document.createElementNS(null, "e"));
+  const elementProto = elementPrototype();
   return (
     Reflect.get(elementProto, "localName", node) === "form" &&
     Reflect.get(elementProto, "namespaceURI", node) === "http://www.w3.org/1999/xhtml"
@@ -136,6 +141,34 @@ function namedFormPrototype(node, name) {
     if (control === named || sameControlList(control, named)) return proto;
   }
   return null;
+}
+
+function unchangedNamedForm(a, b) {
+  if (!namedFormPrototype(a, "nodeType") && !namedFormPrototype(b, "nodeType")) return false;
+  if (
+    Object.getOwnPropertyDescriptor(a, "nextSibling") ||
+    Object.getOwnPropertyDescriptor(b, "nextSibling")
+  )
+    return false;
+  const proto = elementPrototype();
+  const equal = Object.getPrototypeOf(proto).isEqualNode;
+  if (!equal.call(a, b)) return false;
+  const left = document.createTreeWalker(a, 1 /* SHOW_ELEMENT */);
+  const right = document.createTreeWalker(b, 1);
+  do {
+    const el = left.currentNode,
+      other = right.currentNode;
+    if (Reflect.get(proto, "localName", el) === "template") return false;
+    const names = proto.getAttributeNames.call(el);
+    const otherNames = proto.getAttributeNames.call(other);
+    const attrs = Reflect.get(proto, "attributes", el);
+    const otherAttrs = Reflect.get(proto, "attributes", other);
+    for (let i = 0; i < names.length; i++) {
+      if (names[i] !== otherNames[i] || !equal.call(attrs[i], otherAttrs[i])) return false;
+    }
+    right.nextNode();
+  } while (left.nextNode());
+  return true;
 }
 
 function firstChildOf(node) {
@@ -374,6 +407,11 @@ export function reconcileChildren(
     }
     if (compatible(old, newChild)) {
       morphNode(old, newChild, claim, ranges, grafts);
+      oldChild = old.nextSibling;
+      newChild = nextNew;
+      continue;
+    }
+    if (!ranges?.size && unchangedNamedForm(old, newChild)) {
       oldChild = old.nextSibling;
       newChild = nextNew;
       continue;

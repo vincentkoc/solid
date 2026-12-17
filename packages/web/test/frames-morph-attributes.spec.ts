@@ -114,6 +114,205 @@ test.each(["getAttribute", "hasAttribute", "isEqualNode", "setAttribute"])(
   }
 );
 
+test.each([1, 2])(
+  "a changed sibling preserves an unchanged form with %i nodeType controls",
+  count => {
+    const root = document.createElement("main");
+    const frame = createFrame(root);
+    const controls = '<input name="nodeType" value="initial">'.repeat(count);
+    const apply = (version: number) =>
+      frame.apply({
+        version,
+        r: {
+          "": {
+            kind: "html",
+            value: `<i>${version}</i><form _key="entry">${controls}</form><b>${version}</b>`
+          }
+        }
+      });
+    try {
+      apply(1);
+      const form = root.querySelector("form")!;
+      const fields = Array.from(form.querySelectorAll("input"));
+      Object.defineProperty(form, "nodeType", { value: form.elements.namedItem("nodeType") });
+      fields.forEach((field, i) => {
+        field.value = "edit" + i;
+      });
+      apply(2);
+      expect(root.querySelector("i")?.textContent).toBe("2");
+      expect(root.querySelector("b")?.textContent).toBe("2");
+      expect(root.querySelector("form")).toBe(form);
+      fields.forEach((field, i) => {
+        expect(form.children[i]).toBe(field);
+        expect(field.value).toBe("edit" + i);
+      });
+    } finally {
+      frame.dispose();
+    }
+  }
+);
+
+test("a frame updates template contents in a form with a nodeType control", () => {
+  const root = document.createElement("main");
+  const frame = createFrame(root);
+  const apply = (version: number) =>
+    frame.apply({
+      version,
+      r: {
+        "": {
+          kind: "html",
+          value: `<form><input name="nodeType"><template><b>${version}</b></template></form><i>${version}</i>`
+        }
+      }
+    });
+  try {
+    apply(1);
+    const form = root.querySelector("form")!;
+    Object.defineProperty(form, "nodeType", { value: form.querySelector("input") });
+    apply(2);
+    expect(root.querySelector("template")?.content.textContent).toBe("2");
+    expect(root.querySelector("i")?.textContent).toBe("2");
+  } finally {
+    frame.dispose();
+  }
+});
+
+test("a frame restores a changed attribute prefix inside a form with a nodeType control", () => {
+  const root = document.createElement("main");
+  const frame = createFrame(root);
+  const apply = (version: number) =>
+    frame.apply({
+      version,
+      r: {
+        "": {
+          kind: "html",
+          value: `<form><input name="nodeType"><svg><use xlink:href="#a"></use></svg></form><i>${version}</i>`
+        }
+      }
+    });
+  try {
+    apply(1);
+    const form = root.querySelector("form")!;
+    Object.defineProperty(form, "nodeType", { value: form.querySelector("input") });
+    const use = form.querySelector("use")!;
+    const ns = "http://www.w3.org/1999/xlink";
+    use.removeAttributeNS(ns, "href");
+    use.setAttributeNS(ns, "other:href", "#a");
+    apply(2);
+    const updated = root.querySelector("use")!;
+    expect(updated.getAttribute("xlink:href")).toBe("#a");
+    expect(updated.getAttribute("other:href")).toBeNull();
+    expect(root.querySelector("i")?.textContent).toBe("2");
+  } finally {
+    frame.dispose();
+  }
+});
+
+test("a frame applies a change to attribute order inside a form with a nodeType control", () => {
+  class DatasetOrder extends HTMLElement {
+    connectedCallback() {
+      (this.shadowRoot ?? this.attachShadow({ mode: "open" })).textContent = Object.keys(
+        this.dataset
+      ).join(",");
+    }
+  }
+  customElements.define("frame-form-dataset-order", DatasetOrder);
+  const root = document.createElement("main");
+  document.body.append(root);
+  const frame = createFrame(root);
+  const apply = (version: number, attrs: string) =>
+    frame.apply({
+      version,
+      r: {
+        "": {
+          kind: "html",
+          value: `<form><input name="nodeType"><frame-form-dataset-order ${attrs}></frame-form-dataset-order></form><i>${version}</i>`
+        }
+      }
+    });
+  try {
+    apply(1, 'data-a="1" data-b="2"');
+    const form = root.querySelector("form")!;
+    Object.defineProperty(form, "nodeType", { value: form.querySelector("input") });
+    const display = () => root.querySelector("frame-form-dataset-order")?.shadowRoot?.textContent;
+    expect(display()).toBe("a,b");
+    apply(2, 'data-b="2" data-a="1"');
+    expect(display()).toBe("b,a");
+    expect(root.querySelector("i")?.textContent).toBe("2");
+  } finally {
+    frame.dispose();
+    root.remove();
+  }
+});
+
+test("an unchanged form keeps its fields without invoking an attribute's namespace getter", () => {
+  const root = document.createElement("main");
+  const frame = createFrame(root);
+  const apply = (version: number) =>
+    frame.apply({
+      version,
+      r: {
+        "": {
+          kind: "html",
+          value: `<form><input name="nodeType"><span title="hello"></span></form><i>${version}</i>`
+        }
+      }
+    });
+  try {
+    apply(1);
+    const form = root.querySelector("form")!;
+    const field = form.querySelector("input")!;
+    Object.defineProperty(form, "nodeType", { value: field });
+    Object.defineProperty(form.querySelector("span")!.getAttributeNode("title")!, "namespaceURI", {
+      get() {
+        throw Error("unexpected attribute read");
+      }
+    });
+    field.value = "edited";
+    apply(2);
+    expect(root.querySelector("i")?.textContent).toBe("2");
+    expect(root.querySelector("form")).toBe(form);
+    expect(form.querySelector("input")).toBe(field);
+    expect(field.value).toBe("edited");
+  } finally {
+    frame.dispose();
+  }
+});
+
+test("retaining an unchanged form does not invoke its custom equality method", () => {
+  const root = document.createElement("main");
+  const frame = createFrame(root);
+  const apply = (version: number) =>
+    frame.apply({
+      version,
+      r: { "": { kind: "html", value: `<form><input name="nodeType"></form><i>${version}</i>` } }
+    });
+  const proto = HTMLFormElement.prototype;
+  const previous = Object.getOwnPropertyDescriptor(proto, "isEqualNode");
+  try {
+    apply(1);
+    const form = root.querySelector("form")!;
+    const field = form.querySelector("input")!;
+    Object.defineProperty(form, "nodeType", { value: field });
+    Object.defineProperty(proto, "isEqualNode", {
+      configurable: true,
+      value() {
+        throw Error("unexpected form equality call");
+      }
+    });
+    field.value = "edited";
+    apply(2);
+    expect(root.querySelector("i")?.textContent).toBe("2");
+    expect(root.querySelector("form")).toBe(form);
+    expect(form.querySelector("input")).toBe(field);
+    expect(field.value).toBe("edited");
+  } finally {
+    if (previous) Object.defineProperty(proto, "isEqualNode", previous);
+    else Reflect.deleteProperty(proto, "isEqualNode");
+    frame.dispose();
+  }
+});
+
 test.each([1, 2])("a frame updates children before %i named firstChild control(s)", count => {
   const container = document.createElement("div");
   const frame = createFrame(container);
