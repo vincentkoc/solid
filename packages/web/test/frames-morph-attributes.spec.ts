@@ -79,7 +79,7 @@ test.each(["getAttribute", "isEqualNode"])(
   }
 );
 
-test.each(["getAttribute", "hasAttribute", "isEqualNode"])(
+test.each(["getAttribute", "hasAttribute", "isEqualNode", "setAttribute"])(
   "a changed sibling retains a form with a control named %s",
   name => {
     const container = document.createElement("div");

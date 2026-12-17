@@ -93,12 +93,12 @@ function compatible(a, b) {
 
 function callElementMethod(el, name, arg) {
   if (el.nodeName !== "FORM") return el[name](arg);
+  return Reflect.apply(formMethod(el, name), el, [arg]);
+}
+
+function formMethod(el, name) {
   const method = el[name];
-  return Reflect.apply(
-    typeof method === "function" ? method : Reflect.get(Object.getPrototypeOf(el), name, el),
-    el,
-    [arg]
-  );
+  return typeof method === "function" ? method : Reflect.get(Object.getPrototypeOf(el), name, el);
 }
 
 function attributesOf(el) {
@@ -135,6 +135,8 @@ export function morphAttributes(oldEl, newEl, claim) {
       : callElementMethod(oldEl, "getAttribute", name);
     if (previous !== value) {
       if (namespaceURI) oldEl.setAttributeNS(namespaceURI, name, value);
+      else if (oldEl.nodeName === "FORM")
+        Reflect.apply(formMethod(oldEl, "setAttribute"), oldEl, [name, value]);
       else oldEl.setAttribute(name, value);
       changed = true;
       reclaim ||= claimedAttr(name);
