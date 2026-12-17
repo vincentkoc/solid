@@ -663,6 +663,62 @@ it("releases each stale input once when its hook disposes the recovered effect",
   expect(events).toEqual(["deliver 3", "error", "deliver 7", "a", "b", "disposed"]);
 });
 
+it("replaces a deeply nested memo subtree when its source changes", () => {
+  const [enabled, setEnabled] = createSignal(true);
+  const cleaned: string[] = [];
+  const depth = 131072;
+  const stop = createRoot(dispose => {
+    const active = createMemo(() => {
+      if (!enabled()) return false;
+      createRoot(() => onCleanup(() => cleaned.push("older sibling")));
+      let owner = getOwner()!;
+      for (let i = 0; i < depth; i++) owner = runWithOwner(owner, createOwner);
+      runWithOwner(owner, () => onCleanup(() => cleaned.push("leaf")));
+      return true;
+    });
+    createRenderEffect(active, () => {});
+    onCleanup(() => cleaned.push("outer root"));
+    return dispose;
+  });
+  flush();
+  expect(cleaned).toEqual([]);
+  setEnabled(false);
+  flush();
+  expect(cleaned).toEqual(["leaf", "older sibling"]);
+  stop();
+  expect(cleaned).toEqual(["leaf", "older sibling", "outer root"]);
+});
+
+it("replaces a memo subtree with an inherited read-only array index", () => {
+  const [enabled, setEnabled] = createSignal(true);
+  const events: (boolean | string)[] = [];
+  const stop = createRoot(dispose => {
+    const active = createMemo(() => {
+      if (!enabled()) return false;
+      let owner = getOwner()!;
+      for (let i = 0; i < 300; i++) owner = runWithOwner(owner, createOwner);
+      runWithOwner(owner, () => onCleanup(() => events.push("leaf")));
+      return true;
+    });
+    createRenderEffect(active, value => void events.push(value));
+    return dispose;
+  });
+  flush();
+  const length = Array.prototype.length;
+  const original = Object.getOwnPropertyDescriptor(Array.prototype, "257");
+  try {
+    Object.defineProperty(Array.prototype, "257", { value: 0, configurable: true });
+    setEnabled(false);
+    flush();
+  } finally {
+    if (original) Object.defineProperty(Array.prototype, "257", original);
+    else Reflect.deleteProperty(Array.prototype, "257");
+    Array.prototype.length = length;
+    stop();
+  }
+  expect(events).toEqual([true, "leaf", false]);
+});
+
 it("replaces a memo child created through a forwarding owner", () => {
   const [enabled, setEnabled] = createSignal(true);
   const events: (boolean | string)[] = [];

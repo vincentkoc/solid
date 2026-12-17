@@ -45,12 +45,18 @@ import type { Computed, Disposable, NodeExtension, Owner, Root } from "./types.j
 // key off it, and the heap defers a zombie's recompute past the seam (no
 // second heap — the deferral list in scheduler.ts).
 
-export function markDisposal(el: Owner): void {
-  let child = el._firstChild;
+export function markDisposal(root: Owner): void {
+  type Ancestors = [Owner, Ancestors] | null;
+  let ancestors: Ancestors = null;
+  let child = root._firstChild;
   while (child) {
-    (child as Computed<unknown>)._flags |= REACTIVE_ZOMBIE;
-    markDisposal(child);
-    child = child._nextSibling;
+    child._flags |= REACTIVE_ZOMBIE;
+    ancestors = [child, ancestors];
+    child = child._firstChild;
+    while (!child && ancestors) {
+      child = ancestors[0]._nextSibling;
+      ancestors = ancestors[1];
+    }
   }
 }
 
