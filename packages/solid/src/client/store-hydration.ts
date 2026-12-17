@@ -50,25 +50,25 @@ export function applyArraySnapshot(draft: any[], snapshot: any[]) {
 
 function createShadowDraft(realDraft: any, shallow?: boolean) {
   // A shallow store's leaves are raw by contract: copy the root only (#3498).
-  const shadow = shallow
+  let current = shallow
     ? Array.isArray(realDraft)
       ? realDraft.slice()
       : { ...realDraft }
     : JSON.parse(JSON.stringify(realDraft));
   let useShadow = true;
   return {
-    proxy: new Proxy(shadow, {
+    proxy: new Proxy(current, {
       get(_, prop) {
-        return useShadow ? shadow[prop] : realDraft[prop];
+        return current[prop];
       },
-      set(_, prop, value) {
+      set(shadow, prop, value) {
         if (useShadow) {
           shadow[prop] = value;
           return true;
         }
         return Reflect.set(realDraft, prop, value);
       },
-      deleteProperty(_, prop) {
+      deleteProperty(shadow, prop) {
         if (useShadow) {
           delete shadow[prop];
           return true;
@@ -76,16 +76,17 @@ function createShadowDraft(realDraft: any, shallow?: boolean) {
         return Reflect.deleteProperty(realDraft, prop);
       },
       has(_, prop) {
-        return prop in (useShadow ? shadow : realDraft);
+        return prop in current;
       },
       ownKeys() {
-        return Reflect.ownKeys(useShadow ? shadow : realDraft);
+        return Reflect.ownKeys(current);
       },
       getOwnPropertyDescriptor(_, prop) {
-        return Object.getOwnPropertyDescriptor(useShadow ? shadow : realDraft, prop);
+        return Object.getOwnPropertyDescriptor(current, prop);
       }
     }),
     activate() {
+      current = realDraft;
       useShadow = false;
     }
   };
