@@ -213,6 +213,47 @@ describe("hydrate() started mid-parse (#3971)", () => {
     }
   });
 
+  test("retains only waiting roots and wakes matching roots in registration order", async () => {
+    setup({ s: {} });
+    const mounts: string[] = [];
+    const hy = (globalThis as any)._$HY;
+    const park = (id: string, label: string) =>
+      hydrate(
+        () => {
+          mounts.push(label);
+          return null;
+        },
+        container.appendChild(document.createElement("div")),
+        { renderId: id }
+      );
+    const waiting = () => hy.sp.filter(Boolean).map(([id]: [string]) => id);
+
+    const a = park("a", "first");
+    const cancelled = park("a", "cancelled");
+    const b = park("b", "other");
+    const otherWaiter = hy.sp.at(-1);
+    const last = park("a", "last");
+    try {
+      hy.s.a = 1;
+      hy.sw("a");
+      cancelled();
+      expect(waiting()).toEqual(["a", "b", "a"]);
+      await tick();
+      expect(mounts).toEqual(["first", "last"]);
+      expect(waiting()).toEqual(["b"]);
+      expect(hy.sp.find(Boolean)).toBe(otherWaiter);
+
+      hy.s[""] = 1;
+      hy.sw("");
+      hy.sw("");
+      await tick();
+      expect(mounts).toEqual(["first", "last", "other"]);
+      expect(hy.sp).toHaveLength(0);
+    } finally {
+      for (const dispose of [a, cancelled, b, last]) dispose();
+    }
+  });
+
   test("dispose before the marker cancels the parked start", async () => {
     const main = setup({ s: {} });
     const dispose = hydrate(
