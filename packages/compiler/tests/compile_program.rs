@@ -88,6 +88,40 @@ fn compiles_a_frontend_program_for_every_back_end() {
     }
 }
 
+#[test]
+fn unspanned_frame_keys_keep_the_last_quoted_value() {
+    struct UnspanAttributes;
+    impl<'a> VisitMut<'a> for UnspanAttributes {
+        fn visit_jsx_attribute(&mut self, attr: &mut oxc_ast::ast::JSXAttribute<'a>) {
+            attr.span = SPAN;
+            walk_mut::walk_jsx_attribute(self, attr);
+        }
+    }
+
+    let source = r#"export const view = <i {...props} $key="old" _key="win" />;"#;
+    let allocator = Allocator::default();
+    let parsed = Parser::new(&allocator, source, SourceType::tsx()).parse();
+    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+    let mut program = parsed.program;
+    UnspanAttributes.visit_program(&mut program);
+    let output = compile_program(
+        &allocator,
+        program,
+        source,
+        &CompileOptions {
+            generate: Generate::Ssr,
+            ..CompileOptions::default()
+        },
+    )
+    .expect("compile synthesized frame attributes");
+    assert_eq!(output.code.matches("_key=").count(), 1, "{}", output.code);
+    assert!(
+        output.code.contains("win") && !output.code.contains("old"),
+        "{}",
+        output.code
+    );
+}
+
 #[cfg(feature = "tsrx")]
 #[test]
 fn source_maps_point_at_the_authored_text() {

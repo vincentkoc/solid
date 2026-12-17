@@ -1734,6 +1734,23 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
             .iter()
             .rposition(|attr| matches!(attr, JSXAttributeItem::SpreadAttribute(_)))
             .unwrap_or(0);
+        let frame_key = |attr: &oxc_ast::ast::JSXAttribute<'_>| {
+            matches!(&attr.name, oxc_ast::ast::JSXAttributeName::Identifier(id)
+                if matches!(id.name.as_str(), "$key" | "_key"))
+        };
+        let mut quoted_frame_tail = None;
+        for (i, item) in attributes.iter().enumerate().skip(last_spread + 1) {
+            if let JSXAttributeItem::Attribute(attr) = item
+                && frame_key(attr)
+            {
+                if !matches!(attr.value, Some(JSXAttributeValue::StringLiteral(_))) {
+                    quoted_frame_tail = None;
+                    break;
+                }
+                let (_, winner) = quoted_frame_tail.get_or_insert((i, attr.as_ref()));
+                *winner = attr.as_ref();
+            }
+        }
         let mut skip_keys = std::vec::Vec::new();
         let mut tail: std::vec::Vec<TailPart<'a>> = std::vec::Vec::new();
         let mut prop_objects = std::vec::Vec::new();
@@ -1763,7 +1780,16 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                     prop_objects.push(argument);
                 }
                 JSXAttributeItem::Attribute(attr) => {
-                    let mut attr = attr;
+                    let mut attr = attr.as_ref();
+                    if i > last_spread
+                        && let Some((first, winner)) = quoted_frame_tail
+                        && frame_key(attr)
+                    {
+                        if i != first {
+                            continue;
+                        }
+                        attr = winner;
+                    }
                     if i > last_spread
                         && matches!(tag_name, "input" | "option" | "audio" | "video")
                         && let oxc_ast::ast::JSXAttributeName::Identifier(id) = &attr.name

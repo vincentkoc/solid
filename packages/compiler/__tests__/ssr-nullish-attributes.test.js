@@ -175,6 +175,32 @@ for (const compiler of ["babel", "oxc"]) {
         );
         return keys.renderToString(() => keys[name](props));
       };
+      test.runIf(compiler === "oxc").each([
+        ["$key", "$key"],
+        ["$key", "_key"],
+        ["_key", "$key"],
+        ["_key", "_key"]
+      ])("serializes the last quoted %s and %s in a spread tail", async (first, last) => {
+        const read = vi.fn(() => "unused");
+        const html = await renderSource(
+          `export const Keys = p => <i {...p.fields} ${first}="old" title="middle" ${last}="win" />;`,
+          "Keys",
+          {
+            fields: {
+              get _key() {
+                return read();
+              }
+            }
+          }
+        );
+        const node = require("jsdom").JSDOM.fragment(html).firstChild;
+        expect(html.match(/ _key=/g)).toHaveLength(1);
+        expect(node.getAttribute("_key")).toBe("win");
+        expect(node.hasAttribute("$key")).toBe(false);
+        expect(node.getAttributeNames().filter(key => key !== "_hk")).toEqual(["_key", "title"]);
+        expect(read).not.toHaveBeenCalled();
+      });
+
       test("reads only the winning repeated form default after a spread", async () => {
         const old = vi.fn(() => {
           throw new Error("shadowed defaultValue");
