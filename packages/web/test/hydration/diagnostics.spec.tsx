@@ -492,9 +492,9 @@ describe("Phase 2: Walk validation", () => {
     warn.mockRestore();
   });
 
-  test("getFirstChild warns on missing child", () => {
+  test.each(["item", 0])("getFirstChild warns on missing child for %j", value => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const [text] = createSignal("item");
+    const [text] = createSignal(value);
 
     container.innerHTML = '<ul _hk="0"></ul>';
 
