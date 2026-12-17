@@ -175,6 +175,21 @@ for (const compiler of ["babel", "oxc"]) {
         );
         return keys.renderToString(() => keys[name](props));
       };
+      test.each([0, 1, 2])(
+        "normalizes repeated state and frame keys with a spread at %i",
+        async index => {
+          const attrs = ['defaultValue="old" $key="old"', 'defaultValue="win" $key="win"'];
+          attrs.splice(index, 0, "{...{}}");
+          const code = `export const Keys = () => <input ${attrs.join(" ")} />;`;
+          const html = await renderSource(code, "Keys", {});
+          const input = require("jsdom").JSDOM.fragment(html).firstChild;
+          expect(input.value).toBe("win");
+          expect(input.getAttribute("_key")).toBe("win");
+          expect(input.hasAttribute("defaultValue")).toBe(false);
+          expect(input.hasAttribute("$key")).toBe(false);
+        }
+      );
+
       test.runIf(compiler === "oxc").each([
         ["$key", "$key"],
         ["$key", "_key"],
@@ -199,6 +214,60 @@ for (const compiler of ["babel", "oxc"]) {
         expect(node.hasAttribute("$key")).toBe(false);
         expect(node.getAttributeNames().filter(key => key !== "_hk")).toEqual(["_key", "title"]);
         expect(read).not.toHaveBeenCalled();
+      });
+
+      test("a quoted key in the tail suppresses a known spread frame attribute", async () => {
+        const read = vi.fn(() => "unused");
+        const code =
+          'export const Keys = p => <i {...{get _key() {return p.read();}}} $key="old" title="middle" $key="win" />;';
+        const html = await renderSource(code, "Keys", { read });
+        const node = require("jsdom").JSDOM.fragment(html).firstChild;
+        expect(node.getAttribute("_key")).toBe("win");
+        expect(html.match(/ _key=/g)).toHaveLength(1);
+        expect(node.hasAttribute("$key")).toBe(false);
+        expect(read).not.toHaveBeenCalled();
+      });
+
+      test.runIf(compiler === "babel")("keeps a shadowed raw spread key unread", async () => {
+        const read = vi.fn(() => {
+          throw Error("shadowed spread getter");
+        });
+        const code = 'export const Keys = p => <i {...p.fields} $key="old" $key="win" />;';
+        await renderSource(code, "Keys", {
+          fields: {
+            get $key() {
+              return read();
+            }
+          }
+        });
+        expect(read).not.toHaveBeenCalled();
+      });
+
+      test("skips a discarded getter when the last key is nullish", async () => {
+        const fail = vi.fn(() => {
+          throw Error("discarded frame key");
+        });
+        const code =
+          "export const Keys = p => <i $key={undefined} $key={p.fail()} {...{}} $key={undefined} />;";
+        const html = await renderSource(code, "Keys", { fail });
+        expect(require("jsdom").JSDOM.fragment(html).firstChild.hasAttribute("_key")).toBe(false);
+        expect(fail).not.toHaveBeenCalled();
+      });
+
+      test("keeps enumerable array spread properties between quoted frame keys", async () => {
+        const html = await renderSource(
+          'export const Keys = p => <i $key="old" {...p.fields} _key="win" />;',
+          "Keys",
+          { fields: Object.assign([], { title: "kept" }) }
+        );
+        const node = require("jsdom").JSDOM.fragment(html).firstChild;
+        expect([node.getAttribute("title"), node.getAttribute("_key")]).toEqual(["kept", "win"]);
+      });
+
+      test("reports removed attributes inside a superseded frame-key getter", async () => {
+        const code =
+          'export const Keys = p => <i $key={p.read(<b classList={{on:true}} />)} {...p.fields} $key="last" />;';
+        await expect(renderSource(code, "Keys")).rejects.toThrow(/classList.*on <b> was removed/);
       });
 
       test("reads only the winning repeated form default after a spread", async () => {
