@@ -416,7 +416,14 @@ export function createRenderer({
     const prevProps = {};
     const apply = newProps => {
       for (const prop in prevProps) {
-        if (prop in newProps) continue;
+        if (
+          prop in newProps &&
+          (!Object.hasOwn(prevProps, prop) ||
+            Object.hasOwn(newProps, prop) ||
+            Object.getPrototypeOf(newProps) !== Object.prototype ||
+            Object.prototype.propertyIsEnumerable.call(Object.prototype, prop))
+        )
+          continue;
         if (prop !== "ref") setProperty(node, prop, undefined, prevProps[prop]);
         delete prevProps[prop];
       }

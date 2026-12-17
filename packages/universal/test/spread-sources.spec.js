@@ -1,4 +1,5 @@
 import * as r from "./custom.js";
+import { createRenderer } from "../src/index.js";
 import { createRoot, createSignal, flush, merge, omit } from "solid-js";
 
 // The renderer's spread() follows @solidjs/web's contract (#3388, #3419): at
@@ -16,6 +17,41 @@ function mount(fn) {
   flush();
   return dispose;
 }
+
+describe("universal spread: removed host properties", () => {
+  it.each(["single", "layered", "merged"])(
+    "clears removed own property names from a %s source",
+    mode => {
+      const calls = [];
+      const renderer = createRenderer({
+        setProperty(_, name, value, previous) {
+          calls.push([name, value, previous]);
+        }
+      });
+      const [source, setSource] = createSignal({ constructor: "row", toString: "label" });
+      const props =
+        mode === "single" ? source : mode === "layered" ? [{}, source] : merge({}, source);
+      const stop = mount(() => renderer.spread({}, props, true));
+      try {
+        expect(calls.map(([name, value]) => [name, value])).toEqual([
+          ["constructor", "row"],
+          ["toString", "label"]
+        ]);
+        calls.length = 0;
+        setSource({});
+        flush();
+        setSource({});
+        flush();
+        expect(calls).toEqual([
+          ["constructor", undefined, "row"],
+          ["toString", undefined, "label"]
+        ]);
+      } finally {
+        stop();
+      }
+    }
+  );
+});
 
 describe("universal spread: ref folds into the props effect", () => {
   it("applies the ref once, then only when its identity changes", () => {
