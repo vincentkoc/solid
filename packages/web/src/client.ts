@@ -53,6 +53,8 @@ import type {
 import type { TraceContext } from "./trace.js";
 
 const isFunction = (value: unknown): boolean => typeof value === "function";
+const isTextValue = (value: unknown): value is string | number =>
+  typeof value === "string" || typeof value === "number";
 
 type MountableElement = Element | Document | ShadowRoot | DocumentFragment | Node;
 
@@ -3290,7 +3292,7 @@ function insertExpression(parent, value, current, marker) {
           // Dev: a claimed element the parser moved out of `parent`.
           if ("_SOLID_DEV_" && n.nodeType === 1 && parent.nodeType === 1)
             checkParserMoved(parent, n);
-        } else if (arr && (typeof n === "string" || typeof n === "number")) {
+        } else if (arr && isTextValue(n)) {
           // A raw primitive in an ARRAY during a claim pass is a text hole
           // whose claim failed (normalize adopts live text nodes while
           // hydrating). Materializing it would mutate DOM mid-claim, and
@@ -3336,11 +3338,8 @@ function insertExpression(parent, value, current, marker) {
     )
       return value;
   }
-  const t = typeof value;
-
-  if (t === "string" || t === "number") {
-    const tc = typeof current;
-    if (tc === "string" || tc === "number") {
+  if (isTextValue(value)) {
+    if (isTextValue(current)) {
       parent.firstChild.data = value;
     } else {
       if (ownsAllChildren(parent, current)) parent.textContent = value;
@@ -3382,9 +3381,8 @@ function insertExpression(parent, value, current, marker) {
     // "dynamic text beside an element" update becomes one data write instead
     // of a node allocation plus a swap.
     for (let i = 0, len = value.length; i < len; i++) {
-      const item = value[i],
-        t = typeof item;
-      if (t === "string" || t === "number") {
+      const item = value[i];
+      if (isTextValue(item)) {
         const prev = currentArray ? current[i] : undefined;
         if (prev && prev.nodeType === 3) {
           // `_$d` is the last value written here: reading `.data` cost half of a text update.
@@ -3486,10 +3484,8 @@ function normalize(value, current, multi, doNotUnwrap) {
   if (hydrationRt !== null && sharedConfig.hydrating && Array.isArray(value)) {
     for (let i = 0, len = value.length; i < len; i++) {
       const item = value[i],
-        prev = current && current[i],
-        t = typeof item;
-      if ((t === "string" || t === "number") && prev && prev.nodeType === 3 && isHydrating(prev))
-        value[i] = prev;
+        prev = current && current[i];
+      if (isTextValue(item) && prev && prev.nodeType === 3 && isHydrating(prev)) value[i] = prev;
     }
   }
   return value;
