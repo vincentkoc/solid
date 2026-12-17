@@ -104,6 +104,45 @@ describe("createEffect error phases (#2839)", () => {
     expect(errorSpy).not.toHaveBeenCalled();
   });
 
+  it("lets the error handler clean up the previous delivery once", () => {
+    const [value, setValue] = createSignal(0);
+    const events: string[] = [];
+    const stop = createRoot(dispose => {
+      createEffect(
+        () => {
+          const current = value();
+          if (current === 1) throw new Error("compute failed");
+          return current;
+        },
+        {
+          effect: current => () => {
+            events.push(`cleanup ${current}`);
+          },
+          error: (_, cleanup) => {
+            events.push("error");
+            cleanup();
+            cleanup();
+            events.push("handled");
+          }
+        }
+      );
+      return dispose;
+    });
+
+    try {
+      flush();
+      setValue(1);
+      flush();
+      expect(events).toEqual(["error", "cleanup 0", "handled"]);
+      setValue(2);
+      flush();
+      expect(events).toEqual(["error", "cleanup 0", "handled"]);
+    } finally {
+      stop();
+    }
+    expect(events).toEqual(["error", "cleanup 0", "handled", "cleanup 2"]);
+  });
+
   it("handler receives the thrown error's identity, not the internal wrapper (#2840)", () => {
     class MyError extends Error {}
     const boom = new MyError("boom-identity");
