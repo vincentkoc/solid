@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import { expect, it } from "vitest";
 import {
   createErrorBoundary,
@@ -9,32 +10,23 @@ import {
   flush
 } from "../../src/index.js";
 
-const settle = async (ms: number) => {
-  const end = Date.now() + ms;
-  while (Date.now() < end) {
-    await new Promise(r => setTimeout(r, 5));
-    flush();
-  }
-};
-
 it("projection: a synchronous throw on a version-bumped rerun reaches Errored (#3956)", async () => {
-  const fetcher = (k: string) =>
-    new Promise<{ items: string[] }>((res, rej) =>
-      setTimeout(() => (k === "bad" ? rej(new Error("refused")) : res({ items: [`row-${k}`] })), 20)
-    );
+  type Result = { items: string[] };
+  const good = Promise.withResolvers<Result>();
+  const bad = Promise.withResolvers<Result>();
   const [key, setKey] = createSignal("good");
   const [version, setVersion] = createSignal(0, { ownedWrite: true });
   type E = {
     status: "pending" | "ok" | "error";
-    p: Promise<{ items: string[] }>;
-    v?: { items: string[] };
+    p: Promise<Result>;
+    v?: Result;
     e?: unknown;
   };
   const cache = new Map<string, E>();
   const entry = (k: string) => {
     let e = cache.get(k);
     if (!e) {
-      const ne: E = { status: "pending", p: fetcher(k) };
+      const ne: E = { status: "pending", p: k === "bad" ? bad.promise : good.promise };
       ne.p.then(
         v => {
           ne.status = "ok";
@@ -81,10 +73,15 @@ it("projection: a synchronous throw on a version-bumped rerun reaches Errored (#
     );
   });
   flush();
-  await settle(60);
+  expect(screen).toBe("PENDING");
+  good.resolve({ items: ["row-good"] });
+  await setImmediate();
+  flush();
   expect(screen).toBe("row-good");
   setKey("bad");
   flush();
-  await settle(200);
+  bad.reject(new Error("refused"));
+  await setImmediate();
+  flush();
   expect(screen).toBe("ERRORED");
 });
