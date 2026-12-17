@@ -70,6 +70,42 @@ describe("root dispose", () => {
     expect(writes).toBe(0);
   });
 
+  it("a halt during a nested flush drops the saved outer cleanup failure", () => {
+    const halt = new Error("halt");
+    const [go, setGo] = createSignal(false);
+    const stopEffect = createRoot(dispose => {
+      createEffect(go, value => {
+        if (value) throw halt;
+      });
+      return dispose;
+    });
+    flush();
+    const events: unknown[] = [];
+    const outer = createRoot(dispose => {
+      onCleanup(() => {
+        try {
+          flush();
+        } catch (error) {
+          events.push(error);
+        }
+      });
+      onCleanup(() => {
+        throw new Error("outer cleanup");
+      });
+      return dispose;
+    });
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    setGo(true);
+    try {
+      expect(outer).not.toThrow();
+      expect(events).toEqual([halt]);
+    } finally {
+      log.mockRestore();
+      resetErrorHalt();
+      stopEffect();
+    }
+  });
+
   it("runs every cleanup in the tree and rethrows the first error after", () => {
     const log: string[] = [];
     let inner!: Owner;
