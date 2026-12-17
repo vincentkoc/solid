@@ -662,3 +662,28 @@ it("releases each stale input once when its hook disposes the recovered effect",
   stop();
   expect(events).toEqual(["deliver 3", "error", "deliver 7", "a", "b", "disposed"]);
 });
+
+it("replaces a memo child created through a forwarding owner", () => {
+  const [enabled, setEnabled] = createSignal(true);
+  const events: (boolean | string)[] = [];
+  const stop = createRoot(dispose => {
+    const active = createMemo(() => {
+      if (enabled()) {
+        const owner = new Proxy(getOwner()!, {});
+        runWithOwner(owner, () => createRoot(() => onCleanup(() => events.push("cleanup"))));
+        return true;
+      }
+      return false;
+    });
+    createRenderEffect(active, value => void events.push(value));
+    return dispose;
+  });
+  try {
+    flush();
+    setEnabled(false);
+    flush();
+    expect(events).toEqual([true, "cleanup", false]);
+  } finally {
+    stop();
+  }
+});
