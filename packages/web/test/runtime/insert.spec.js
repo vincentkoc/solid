@@ -3,6 +3,39 @@ import reconcileArrays from "../../src/reconcile.js";
 import { createRoot, createSignal, flush, onCleanup } from "solid-js";
 
 describe("r.insert", () => {
+  it("keeps a reversed run in its region when another slot claims the front", () => {
+    const parent = document.body.appendChild(document.createElement("section"));
+    const [a, b, c, d] = ["a", "b", "i", "u"].map(tag => document.createElement(tag));
+    const end = parent.appendChild(document.createComment("end"));
+    const sibling = parent.appendChild(document.createElement("small"));
+    let armed = false;
+    customElements.define(
+      "solid-reverse-slot-row",
+      class extends HTMLElement {
+        connectedCallback() {
+          if (armed) {
+            armed = false;
+            r.insert(parent, [a], sibling, []);
+          }
+        }
+        connectedMoveCallback() {
+          this.connectedCallback();
+        }
+      }
+    );
+    const moved = document.createElement("solid-reverse-slot-row");
+    const old = [a, b, c, d, moved];
+    try {
+      r.insert(parent, old, end);
+      armed = true;
+      r.insert(parent, old.slice().reverse(), end, old);
+      expect([...parent.childNodes]).toEqual([moved, d, c, b, end, a, sibling]);
+    } finally {
+      armed = false;
+      parent.remove();
+    }
+  });
+
   it("keeps a rotation before the next region when a disconnect removes its anchor", () => {
     const parent = document.createElement("div");
     document.body.appendChild(parent);

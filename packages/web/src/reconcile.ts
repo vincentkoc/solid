@@ -114,18 +114,17 @@ export default function reconcileArrays(parentNode: any, a: any[], b: any[], mar
         // Not once the map branch has placed nodes.
         (!stamped && anchor === b[bStart + 1] && a[aStart + 1] === b[bStart + 2]))
     ) {
-      // Tightest inner loop in the file; one `insertBefore` per iter plus an
-      // end-condition probe. One loop for both kinds of hole: `insert` tags, and
-      // a markerless hole must retag here too.
       do {
         insert(a[--aEnd], anchor);
         bStart++;
-      } while (
-        aStart < aEnd - 1 &&
-        bStart < bEnd &&
-        anchor === b[bEnd - 1] &&
-        b[bStart] === a[aEnd - 1]
-      );
+        if (bStart + 1 >= bEnd || anchor !== b[bEnd - 1]) break;
+        const owner = anchor[$$SLOT];
+        if (owner && owner !== slot) {
+          aStart++;
+          bEnd--;
+          break;
+        }
+      } while (aStart < aEnd - 1 && b[bStart] === a[aEnd - 1]);
       // Only the front node moved to the back: one move. A reversed run is left to the map.
     } else if (
       bStart < bEnd &&
