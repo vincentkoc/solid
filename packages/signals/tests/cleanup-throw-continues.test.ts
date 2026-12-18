@@ -271,7 +271,8 @@ describe("inside a flush", () => {
     setShow(false);
     expect(() => flush()).toThrow("boom");
 
-    // The automatic (microtask) flush still runs.
+    // Let work posted before the throw drain before requesting a fresh flush.
+    await Promise.resolve();
     setCount(1);
     await Promise.resolve();
     expect(seen).toEqual([0, 1]);
