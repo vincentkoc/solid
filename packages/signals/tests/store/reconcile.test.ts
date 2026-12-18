@@ -1265,15 +1265,18 @@ test.each([0, 1])("restores array notifications when reading replacement row %i 
 test.each([false, true])(
   "a nested truncation drops rows already reconciled (shallow=%s)",
   shallow => {
-    for (const row of [7, undefined]) {
+    for (const slot of [[7], [undefined], []]) {
       for (const fail of [false, true]) {
         const [rows, set] = createStore<(number | undefined)[]>([0, 1], { shallow });
-        const incoming = [0, 1, row, 8];
+        const incoming = [0, 1, slot[0], 8];
+        if (slot.length === 0) delete incoming[2];
         const error = new Error("stop");
+        let before: unknown[] = [];
         let during: unknown[] = [];
         Object.defineProperty(incoming, 3, {
           get() {
             set(draft => {
+              before = [2 in draft, Object.hasOwn(draft, 2), draft[2]];
               draft.length = 1;
               during = [draft.length, 2 in draft, Object.hasOwn(draft, 2), draft[2]];
             });
@@ -1282,13 +1285,15 @@ test.each([false, true])(
           }
         });
 
-        let caught: unknown;
+        const returned = Symbol("returned");
+        let caught: unknown = returned;
         try {
           set(reconcile(incoming, null));
         } catch (cause) {
           caught = cause;
         }
-        expect(caught).toBe(fail ? error : undefined);
+        expect(caught).toBe(fail ? error : returned);
+        expect(before).toEqual([slot.length === 1, slot.length === 1, slot[0]]);
         expect(during).toEqual([1, false, false, undefined]);
         flush();
         expect(rows.length).toBe(fail ? 1 : 4);
