@@ -1052,8 +1052,8 @@ export function className(node, value, prev) {
     applied = {};
     node.removeAttribute("class");
   } else applied = node._$classes || classListToObject(prev || {});
-  value = classListToObject(value);
-  const classKeys = Object.keys(value);
+  const classKeys = new Set<string>();
+  value = classListToObject(value, classKeys);
   const prevKeys = Object.keys(applied);
   let i, len;
   for (i = 0, len = prevKeys.length; i < len; i++) {
@@ -1061,11 +1061,8 @@ export function className(node, value, prev) {
     if (!key || hasOwn.call(value, key)) continue;
     node.classList.remove(key);
   }
-  for (i = 0, len = classKeys.length; i < len; i++) {
-    const key = classKeys[i],
-      classValue = !!value[key];
-    if (!key || applied[key] === classValue || !classValue) continue;
-    node.classList.add(key);
+  for (const key of classKeys) {
+    if (applied[key] !== true) node.classList.add(key);
   }
   node._$classes = value;
 } /** Compiler-emitted primitive; not for hand-written code. @internal */
@@ -3056,25 +3053,26 @@ export function installServerComponentHydration() {
   };
 }
 
-function classListToObject(classList) {
+function classListToObject(classList, ordered?: Set<string>) {
   if (Array.isArray(classList)) {
     const result = Object.create(null);
     flattenClassList(classList, result);
     classList = result;
   }
-  if (classList && typeof classList === "object") {
-    const result = Object.create(null),
-      keys = Object.keys(classList);
-    for (let i = 0, len = keys.length; i < len; i++) {
-      const key = keys[i];
-      if (!classList[key] || key === "undefined") continue;
-      const classNames = key.split(/[\t\n\f\r ]+/);
-      for (let j = 0, nameLen = classNames.length; j < nameLen; j++)
-        classNames[j] && (result[classNames[j]] = true);
+  const result = Object.create(null),
+    keys = Object.keys(classList);
+  for (let i = 0, len = keys.length; i < len; i++) {
+    const key = keys[i];
+    if (!classList[key] || key === "undefined") continue;
+    const classNames = key.split(/[\t\n\f\r ]+/);
+    for (let j = 0, nameLen = classNames.length; j < nameLen; j++) {
+      const name = classNames[j];
+      if (!name) continue;
+      result[name] = true;
+      ordered?.add(name);
     }
-    return result;
   }
-  return classList;
+  return result;
 }
 
 function flattenClassList(list, result) {

@@ -46,6 +46,23 @@ describe("class", () => {
     expect(reads).toBe(2);
   });
 
+  test.each([false, true])(
+    "keeps numeric tokens at their class key's position (array=%s)",
+    array => {
+      const element = document.createElement("div");
+      const classes = { "7": true, base: true, "2\t3": true, "end 2": true };
+      className(element, array ? ["first", classes] : classes);
+      const expected = ["7", ...(array ? ["first"] : []), "base", "2", "3", "end"];
+      expect([...element.classList]).toEqual(expected);
+
+      element.classList.add("external");
+      className(element, {});
+      expect([...element.classList]).toEqual(["external"]);
+      className(element, array ? ["first", classes] : classes);
+      expect([...element.classList]).toEqual(["external", ...expected]);
+    }
+  );
+
   test("updates an object value after an in-place mutation", () => {
     const classes = { before: true, after: false };
     const [value, setValue] = createSignal(classes, { equals: false });
