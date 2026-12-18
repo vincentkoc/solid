@@ -271,7 +271,12 @@ describe("hydrate() started mid-parse (#3971)", () => {
     try {
       expect(dispose).toThrow(failure);
       expect(container.firstChild).toBe(main);
+      const [name, listener, capture] = remove.mock.calls[0];
       dispose();
+      const retry = remove.mock.calls[1];
+      expect(retry[0]).toBe(name);
+      expect(retry[1]).toBe(listener);
+      expect(retry[2]).toBe(capture);
       expect(container.firstChild).toBeNull();
       const button = document.createElement("button");
       const stop = render(() => button, container);
