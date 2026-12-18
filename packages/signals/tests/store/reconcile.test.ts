@@ -1221,3 +1221,43 @@ test.each([false, true])(
       }
   }
 );
+
+test.each([0, 1])("restores array notifications when reading replacement row %i throws", index => {
+  const [rows, set] = createStore([0, 0]);
+  const error = new Error("replacement failed");
+  const next = [2, 3];
+  Object.defineProperty(next, index, {
+    get() {
+      throw error;
+    }
+  });
+  const deliveries: PropertyKey[][] = [];
+  const dispose = createRoot(dispose => {
+    createRenderEffect(
+      () => Reflect.ownKeys(rows),
+      keys => {
+        deliveries.push(keys);
+      }
+    );
+    return dispose;
+  });
+  try {
+    flush();
+    let reason: unknown;
+    try {
+      set(reconcile(next, null));
+    } catch (failure) {
+      reason = failure;
+    }
+    expect(reason).toBe(error);
+    flush();
+    expect(deliveries).toHaveLength(1 + index);
+    set(draft => {
+      draft.push(4);
+    });
+    flush();
+    expect(deliveries.at(-1)).toEqual(["0", "1", "2", "length"]);
+  } finally {
+    dispose();
+  }
+});

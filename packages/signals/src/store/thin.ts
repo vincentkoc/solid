@@ -2024,68 +2024,75 @@ function reconcileTarget(
     let oldKeys: any[] | null = null;
     let oldVals: any[] | null = null;
     let i = 0;
-    for (; i < next.length; i++) {
-      const nv = nextArraySlot(next, i);
-      // An unwritten list's slot is its raw's (an index is no prototype's).
-      let cur = i >= len ? ABSENT : oldVals !== null ? oldVals[i] : undefined;
-      if (i < len && oldVals === null)
-        cur = !t.w && t.c === null && (cur = t.v[i]) !== undefined ? cur : curOf(t, i);
-      let pv = i < len ? cur : undefined;
-      // The same raw at the same slot, its row unmoved by a write: the
-      // write would be a no-op and there is nothing below to diff.
-      if (cur === nv && Object.is(cur, nv) && (!isObject(nv) || !map.get(nv)?.w)) continue;
-      // The source last merged into the row at this slot, re-sent and
-      // nothing written since: no pairing or diff (`merge`'s identity skip,
-      // and the slot keeps its row, so the write is a no-op).
-      if (isObject(nv) && kept(t, next, map, pv, nv)) continue;
-      const nk = keyFn !== null && isWrappable(nv) ? keyFn(nv) : undefined;
-      if (
-        nk !== undefined &&
-        (oldKeys !== null && i < len ? oldKeys[i] : keyOf(map, keyFn!, pv)) !== nk
-      ) {
-        if (byKey === null) {
-          // Every slot before `i` kept its own row (paired by key at its
-          // slot), so only the rows from `i` on can answer a later key.
-          byKey = new Map();
-          oldKeys = [];
-          oldVals = [];
-          for (let j = i; j < len; j++) {
-            const p = (oldVals[j] = j === i ? cur : curOf(t, j));
-            const k = keyOf(map, keyFn!, p);
-            oldKeys[j] = k;
-            if (k !== undefined && !byKey.has(k)) byKey.set(k, p);
-          }
-          // The truth answering a guessed row (a push the user made) takes
-          // that row's identity: the row keeps its proxy and readers (D-34,
-          // store/optimistic.ts `pairRows`).
-          if (t.l) made = L!.made(t, byKey, g => keyOf(map, keyFn!, g));
-          // A returned answer pairs a row the list no longer holds with the
-          // guessed target of its key, as a draft's write does (#4907, the
-          // set trap's keyed pairing): the row keeps its guess.
-          if (guessed !== null && t._fam?.opt && famGuessing(t._fam))
-            for (const c of t._fam.live as unknown as Set<Target>)
-              if (c !== t && hasGuess(c)) {
-                const k = keyOf(map, keyFn!, c.v);
-                if (k !== undefined && !byKey.has(k)) byKey.set(k, c.v);
+    const savedHold = holdIn;
+    try {
+      try {
+        for (; i < next.length; i++) {
+          const nv = nextArraySlot(next, i);
+          // An unwritten list's slot is its raw's (an index is no prototype's).
+          let cur = i >= len ? ABSENT : oldVals !== null ? oldVals[i] : undefined;
+          if (i < len && oldVals === null)
+            cur = !t.w && t.c === null && (cur = t.v[i]) !== undefined ? cur : curOf(t, i);
+          let pv = i < len ? cur : undefined;
+          // The same raw at the same slot, its row unmoved by a write: the
+          // write would be a no-op and there is nothing below to diff.
+          if (cur === nv && Object.is(cur, nv) && (!isObject(nv) || !map.get(nv)?.w)) continue;
+          // The source last merged into the row at this slot, re-sent and
+          // nothing written since: no pairing or diff (`merge`'s identity skip,
+          // and the slot keeps its row, so the write is a no-op).
+          if (isObject(nv) && kept(t, next, map, pv, nv)) continue;
+          const nk = keyFn !== null && isWrappable(nv) ? keyFn(nv) : undefined;
+          if (
+            nk !== undefined &&
+            (oldKeys !== null && i < len ? oldKeys[i] : keyOf(map, keyFn!, pv)) !== nk
+          ) {
+            if (byKey === null) {
+              // Every slot before `i` kept its own row (paired by key at its
+              // slot), so only the rows from `i` on can answer a later key.
+              byKey = new Map();
+              oldKeys = [];
+              oldVals = [];
+              for (let j = i; j < len; j++) {
+                const p = (oldVals[j] = j === i ? cur : curOf(t, j));
+                const k = keyOf(map, keyFn!, p);
+                oldKeys[j] = k;
+                if (k !== undefined && !byKey.has(k)) byKey.set(k, p);
               }
+              // The truth answering a guessed row (a push the user made) takes
+              // that row's identity: the row keeps its proxy and readers (D-34,
+              // store/optimistic.ts `pairRows`).
+              if (t.l) made = L!.made(t, byKey, g => keyOf(map, keyFn!, g));
+              // A returned answer pairs a row the list no longer holds with the
+              // guessed target of its key, as a draft's write does (#4907, the
+              // set trap's keyed pairing): the row keeps its guess.
+              if (guessed !== null && t._fam?.opt && famGuessing(t._fam))
+                for (const c of t._fam.live as unknown as Set<Target>)
+                  if (c !== t && hasGuess(c)) {
+                    const k = keyOf(map, keyFn!, c.v);
+                    if (k !== undefined && !byKey.has(k)) byKey.set(k, c.v);
+                  }
+            }
+            pv = byKey.get(nk);
+          }
+          // The truth of a row the guess made is the guess's hold's until it
+          // commits: the screen keeps the row as guessed (D-34).
+          const hi = holdIn;
+          if (made?.has(pv)) holdIn = L!.hold(t);
+          const m = merge(t, next, map, keyFn, pv, nv, nk !== undefined);
+          holdIn = hi;
+          if (t._fam !== null) write(t, i, m);
+          else if (!Object.is(cur, m)) write(t, i, m, cur);
         }
-        pv = byKey.get(nk);
+      } finally {
+        ((sentFor = sf), (sentSet = ss), (holdIn = savedHold));
       }
-      // The truth of a row the guess made is the guess's hold's until it
-      // commits: the screen keeps the row as guessed (D-34).
-      const hi = holdIn;
-      if (made?.has(pv)) holdIn = L!.hold(t);
-      const m = merge(t, next, map, keyFn, pv, nv, nk !== undefined);
-      holdIn = hi;
-      if (t._fam !== null) write(t, i, m);
-      else if (!Object.is(cur, m)) write(t, i, m, cur);
-    }
-    ((sentFor = sf), (sentSet = ss));
-    trimArray(t, next.length, i);
-    if (bumpFor === t) {
-      const hit = bumped;
-      ((bumpFor = bf), (bumped = bd));
-      if (hit && t.k !== null) put(t, t.k, (x: number) => x + 1);
+      trimArray(t, next.length, i);
+    } finally {
+      if (bumpFor === t) {
+        const hit = bumped;
+        ((bumpFor = bf), (bumped = bd));
+        if (hit && t.k !== null) put(t, t.k, (x: number) => x + 1);
+      }
     }
     write(t, "length", next.length);
     return;
