@@ -58,6 +58,49 @@ describe("createReaction", () => {
     expect(events).toEqual(["child", "arm", "parent", "returned"]);
   });
 
+  test("a flush in a last-reader hook consumes the preceding arm's failure", () => {
+    const first = new Error("cleanup");
+    const second = new Error("cleanup");
+    const inner: unknown[] = [];
+    const outer: unknown[] = [];
+    const [a] = createSignal(0, {
+      unobserved() {
+        throw first;
+      }
+    });
+    const [b] = createSignal(0, {
+      unobserved() {
+        try {
+          flush();
+        } catch (error) {
+          inner.push(error);
+        }
+        throw second;
+      }
+    });
+    const [trackA, trackB, stop] = createRoot(
+      stop => [createReaction(() => {}), createReaction(() => {}), stop] as const
+    );
+    try {
+      trackA(a);
+      trackB(b);
+      trackA(() => {});
+      trackB(() => {});
+      try {
+        flush();
+      } catch (error) {
+        outer.push(error);
+      }
+      expect(flush).not.toThrow();
+    } finally {
+      stop();
+    }
+    expect(inner).toHaveLength(1);
+    expect(inner[0]).toBe(first);
+    expect(outer).toHaveLength(1);
+    expect(outer[0]).toBe(second);
+  });
+
   test("fires and disposes cleanly when the rerun tracks zero dependencies", () => {
     let fired = 0;
     let readDep = true;
