@@ -12,7 +12,13 @@
  * components never carries the window.
  */
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { createOwner, createRoot, runWithOwner } from "@solidjs/signals";
+import {
+  createOwner,
+  createRoot,
+  markSnapshotScope,
+  releaseSnapshotScope,
+  runWithOwner
+} from "@solidjs/signals";
 import {
   enableHydration,
   enableServerComponentHydration,
@@ -98,6 +104,52 @@ describe("sharedConfig.hydrateWindow", () => {
     expect(sharedConfig.registry).toBe(liveRegistry);
     expect(sharedConfig.gather).toBe(liveGather);
   });
+
+  test.each(["install", "gather"])(
+    "a failed %s restores the pair and preserves an existing snapshot scope",
+    stage => {
+      enableHydration();
+      enableServerComponentHydration();
+      const outer = new Map<string, object>();
+      const captured = new Map<string, object>();
+      const gather = vi.fn();
+      sharedConfig.registry = outer;
+      sharedConfig.gather = gather;
+      const failure = new Error("cannot enter");
+      const render = vi.fn();
+      const owner = createOwner();
+      markSnapshotScope(owner);
+      try {
+        let caught: unknown;
+        let observed: unknown;
+        try {
+          runWithOwner(owner, () =>
+            sharedConfig.hydrateWindow!("id", render, {
+              registry: captured,
+              get gather() {
+                observed = sharedConfig.registry;
+                if (stage === "install") throw failure;
+                return () => {
+                  throw failure;
+                };
+              }
+            })
+          );
+        } catch (error) {
+          caught = error;
+        }
+        expect(caught).toBe(failure);
+        expect(observed).toBe(captured);
+        expect(render).not.toHaveBeenCalled();
+        expect(sharedConfig.registry).toBe(outer);
+        expect(sharedConfig.gather).toBe(gather);
+        expect(sharedConfig.hydrating).toBe(false);
+        expect(owner._snapshotScope).toBe(true);
+      } finally {
+        releaseSnapshotScope(owner);
+      }
+    }
+  );
 
   test("restores on a throw, and nests: an inner window leaves the outer one's state", () => {
     enableHydration();

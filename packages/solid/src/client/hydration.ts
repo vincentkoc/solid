@@ -2374,16 +2374,18 @@ function hydrateWindow<T>(
   const prevClaim = _claimOwner;
   const own = !_snapshotRootOwner && o;
   const capture = own && _hydrationDone;
-  if (scope) {
-    sharedConfig.registry = scope.registry;
-    sharedConfig.gather = scope.gather;
-  }
+  let opened: Owner | undefined;
   try {
+    if (scope) {
+      sharedConfig.registry = scope.registry;
+      sharedConfig.gather = scope.gather;
+    }
     if (id) sharedConfig.gather?.(id);
     _hydratingValue = true;
     _claimOwner = o;
     _claimRound = clock;
     if (own) {
+      opened = own;
       if (capture) setSnapshotCapture(true);
       markSnapshotScope(own);
       openLiveScope(own);
@@ -2397,12 +2399,12 @@ function hydrateWindow<T>(
       sharedConfig.registry = prevRegistry;
       sharedConfig.gather = prevGather;
     }
-    if (own) {
+    if (opened) {
       _snapshotRootOwner = null;
-      releaseSnapshotScope(own);
+      releaseSnapshotScope(opened);
       // this claim's hydration is over: its live nodes take over now,
       // without waiting for the rest of the page (D8)
-      releaseLiveScope(own);
+      releaseLiveScope(opened);
       if (capture) clearSnapshots();
     }
   }
