@@ -159,6 +159,36 @@ describe("ChunkReader cleanup", () => {
     expect(state.cancelled).toBe(true);
   });
 
+  it("rejects with the interpreter error while body cancellation is pending", async () => {
+    const failure = new Error("interpret");
+    const reasons: unknown[] = [];
+    let rejectCleanup: ((reason: Error) => void) | undefined;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(concat([createChunk("first"), createChunk("second")]));
+      },
+      cancel(reason) {
+        reasons.push(reason);
+        return new Promise<void>((_, reject) => (rejectCleanup = reject));
+      }
+    });
+    const seen: string[] = [];
+    let cancelledAtThrow: unknown[] | undefined;
+    const drained = new ChunkReader(stream).drain((frame: string) => {
+      seen.push(frame);
+      queueMicrotask(() => (cancelledAtThrow = reasons.slice()));
+      throw failure;
+    });
+    try {
+      await expect(Promise.race([drained, tick()])).rejects.toBe(failure);
+      expect(cancelledAtThrow).toHaveLength(1);
+      expect(cancelledAtThrow?.[0]).toBe(failure);
+      expect(seen).toEqual(["first"]);
+    } finally {
+      rejectCleanup?.(new Error("cancel"));
+    }
+  });
+
   it("cancels the body when deserializeStream's first frame is malformed", async () => {
     const { stream, state } = source([encoder.encode(";0x5zzzzzzz;hello")], { hold: true });
     await expect(deserializeStream(new Response(stream))).rejects.toThrow(
