@@ -282,6 +282,10 @@ export const EFFECT_TRACKED = 3;
 export const NOT_PENDING = {};
 export const NO_SNAPSHOT = {};
 
+export function isObject<T>(value: T): value is T & object {
+  return value !== null && typeof value === "object";
+}
+
 export function isFunction(value: unknown) {
   return typeof value === "function";
 }

@@ -14,6 +14,7 @@ import {
 } from "./async.js";
 import {
   isFunction,
+  isObject,
   $REFRESH,
   CONFIG_ASYNC,
   CONFIG_AUTO_DISPOSE,
@@ -575,7 +576,7 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       // A projection self-registers its flight; its undefined return is not an answer.
       const prevInFlight = el._x?._inFlight;
       const fnResult = el._fn(value);
-      const isAsyncResult = typeof fnResult === "object" && fnResult !== null;
+      const isAsyncResult = isObject(fnResult);
       const selfRegistered = el._x?._inFlight !== prevInFlight;
       // Dev: a body that returned after a read threw into it caught the throw,
       // unless it returned the flight the throw became (D-42).
@@ -954,7 +955,7 @@ export function computed<T>(
 ): Computed<T> {
   const transparent = options?.transparent ?? false;
   // `in`: an explicit `loadingValue: undefined` is a real commit #0.
-  const loading = options !== null && typeof options === "object" && "loadingValue" in options;
+  const loading = isObject(options) && "loadingValue" in options;
   // One literal per tier, chosen at build time. Observe adds `_name`/`_loc` as
   // literal slots: a later write forces a hidden-class transition on every
   // node. Keep the two in sync; the dist artifact test pins the key sets.
