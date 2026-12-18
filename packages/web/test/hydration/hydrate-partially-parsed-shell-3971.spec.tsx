@@ -13,7 +13,7 @@
  */
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { createSignal, enableHydration, flush, onHydrationEnd } from "solid-js";
-import { hydrate, render } from "@solidjs/web";
+import { delegateEvents, hydrate, render } from "@solidjs/web";
 
 enableHydration();
 
@@ -251,6 +251,39 @@ describe("hydrate() started mid-parse (#3971)", () => {
       expect(hy.sp).toHaveLength(0);
     } finally {
       for (const dispose of [a, cancelled, b, last]) dispose();
+    }
+  });
+
+  test("a resumed root retries listener teardown before relinquishing its container", async () => {
+    const main = setup({ s: {} });
+    finishParse(main);
+    delegateEvents(["click"]);
+    const dispose = hydrate(() => main, container);
+    const hy = (globalThis as any)._$HY;
+    hy.s[""] = 1;
+    hy.sw("");
+    await tick();
+
+    const failure = new Error("remove listener");
+    const remove = vi.spyOn(container, "removeEventListener").mockImplementationOnce(() => {
+      throw failure;
+    });
+    try {
+      expect(dispose).toThrow(failure);
+      expect(container.firstChild).toBe(main);
+      dispose();
+      expect(container.firstChild).toBeNull();
+      const button = document.createElement("button");
+      const stop = render(() => button, container);
+      try {
+        dispose();
+        expect(container.firstChild).toBe(button);
+      } finally {
+        stop();
+      }
+    } finally {
+      remove.mockRestore();
+      dispose();
     }
   });
 
