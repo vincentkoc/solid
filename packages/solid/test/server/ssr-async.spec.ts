@@ -5220,25 +5220,29 @@ describe("createDeepProxy unit tests", () => {
     { args: [1], deletes: [1, 1, 1], inserts: [] },
     { args: [1, undefined], deletes: [], inserts: [] },
     { args: [1, undefined, "x"], deletes: [], inserts: [1] },
-    { args: [undefined, undefined, "x"], deletes: [], inserts: [0] }
-  ])(
-    "splice distinguishes omitted and undefined arguments for $args",
-    async ({ args, deletes, inserts }) => {
-      const { createDeepProxy } = await import("../../src/server/signals.js");
-      const patches: import("../../src/server/signals.js").PatchOp[] = [];
-      const target = { items: ["a", "b", "c", "d"] };
-      const reference = target.items.slice();
-      const items = createDeepProxy(target, patches).items;
-      const removed = Reflect.apply(items.splice, items, args);
+    { args: [undefined, undefined, "x"], deletes: [], inserts: [0] },
+    { args: [-1.7, 1, "x"], deletes: [3], inserts: [3] },
+    { args: [1.7, 1.7, "x"], deletes: [1], inserts: [1] },
+    { args: [-0.5, 1], deletes: [0], inserts: [] },
+    { args: [-0, 1, "x"], deletes: [-0], inserts: [0] },
+    { args: [NaN, 1, "x", "y"], deletes: [0], inserts: [0, 1] },
+    { args: [-Infinity, Infinity], deletes: [0, 0, 0, 0], inserts: [] },
+    { args: [Infinity, NaN, "x"], deletes: [], inserts: [4] }
+  ])("splice emits the native array edit for $args", async ({ args, deletes, inserts }) => {
+    const { createDeepProxy } = await import("../../src/server/signals.js");
+    const patches: import("../../src/server/signals.js").PatchOp[] = [];
+    const target = { items: ["a", "b", "c", "d"] };
+    const reference = target.items.slice();
+    const items = createDeepProxy(target, patches).items;
+    const removed = Reflect.apply(items.splice, items, args);
 
-      expect(removed).toEqual(Reflect.apply(Array.prototype.splice, reference, args));
-      expect(target.items).toEqual(reference);
-      expect(patches).toEqual([
-        ...deletes.map(index => [["items", index]]),
-        ...inserts.map((index, i) => [["items", index], args[i + 2], 1])
-      ]);
-    }
-  );
+    expect(removed).toEqual(Reflect.apply(Array.prototype.splice, reference, args));
+    expect(target.items).toEqual(reference);
+    expect(patches).toEqual([
+      ...deletes.map(index => [["items", index]]),
+      ...inserts.map((index, i) => [["items", index], args[i + 2], 1])
+    ]);
+  });
 
   test("a refused array length deletion leaves only the following edit in the batch", async () => {
     const { createDeepProxy } = await import("../../src/server/signals.js");
