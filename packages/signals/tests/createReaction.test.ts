@@ -138,6 +138,43 @@ describe("createReaction", () => {
     }
   });
 
+  test("a write during failed rearming reaches a remaining subscription", () => {
+    const error = new Error("descriptor");
+    const [b, setB] = createSignal(0);
+    let fail = false;
+    const [store] = createStore(
+      new Proxy(
+        { x: 0 },
+        {
+          getOwnPropertyDescriptor(target, key) {
+            if (fail && key === "x") {
+              setB(1);
+              throw error;
+            }
+            return Reflect.getOwnPropertyDescriptor(target, key);
+          }
+        }
+      )
+    );
+    const fired = vi.fn();
+    const [track, stop] = createRoot(stop => [createReaction(fired), stop] as const);
+    try {
+      track(() => {
+        void store.x;
+        b();
+      });
+      fail = true;
+      expect(() => track(() => {})).toThrow(error);
+      fail = false;
+      expect(fired).not.toHaveBeenCalled();
+      flush();
+      expect(fired).toHaveBeenCalledTimes(1);
+    } finally {
+      fail = false;
+      stop();
+    }
+  });
+
   test("fires and disposes cleanly when the rerun tracks zero dependencies", () => {
     let fired = 0;
     let readDep = true;
