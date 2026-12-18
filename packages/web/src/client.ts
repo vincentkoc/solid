@@ -1058,13 +1058,13 @@ export function className(node, value, prev) {
   let i, len;
   for (i = 0, len = prevKeys.length; i < len; i++) {
     const key = prevKeys[i];
-    if (!key || key === "undefined" || hasOwn.call(value, key)) continue;
+    if (!key || hasOwn.call(value, key)) continue;
     node.classList.remove(key);
   }
   for (i = 0, len = classKeys.length; i < len; i++) {
     const key = classKeys[i],
       classValue = !!value[key];
-    if (!key || key === "undefined" || applied[key] === classValue || !classValue) continue;
+    if (!key || applied[key] === classValue || !classValue) continue;
     node.classList.add(key);
   }
   node._$classes = value;
@@ -3067,7 +3067,7 @@ function classListToObject(classList) {
       keys = Object.keys(classList);
     for (let i = 0, len = keys.length; i < len; i++) {
       const key = keys[i];
-      if (!classList[key]) continue;
+      if (!classList[key] || key === "undefined") continue;
       const classNames = key.split(/[\t\n\f\r ]+/);
       for (let j = 0, nameLen = classNames.length; j < nameLen; j++)
         classNames[j] && (result[classNames[j]] = true);

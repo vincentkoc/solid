@@ -30,6 +30,22 @@ describe("class", () => {
     dispose();
   });
 
+  test("retains undefined inside a compound class key", () => {
+    const element = document.createElement("div");
+    let reads = 0;
+    const standalone = {
+      get undefined() {
+        reads++;
+        return true;
+      }
+    };
+    className(element, [standalone, "ready undefined"]);
+    expect([...element.classList]).toEqual(["ready", "undefined"]);
+    className(element, standalone);
+    expect([...element.classList]).toEqual([]);
+    expect(reads).toBe(2);
+  });
+
   test("updates an object value after an in-place mutation", () => {
     const classes = { before: true, after: false };
     const [value, setValue] = createSignal(classes, { equals: false });

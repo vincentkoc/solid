@@ -43,6 +43,23 @@ describe("class hydration", () => {
     }
   );
 
+  test("releases a claimed undefined token from a compound class key", () => {
+    container.innerHTML = '<div _hk="0" class="ready undefined"></div>';
+    const original = container.firstElementChild!;
+    const [active, setActive] = createSignal(true);
+    const value = () => ({ undefined: true, "ready undefined": active() });
+    dispose = hydrate(() => <div class={value()} />, container);
+    expect(container.firstElementChild).toBe(original);
+    original.classList.add("external");
+
+    setActive(false);
+    flush();
+    expect([...original.classList]).toEqual(["external"]);
+    setActive(true);
+    flush();
+    expect([...original.classList]).toEqual(["external", "ready", "undefined"]);
+  });
+
   test("updates an object value after an in-place mutation", () => {
     const classes = { before: true, after: false };
     const [value, setValue] = createSignal(classes, { equals: false });
