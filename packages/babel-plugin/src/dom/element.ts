@@ -867,10 +867,22 @@ function transformAttributes(
         .get("value")
         .get("expression")
         .get("properties") as BabelPath[];
+    const singleProperty = classListProperties.length === 1;
     classListProperties.slice().forEach(propPath => {
       const p = propPath.node;
       if (!t.isObjectProperty(p)) return;
       const { confident, value: computed } = propPath.get("value").evaluate();
+      if (
+        singleProperty &&
+        !confident &&
+        t.isStringLiteral(p.key) &&
+        /[\t\n\f\r]/.test(p.key.value) &&
+        !attributes.some(a => a !== classListAttribute && isNamedAttribute(a, "class"))
+      ) {
+        if (hasStaticMarker(p.value, path))
+          t.addComment(classListValue.expression, "leading", config.staticMarker);
+        return;
+      }
       if (leading) p.value.leadingComments = leading;
       if (!confident) {
         const newAttr = t.jsxAttribute(

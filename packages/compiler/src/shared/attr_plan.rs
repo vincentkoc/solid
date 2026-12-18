@@ -892,6 +892,15 @@ impl<'a> AttrPlanner<'a, '_> {
                     }
                 }
                 None => {
+                    if key.contains(['\t', '\n', '\x0c', '\r'])
+                        && !property.method
+                        && property.kind == oxc_ast::ast::PropertyKind::Init
+                        && object.properties.len() == 1
+                        && plans.iter().filter(|plan| plan.key == "class").count() == 1
+                    {
+                        plans[index].marker_static = marker;
+                        return;
+                    }
                     split_plans.push(AttrPlan {
                         span: property.span,
                         source_offset,

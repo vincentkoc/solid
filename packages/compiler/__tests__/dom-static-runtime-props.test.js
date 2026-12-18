@@ -327,6 +327,70 @@ describe.each(["babel", "oxc"])("%s", compiler => {
       }
     });
 
+    test.each(["left\tright", "left\nright", "left\fright", "2\r3"])(
+      "updates the tokens in a standalone dynamic class key %j",
+      async key => {
+        const source = `
+          import { render } from "@solidjs/web";
+          import { createSignal, flush } from "solid-js";
+          export function mount(root, read) {
+            const [on, set] = createSignal(true);
+            const stop = render(() => <i class={{${JSON.stringify(key)}: read(on())}} />, root);
+            return { stop, update(value) { set(value); flush(); } };
+          }
+        `;
+        const { mount } = await loadModule(compile(compiler, hydratable, source));
+        const root = document.createElement("div");
+        const read = vi.fn(value => value);
+        const { stop, update } = mount(root, read);
+        try {
+          const node = root.firstChild;
+          const tokens = key.split(/[\t\n\f\r]/);
+          expect([...node.classList]).toEqual(tokens);
+          node.classList.add("external");
+          update(false);
+          expect([...node.classList]).toEqual(["external"]);
+          update(true);
+          expect(root.firstChild).toBe(node);
+          expect([...node.classList]).toEqual(["external", ...tokens]);
+          expect(read.mock.calls).toEqual([[true], [false], [true]]);
+        } finally {
+          stop();
+        }
+      }
+    );
+
+    test.each(["@static", "@once"])(
+      "keeps the %s marker on a standalone class group",
+      async marker => {
+        const source = `
+        import { render } from "@solidjs/web";
+        import { createSignal, flush } from "solid-js";
+        export function mount(root, read) {
+          const [on, set] = createSignal(true);
+          const stop = render(() => <i class={{"left\\tright": /* ${marker} */ read(on())}} />, root);
+          return { stop, disable() { set(false); flush(); } };
+        }
+      `;
+        const { mount } = await loadModule(
+          compile(compiler, hydratable, source, { staticMarker: marker })
+        );
+        const read = vi.fn(value => value);
+        const root = document.createElement("div");
+        const { stop, disable } = mount(root, read);
+        try {
+          const node = root.firstChild;
+          expect([...node.classList]).toEqual(["left", "right"]);
+          disable();
+          expect(root.firstChild).toBe(node);
+          expect([...node.classList]).toEqual(["left", "right"]);
+          expect(read.mock.calls).toEqual([[true]]);
+        } finally {
+          stop();
+        }
+      }
+    );
+
     test.each([false, true])("evaluates empty class keys with a static prefix %s", async prefix => {
       const classes = '{"left\\u00a0right": on(), "": observe(on())}';
       const source = `
