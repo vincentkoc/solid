@@ -802,32 +802,41 @@ function updateRepeatRows<MappedItem>(
     createFallback(this);
     return;
   }
-  const to = from + newLen;
-  const prevTo = this._offset + this._len;
-  // Retained overlap [keepStart, keepEnd) in global indexes; empty when the
-  // windows are disjoint or when coming from empty/fallback.
-  const keepStart = Math.max(from, this._offset);
-  const keepEnd = Math.min(to, prevTo);
+  const wide =
+    (Number.isInteger(from) && Math.abs(from) + newLen > Number.MAX_SAFE_INTEGER) ||
+    (Number.isInteger(this._offset) &&
+      Math.abs(this._offset) + this._len > Number.MAX_SAFE_INTEGER);
+  const separate =
+    wide &&
+    (!this._len || from > this._offset + (this._len - 1) || this._offset > from + (newLen - 1));
+  const local = separate || (wide && from === this._offset);
+  // At large offsets, adding one can leave a binary64 index unchanged.
+  const start = local && Number.isInteger(from) ? 0 : from;
+  const oldStart = local && Number.isInteger(this._offset) ? 0 : this._offset;
+  const to = start + newLen;
+  const prevTo = oldStart + this._len;
+  const keepStart = Math.max(start, oldStart);
+  const keepEnd = separate ? keepStart : Math.min(to, prevTo);
 
   const mappings: MappedItem[] = new Array(newLen);
   const nodes: Root[] = new Array(newLen);
   for (let i = keepStart; i < keepEnd; i++) {
-    nodes[i - from] = this._nodes[i - this._offset];
-    mappings[i - from] = this._mappings[i - this._offset];
+    nodes[i - start] = this._nodes[i - oldStart];
+    mappings[i - start] = this._mappings[i - oldStart];
   }
-  let i = from;
+  let i = start;
   try {
     for (; i < to; i++) {
       if (i >= keepStart && i < keepEnd) continue;
-      mappings[i - from] = runWithOwner<MappedItem>((nodes[i - from] = createOwner()), () =>
-        this._map(i)
+      mappings[i - start] = runWithOwner<MappedItem>((nodes[i - start] = createOwner()), () =>
+        this._map(start === from ? i : from + i)
       )!;
     }
   } catch (err) {
     const created: Root[] = [];
-    for (let j = from; ; j++) {
+    for (let j = start; ; j++) {
       if (j < keepStart || j >= keepEnd) {
-        const node = nodes[j - from];
+        const node = nodes[j - start];
         if (node) created.push(node);
       }
       if (j === i) break;
@@ -838,8 +847,8 @@ function updateRepeatRows<MappedItem>(
   // commit: dispose the previous fallback or the rows leaving the window
   if (this._len === 0) this._nodes[0]?.dispose();
   else
-    for (let i = this._offset; i < prevTo; i++)
-      if (i < from || i >= to) this._nodes[i - this._offset].dispose();
+    for (let i = oldStart; i < prevTo; i++)
+      if (separate || i < start || i >= to) this._nodes[i - oldStart].dispose();
   this._mappings = mappings;
   this._nodes = nodes;
   this._offset = from;

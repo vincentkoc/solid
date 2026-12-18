@@ -184,6 +184,177 @@ it("should compute map when key by index", () => {
   expect(computed).toHaveBeenCalledTimes(4);
 });
 
+it("maps each slot once when consecutive large indexes round to the same number", () => {
+  const start = Number.MAX_SAFE_INTEGER;
+  const [from, setFrom] = createSignal(start);
+  const [count, setCount] = createSignal(2);
+  const calls: number[] = [];
+  const retired: number[] = [];
+  const { view, dispose } = createRoot(dispose => ({
+    dispose,
+    view: repeat(
+      count,
+      index => {
+        const id = calls.length;
+        calls.push(index);
+        onCleanup(() => retired.push(id));
+        return id;
+      },
+      { from }
+    )
+  }));
+
+  expect(view()).toEqual([0, 1]);
+  expect(calls).toEqual([start, start + 1]);
+  setCount(0);
+  flush();
+  expect(view()).toEqual([]);
+  setCount(3);
+  flush();
+  expect(view()).toEqual([2, 3, 4]);
+  expect(calls.slice(2)).toEqual([start, start + 1, start + 2]);
+  setFrom(0);
+  flush();
+  expect(view()).toEqual([5, 6, 7]);
+  expect(retired).toEqual([1, 0, 2, 3, 4]);
+  dispose();
+  expect([...retired].sort()).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+});
+
+it("keeps existing slots when only the count changes at a rounded index", () => {
+  const from = Number.MAX_SAFE_INTEGER;
+  const [count, setCount] = createSignal(2);
+  const retired: number[] = [];
+  let calls = 0;
+  const { view, dispose } = createRoot(dispose => ({
+    dispose,
+    view: repeat(
+      count,
+      index => {
+        const id = calls++;
+        onCleanup(() => retired.push(id));
+        return { id, index };
+      },
+      { from: () => from }
+    )
+  }));
+
+  try {
+    const initial = view();
+    expect(initial.map(row => row.id)).toEqual([0, 1]);
+    setCount(3);
+    flush();
+    expect(view().map(row => row.id)).toEqual([0, 1, 2]);
+    expect(view()[1]).toBe(initial[1]);
+    expect(view()[2].index).toBe(initial[1].index);
+    expect(retired).toEqual([]);
+    setCount(2);
+    flush();
+    expect(view()[1]).toBe(initial[1]);
+    expect(retired).toEqual([2]);
+  } finally {
+    dispose();
+  }
+  expect(calls).toBe(3);
+  expect(retired).toEqual([2, 1, 0]);
+});
+
+it("keeps the shared fractional row when its slot cannot be recovered by subtraction", () => {
+  const [window, setWindow] = createSignal([0.4, 2]);
+  const retired: number[] = [];
+  const rows: { index: number }[] = [];
+  const { view, dispose } = createRoot(dispose => ({
+    dispose,
+    view: repeat(
+      () => window()[1],
+      index => {
+        onCleanup(() => retired.push(index));
+        const row = { index };
+        rows.push(row);
+        return row;
+      },
+      { from: () => window()[0] }
+    )
+  }));
+
+  try {
+    view();
+    setWindow([1.4, 1]);
+    flush();
+    expect(view()).toHaveLength(1);
+    expect(view()[0]).toBe(rows[1]);
+    expect(retired).toEqual([0.4]);
+    setWindow([5, 1]);
+    flush();
+    expect(view()).toEqual([{ index: 5 }]);
+    expect(retired).toEqual([0.4, 1.4]);
+  } finally {
+    dispose();
+  }
+  expect(retired).toEqual([0.4, 1.4, 5]);
+});
+
+it.each([false, true])(
+  "disposes a disjoint row across integer and fractional origins (reverse: %s)",
+  reverse => {
+    const large = 2 ** 54;
+    const [first, second] = reverse ? [0.5, large] : [large, 0.5];
+    const [from, setFrom] = createSignal(first);
+    const retired: number[] = [];
+    const { view, dispose } = createRoot(dispose => ({
+      dispose,
+      view: repeat(
+        () => 1,
+        index => {
+          onCleanup(() => retired.push(index));
+          return index;
+        },
+        { from }
+      )
+    }));
+
+    try {
+      expect(view()).toEqual([first]);
+      setFrom(second);
+      flush();
+      expect(view()).toEqual([second]);
+      expect(retired).toEqual([first]);
+    } finally {
+      dispose();
+    }
+    expect(retired).toEqual([first, second]);
+  }
+);
+
+it("retains a row reached by incrementing a fractional offset", () => {
+  const [window, setWindow] = createSignal([-1.5e-16, 3]);
+  const mapped: { index: number }[] = [];
+  const retired: number[] = [];
+  const { view, dispose } = createRoot(dispose => ({
+    dispose,
+    view: repeat(
+      () => window()[1],
+      index => {
+        const row = { index };
+        mapped.push(row);
+        onCleanup(() => retired.push(index));
+        return row;
+      },
+      { from: () => window()[0] }
+    )
+  }));
+  try {
+    view();
+    expect(mapped[2].index).toBe(2);
+    setWindow([2, 1]);
+    flush();
+    expect(view()[0]).toBe(mapped[2]);
+    expect(retired).not.toContain(2);
+  } finally {
+    dispose();
+  }
+});
+
 it("disposes the rows that leave the window when `from` advances from a non-zero offset", () => {
   const cleanups: number[] = [];
   const [from, setFrom] = createSignal(1);
