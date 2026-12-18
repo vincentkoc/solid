@@ -1690,13 +1690,14 @@ describe("Proxy invariant correctness", () => {
     expect(source[0].n).toBe(1);
   });
 
-  test("a delegated child keeps its source family when the view stores the same raw row", () => {
+  test.each([false, true])("a delegated child keeps its source family (observed: %s)", observed => {
     const row = { n: 1 };
     const [source] = createStore({ sourceRow: row });
     const [view, edit] = createStore<{ sourceRow: typeof row; localRow?: typeof row }>(
       () => source,
       { sourceRow: row }
     );
+    if (observed) void source.sourceRow.n;
     edit(draft => {
       draft.localRow = row;
     });
@@ -1710,6 +1711,34 @@ describe("Proxy invariant correctness", () => {
     expect(copy.localRow).not.toBe(copy.sourceRow);
     expect([copy.sourceRow.n, copy.localRow?.n]).toEqual([1, 9]);
   });
+
+  test.each([false, true])(
+    "a shared cycle keeps its identity inside each store (local first: %s)",
+    localFirst => {
+      type Row = { n: number; self?: Row };
+      const row: Row = { n: 1 };
+      row.self = row;
+      const raw = localFirst
+        ? { local: undefined, source: row }
+        : { source: row, local: undefined };
+      const [base] = createStore<{ source: Row; local?: Row }>(raw);
+      const [view, edit] = createStore<{ source: Row; local?: Row }>(() => base, raw);
+      expect(base.source.self).toBe(base.source);
+      edit(draft => {
+        draft.local = row;
+      });
+      flush();
+      edit(draft => {
+        draft.local!.n = 9;
+      });
+      flush();
+      const copy = snapshot(view);
+      expect([view.source.n, view.local?.n]).toEqual([1, 9]);
+      expect(copy.source).toBe(row);
+      expect(copy.local?.n).toBe(9);
+      expect(copy.local?.self).toBe(copy.local);
+    }
+  );
 
   test("snapshotting a chained record preserves its untouched shared child", () => {
     const row = { n: 1 };

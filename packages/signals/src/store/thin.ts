@@ -2249,9 +2249,9 @@ export function thinSnapshot(
   let waiting: Map<object, Set<Update>> | undefined;
   let pending: Set<() => void> | undefined;
 
-  function watch(raw: object) {
+  function watch(key: object) {
     waiting ??= new Map();
-    if (!waiting.has(raw)) waiting.set(raw, new Set());
+    if (!waiting.has(key)) waiting.set(key, new Set());
   }
 
   function subscribe(parent: object, listeners: Set<Update>, update: Update) {
@@ -2259,26 +2259,30 @@ export function thinSnapshot(
     if (seen.get(parent) === undefined) watch(parent);
   }
 
-  function visit(value: any, family: StoreFamily | null, accept: Update): void {
+  function visit(
+    value: any,
+    family: StoreFamily | null,
+    accept: (copy: any, listeners?: Set<Update>) => void
+  ): void {
     if (isThin(value)) family = value[$THIN]._fam;
     const raw = unwrapThin(value);
     if (!isObject(raw)) return accept(raw);
     const t: Target | undefined = ((family?.map as any) ?? targets).get(raw);
     if (t === undefined) return accept(raw);
-    if (seen.has(raw)) {
-      const result = seen.get(raw);
-      if (result !== undefined) return accept(result);
-      watch(raw);
-      return accept(raw);
+    const key = family === fam ? raw : t;
+    if (seen.has(key)) {
+      const result = seen.get(key);
+      if (result === undefined) watch(key);
+      return accept(result ?? raw, waiting?.get(key));
     }
-    seen.set(raw, undefined);
+    seen.set(key, undefined);
     let copy: any = null;
     const allocate = () => {
       copy = t.r ? [] : Object.create(t.c === null ? protoNow(t) : protoOf(raw));
-      seen.set(raw, copy);
-      const listeners = waiting?.get(raw);
+      seen.set(key, copy);
+      const listeners = waiting?.get(key);
       if (listeners) {
-        waiting!.delete(raw);
+        waiting!.delete(key);
         for (const update of listeners) (pending ??= new Set()).add(() => update(copy));
       }
       if (t.r) copy.length = valueOf(t, "length");
@@ -2290,10 +2294,9 @@ export function thinSnapshot(
         keysOf(t),
         k => {
           if (t.r && k === "length") return;
-          const assign = (result: any) => {
+          const assign = (result: any, listeners?: Set<Update>) => {
             copy[k] = result;
-            const listeners = waiting?.get(result);
-            if (listeners) subscribe(raw, listeners, c => (copy[k] = c));
+            if (listeners) subscribe(key, listeners, c => (copy[k] = c));
           };
           const member = snapshotSlot(t, k);
           if (isThin(member)) visit(member, family, assign);
@@ -2304,8 +2307,8 @@ export function thinSnapshot(
     }
 
     const finish = () => {
-      if (copy === null) seen.set(raw, raw);
-      accept(copy ?? raw);
+      if (copy === null) seen.set(key, raw);
+      accept(copy ?? raw, waiting?.get(key));
     };
     const keys = keysOf(t);
     if ((t.pl ??= plainData(raw, t.r))) {
@@ -2332,11 +2335,10 @@ export function thinSnapshot(
             return;
           }
           if (isObject(v)) {
-            visit(v, family, result => {
+            visit(v, family, (result, listeners) => {
               receive(k, v, result);
-              const listeners = waiting?.get(result);
               if (listeners)
-                subscribe(raw, listeners, c => {
+                subscribe(key, listeners, c => {
                   if (copy === null) begin();
                   copy[k] = c;
                 });
@@ -2373,15 +2375,14 @@ export function thinSnapshot(
           const desc = Object.getOwnPropertyDescriptor(copy ?? raw, k);
           if (copy === null && desc) descriptors!.set(k, desc);
           if (!desc || !owns(desc, "value")) return;
-          visit(desc.value, family, result => {
+          visit(desc.value, family, (result, listeners) => {
             const put = (c: any, deferred: boolean) => {
               start(deferred);
               if (typeof k !== "symbol" || desc.enumerable)
                 Object.defineProperty(copy, k, { ...desc, value: c });
             };
             if (result !== desc.value) put(result, false);
-            const listeners = waiting?.get(result);
-            if (listeners) subscribe(raw, listeners, c => put(c, true));
+            if (listeners) subscribe(key, listeners, c => put(c, true));
           });
         },
         finish
