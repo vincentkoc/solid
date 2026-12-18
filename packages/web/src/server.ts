@@ -6543,12 +6543,7 @@ export function resolveSSRNode(node, result = { t: [""], h: [], p: [], $: SSR_NO
     if (node.$ !== SSR_NODE) {
       if ("_SOLID_DEV_") unrecognizedInsert(node);
     } else if (node.h) {
-      result.t[result.t.length - 1] += node.t[0];
-      if (node.t.length > 1) {
-        result.t.push(...node.t.slice(1));
-        result.h.push(...node.h);
-        result.p.push(...node.p);
-      }
+      mergeTemplateInto(result, node);
       ssrTextTail = false;
     } else {
       result.t[result.t.length - 1] += node.t;

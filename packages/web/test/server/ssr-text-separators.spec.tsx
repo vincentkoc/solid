@@ -2,8 +2,8 @@
  * @jsxImportSource @solidjs/web
  */
 import { describe, expect, test } from "vitest";
-import { renderToString, ssrElement, dynamic } from "@solidjs/web";
-import { createMemo, createComponent } from "solid-js";
+import { renderToString, resolveSSRNode, ssrElement, dynamic } from "@solidjs/web";
+import { NotReadyError, createMemo, createComponent } from "solid-js";
 import type { JSX } from "@solidjs/web";
 
 const SEP = "<!--!$-->";
@@ -75,4 +75,15 @@ describe("SSR text separators (#3383)", () => {
     ));
     expect(count(html)).toBe(0);
   });
+});
+
+test("can append a partial template to itself", () => {
+  const wait = Promise.resolve();
+  const partial = resolveSSRNode(() => {
+    throw new NotReadyError(wait);
+  });
+  resolveSSRNode(partial, partial);
+  expect(partial.t).toEqual(["", "", ""]);
+  expect(partial.h).toHaveLength(2);
+  expect(partial.p).toEqual([wait, wait]);
 });
