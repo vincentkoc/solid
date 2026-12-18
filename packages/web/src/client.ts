@@ -1315,59 +1315,28 @@ export function spread(node, props, skipChildren, skip, name, loc) {
     spreadHeld = 0;
     if (owner !== undefined) claimElement(node, owner);
   };
-  const read = fn => () => {
-    const p = fn();
-    held = heldRead();
-    return p;
-  };
-  if (Array.isArray(props)) {
-    effect(
-      read(() => collectSources({}, props, undefined, skip)),
-      apply
-    );
-    if ("_SOLID_DEV_") unscopedByDesign = node;
-    if (!skipChildren && !(skip !== undefined && skip("children")))
-      insert(node, () => {
-        for (let i = props.length - 1; i >= 0; i--) {
-          const s = resolveSource(props[i]);
-          if (s && entryHas(s, "children")) return entryGet(s, "children");
-        }
-      });
-    if ("_SOLID_DEV_") unscopedByDesign = null;
-    return prevProps;
-  }
-  const collect = () => {
-    const source = resolveSource(props);
+  const layered = Array.isArray(props);
+  effect(() => {
+    const source = layered ? props : resolveSource(props);
     const newProps = {};
-    // A merge() proxy is read through its SOURCES, not through the proxy: a
-    // spread mixed with other attributes compiles to
-    // `spread(el, merge(statics, () => rest))`, and going through the proxy
-    // costs merge's `keys()` (a Set plus an own-enumerable scan of every
-    // source) and then, per key, a right-to-left `in` walk of the sources.
-    // The union of own string keys with later sources overriding earlier
-    // — Object.assign order, merge's own contract — is all a spread needs.
-    // An omit() proxy likewise is read through its VIEW RECORD — its source
-    // walked directly with the hidden keys filtered — never through its
-    // traps (a descriptor trap per key, allocating, on every rerun).
-    //
-    // A view over plain objects only has a RESOLVED TABLE — key → owning
-    // leaf, shadowing already applied — built once; on every rerun this
-    // effect then does exactly what it did over an eager copy: one read per
-    // key, no re-enumeration and no per-key walk of the later sources.
-    const table = resolvedTable(source);
-    if (table !== undefined) return collectTable(newProps, table, skip);
-    if (source) {
-      const view = viewOf(source);
-      if (view instanceof OmitView) collectProps(newProps, view, SOURCE_OMIT, skip);
-      else if (view !== undefined) collectSources(newProps, view.sources, view.kinds, skip);
-      else collectProps(newProps, source, $PROXY in source ? SOURCE_PROXY : SOURCE_PLAIN, skip);
+    if (layered) collectSources(newProps, source, undefined, skip);
+    else {
+      // A static merge/omit table already knows the winning leaf for each key.
+      const table = resolvedTable(source);
+      if (table !== undefined) collectTable(newProps, table, skip);
+      else if (source) {
+        const view = viewOf(source);
+        if (view instanceof OmitView) collectProps(newProps, view, SOURCE_OMIT, skip);
+        else if (view !== undefined) collectSources(newProps, view.sources, view.kinds, skip);
+        else collectProps(newProps, source, $PROXY in source ? SOURCE_PROXY : SOURCE_PLAIN, skip);
+      }
     }
+    held = heldRead();
     return newProps;
-  };
-  effect(read(collect), apply);
+  }, apply);
   if ("_SOLID_DEV_") unscopedByDesign = node;
   if (!skipChildren && !(skip !== undefined && skip("children"))) {
-    if (!isFunction(props) && props != null && hasStaticKeys(props)) {
+    if (!layered && !isFunction(props) && props != null && hasStaticKeys(props)) {
       // A plain object's key set can't change reactively — nor can a
       // merge/omit view's over plain objects, and its descriptor trap tells
       // the truth about the owning leaf: no `children` key means nothing to
@@ -1379,11 +1348,15 @@ export function spread(node, props, skipChildren, skip, name, loc) {
         if (desc.get === undefined) insert(node, desc.value);
         else insert(node, () => props.children);
       }
-    } else
+    } else {
+      const sources = layered ? props : [props];
       insert(node, () => {
-        const source = resolveSource(props);
-        return source && entryHas(source, "children") ? entryGet(source, "children") : undefined;
+        for (let i = sources.length - 1; i >= 0; i--) {
+          const source = resolveSource(sources[i]);
+          if (source && entryHas(source, "children")) return entryGet(source, "children");
+        }
       });
+    }
   }
   if ("_SOLID_DEV_") unscopedByDesign = null;
   return prevProps;
@@ -1398,7 +1371,6 @@ function collectTable(out, table, skip) {
     const v = leaf[prop];
     out[prop] = prop === "style" || prop === "class" ? readShallow(v) : v;
   }
-  return out;
 }
 
 function resolveSource(s) {
@@ -1434,7 +1406,6 @@ function collectSources(out, sources, kinds, skip) {
     pushEntry(resolved, resolvedKinds, sources[i], kinds !== undefined ? kinds[i] : SOURCE_MEMO);
   for (let i = 0; i < resolved.length; i++)
     collectProps(out, resolved[i], resolvedKinds[i], skip, resolved, resolvedKinds, i + 1);
-  return out;
 }
 
 // One source into the resolved entry lists. A known plain / omit-record /
