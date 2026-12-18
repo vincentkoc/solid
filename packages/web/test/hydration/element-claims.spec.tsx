@@ -72,6 +72,41 @@ describe("element claims under hydration", () => {
     expect(seen[1].href).toBe("/next");
   });
 
+  test.each(["", "island"])(
+    "a key in an unrelated template cannot claim the live link (renderId %j)",
+    renderId => {
+      const link = '<a href="/server" _hk="' + renderId + '0">link</a>';
+      container.innerHTML = "<template>" + link + "</template>" + link;
+      const inert = container.querySelector("template")!.content.firstElementChild!;
+      const live = container.lastElementChild!;
+      const refs: HTMLAnchorElement[] = [];
+      const [href, setHref] = createSignal("/server");
+
+      dispose = hydrate(
+        () => (
+          <a
+            ref={el => {
+              refs.push(el);
+            }}
+            href={href()}
+          >
+            link
+          </a>
+        ),
+        container,
+        { renderId }
+      );
+      flush();
+      expect(refs).toHaveLength(1);
+      expect(refs[0]).toBe(live);
+
+      setHref("/updated");
+      flush();
+      expect(live.getAttribute("href")).toBe("/updated");
+      expect(inert.getAttribute("href")).toBe("/server");
+    }
+  );
+
   test("a hydrated static anchor and form are claimed once each", () => {
     const seen: string[] = [];
     cleanups.push(
