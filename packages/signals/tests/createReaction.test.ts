@@ -3,6 +3,7 @@ import {
   createReaction,
   createRoot,
   createSignal,
+  createStore,
   flush,
   onCleanup,
   resetErrorHalt
@@ -99,6 +100,42 @@ describe("createReaction", () => {
     expect(inner[0]).toBe(first);
     expect(outer).toHaveLength(1);
     expect(outer[0]).toBe(second);
+  });
+
+  test("a failed rearm can still deliver through a remaining subscription", () => {
+    const error = new Error("descriptor");
+    let fail = false;
+    const [store] = createStore(
+      new Proxy(
+        { x: 0 },
+        {
+          getOwnPropertyDescriptor(target, key) {
+            if (fail && key === "x") throw error;
+            return Reflect.getOwnPropertyDescriptor(target, key);
+          }
+        }
+      )
+    );
+    const [b, setB] = createSignal(0);
+    const fired = vi.fn();
+    const [track, stop] = createRoot(stop => [createReaction(fired), stop] as const);
+    try {
+      track(() => {
+        void store.x;
+        b();
+      });
+      fail = true;
+      expect(() => track(() => {})).toThrow(error);
+      fail = false;
+      flush();
+      expect(fired).not.toHaveBeenCalled();
+      setB(1);
+      flush();
+      expect(fired).toHaveBeenCalledTimes(1);
+    } finally {
+      fail = false;
+      stop();
+    }
   });
 
   test("fires and disposes cleanly when the rerun tracks zero dependencies", () => {
