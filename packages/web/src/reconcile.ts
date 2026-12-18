@@ -3,9 +3,11 @@
 import { $$SLOT, $$INDEX } from "./constants.js";
 import { claimSlot } from "./internal/slot.js";
 
+const parentKey = "parentNode";
+const nodeProperty = (node: Node, key: keyof Node) => Reflect.get(Node.prototype, key, node);
+
 const connectedDocument = (node: Node): Document | false =>
-  Reflect.get(Node.prototype, "isConnected", node) &&
-  (Reflect.get(Node.prototype, "ownerDocument", node) || node);
+  nodeProperty(node, "isConnected") && (nodeProperty(node, "ownerDocument") || node);
 
 export default function reconcileArrays(
   parentNode: Node,
@@ -55,7 +57,8 @@ export default function reconcileArrays(parentNode: any, a: any[], b: any[], mar
   // belongs only to the slot whose marker matches. `a[]` can name a node that
   // user code moved out of this parent (or into another slot of it); every
   // anchor read and destructive op below checks before touching one.
-  const isLive = n => n && n.parentNode === parentNode && (!(n = n[$$SLOT]) || n === slot);
+  const owns = n => !(n = n[$$SLOT]) || n === slot;
+  const isLive = n => n && n[parentKey] === parentNode && owns(n);
   // Anchor on the first suffix node still ours (user code can move one
   // away), else `after`. Not on the last placed node's successor: that
   // can be an old node the replace below left waiting in place.
@@ -63,7 +66,7 @@ export default function reconcileArrays(parentNode: any, a: any[], b: any[], mar
     while (k < bLength && !isLive(b[k])) k++;
     // `after` can be a list node user code moved past the tail, which this pass has taken out.
     if (b[k]) return b[k];
-    if (!after || after.parentNode === parentNode) return after;
+    if (!after || after[parentKey] === parentNode) return after;
     return isLive(previous) ? previous.nextSibling : marker || null;
   };
   // If `a`'s tail has migrated to another slot — same parent or otherwise —
@@ -94,7 +97,7 @@ export default function reconcileArrays(parentNode: any, a: any[], b: any[], mar
       anchor = ref(bEnd, b[bStart - 1]);
       while (bStart < bEnd) {
         insert(b[bStart++], anchor);
-        if (bStart < bEnd && anchor && anchor.parentNode !== parentNode)
+        if (bStart < bEnd && anchor && anchor[parentKey] !== parentNode)
           anchor = ref(bEnd, b[bStart - 1]);
       }
       // An old node that is no longer ours holds no position in this region:
@@ -118,12 +121,23 @@ export default function reconcileArrays(parentNode: any, a: any[], b: any[], mar
         insert(a[--aEnd], anchor);
         bStart++;
         if (bStart + 1 >= bEnd || anchor !== b[bEnd - 1]) break;
-        const owner = anchor[$$SLOT];
-        if (owner && owner !== slot) {
-          aStart++;
-          bEnd--;
-          break;
+        if (owns(anchor)) {
+          try {
+            const parent = nodeProperty(anchor, parentKey);
+            if (
+              parent === undefined ||
+              parent === parentNode ||
+              [...nodeProperty(parentNode, "childNodes")].includes(anchor)
+            )
+              continue;
+          } catch {
+            // A DOM shim may not accept this receiver.
+            continue;
+          }
         }
+        aStart++;
+        bEnd--;
+        break;
       } while (aStart < aEnd - 1 && b[bStart] === a[aEnd - 1]);
       // Only the front node moved to the back: one move. A reversed run is left to the map.
     } else if (

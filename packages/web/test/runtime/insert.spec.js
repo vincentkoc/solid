@@ -3,6 +3,57 @@ import reconcileArrays from "../../src/reconcile.js";
 import { createRoot, createSignal, flush, onCleanup } from "solid-js";
 
 describe("r.insert", () => {
+  it.each([false, true])(
+    "finishes a reversal after its front is reparented during placement (foreign row: %s)",
+    foreign => {
+      const parent = document.body.appendChild(document.createElement("section"));
+      const away = document.createElement("aside");
+      const iframe = foreign && document.body.appendChild(document.createElement("iframe"));
+      const a = (iframe ? iframe.contentDocument : document).createElement("a");
+      const [b, c, d] = ["b", "i", "u"].map(t => document.createElement(t));
+      const name = foreign ? "solid-reverse-foreign-away" : "solid-reverse-local-away";
+      const end = parent.appendChild(document.createComment("end"));
+      let armed = false;
+      customElements.define(
+        name,
+        class extends HTMLElement {
+          connectedCallback() {
+            if (armed) {
+              armed = false;
+              away.appendChild(a);
+            }
+          }
+          connectedMoveCallback() {
+            this.connectedCallback();
+          }
+        }
+      );
+      const moved = document.createElement(name);
+      const old = [a, b, c, d, moved];
+      try {
+        r.insert(parent, old, end);
+        armed = true;
+        Object.defineProperty(parent, "childNodes", {
+          configurable: true,
+          get() {
+            throw new Error("unexpected child list lookup");
+          }
+        });
+        try {
+          r.insert(parent, old.slice().reverse(), end, old);
+        } finally {
+          delete parent.childNodes;
+        }
+        expect([...parent.childNodes]).toEqual([moved, d, c, b, end]);
+        expect([...away.childNodes]).toEqual([a]);
+      } finally {
+        armed = false;
+        parent.remove();
+        if (iframe) iframe.remove();
+      }
+    }
+  );
+
   it("keeps a reversed run in its region when another slot claims the front", () => {
     const parent = document.body.appendChild(document.createElement("section"));
     const [a, b, c, d] = ["a", "b", "i", "u"].map(tag => document.createElement(tag));
