@@ -1596,6 +1596,24 @@ describe("Proxy invariant correctness", () => {
     expect("value" in desc!).toBe(false);
   });
 
+  test("a chained snapshot reads a delegated getter with its source receiver", () => {
+    const [base] = createStore({
+      n: 1,
+      get x() {
+        return this.n;
+      }
+    });
+    const [view, setView] = createStore<{ n: number; readonly x?: number }>(() => base, { n: 0 });
+    expect(view.x).toBe(1);
+    setView(draft => {
+      draft.n = 2;
+    });
+    flush();
+    const copy = snapshot(view);
+    expect([view.n, copy.n]).toEqual([2, 2]);
+    expect([view.x, copy.x]).toEqual([1, 1]);
+  });
+
   test("writing over an inherited property yields an own data descriptor and a safe snapshot", () => {
     // This used to return no descriptor, which also crashed snapshot().
     const proto = { label: "proto" };
