@@ -9,6 +9,7 @@ import {
   createRenderEffect,
   createTrackedEffect,
   createReaction,
+  createUniqueId,
   createStore,
   createOptimistic,
   createOptimisticStore,
@@ -382,6 +383,34 @@ describe("Server createReaction", () => {
     track(tracking);
     expect(tracking).toHaveBeenCalledTimes(1);
     expect(effectFn).not.toHaveBeenCalled();
+  });
+
+  test("a late reaction uses its caller's IDs after its creating root is disposed", () => {
+    const original = createRoot(stop => ({ stop, track: createReaction(() => {}) }), {
+      id: "original"
+    });
+    original.stop();
+    const other = createRoot(stop => ({ stop, owner: getOwner()! }), { id: "other" });
+    try {
+      createRoot(
+        stop => {
+          try {
+            const caller = getOwner();
+            original.track(() => {
+              expect(getOwner()).toBe(caller);
+              expect(createUniqueId()).toBe("caller0");
+            });
+            expect(createUniqueId()).toBe("caller1");
+          } finally {
+            stop();
+          }
+        },
+        { id: "caller" }
+      );
+      expect(runWithOwner(other.owner, createUniqueId)).toBe("other0");
+    } finally {
+      other.stop();
+    }
   });
 });
 
