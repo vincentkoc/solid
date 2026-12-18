@@ -195,6 +195,41 @@ describe("createEffect error phases (#2839)", () => {
     expect(errorSpy).toHaveBeenCalledWith(boom);
   });
 
+  it("logs a memo's thrown value after scheduled render effects (D-38)", () => {
+    const cause = Symbol("compute");
+    const events: string[] = [];
+    const deliver = vi.fn();
+    errorSpy.mockImplementation(() => {
+      events.push("report");
+    });
+
+    const stop = createRoot(dispose => {
+      const failed = createMemo(() => {
+        throw cause;
+      });
+      createEffect(failed, deliver);
+      createRenderEffect(
+        () => true,
+        () => {
+          events.push("render");
+        },
+        { schedule: true }
+      );
+      return dispose;
+    });
+    try {
+      expect(events).toEqual([]);
+      flush();
+      expect(events).toEqual(["render", "report"]);
+      const args = errorSpy.mock.calls[0];
+      expect(args).toHaveLength(1);
+      expect(Object.is(args[0], cause)).toBe(true);
+      expect(deliver).not.toHaveBeenCalled();
+    } finally {
+      stop();
+    }
+  });
+
   it("handler runs in a writable scope: signal writes are legal (#2840)", () => {
     const [armed, setArmed] = createSignal(false);
     const [errorMsg, setErrorMsg] = createSignal("");
