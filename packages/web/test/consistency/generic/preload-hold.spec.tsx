@@ -82,6 +82,25 @@ describe("GH5 — hydration-done counts a root's module preload (C3)", () => {
     return { hy, land, A, B, serverA, startA, startB, clicks: () => ({ a: aClicks, b: bClicks }) };
   }
 
+  test("a pending preload does not turn a separate client render into a hydration claim", async () => {
+    const { startA, startB, land, B, serverA, A } = twoRoots();
+    const serverB = B.firstElementChild;
+    const client = document.body.appendChild(document.createElement("div"));
+    startA();
+    disposers.push(
+      createRoot(dispose => {
+        startB();
+        return dispose;
+      })
+    );
+    expect(B.firstElementChild).toBe(serverB);
+    disposers.push(render(() => <span>client</span>, client, undefined, { renderId: "c" }));
+    expect(client.firstElementChild?.textContent).toBe("client");
+    land();
+    await macrotask();
+    expect(A.firstElementChild).toBe(serverA);
+  });
+
   test("waits for a root opened by an effect during the hydration-end flush", async () => {
     const hy = bootHy({
       r: { a_assets: { a: "/a.js" }, b_assets: { b: "/b.js" } },
