@@ -53,6 +53,7 @@ import type {
 import type { TraceContext } from "./trace.js";
 
 const isFunction = (value: unknown): boolean => typeof value === "function";
+const isArray = (value: unknown) => Array.isArray(value);
 const isTextValue = (value: unknown): value is string | number =>
   typeof value === "string" || typeof value === "number";
 
@@ -1607,7 +1608,7 @@ function claimInitialNodes(parent, multi, initial) {
   if (isHydrating(parent)) {
     if (!multi && initial === undefined && parent)
       initial = collectClaimNodes(parent.childNodes, true);
-    else if (Array.isArray(initial)) collectClaimNodes(initial);
+    else if (isArray(initial)) collectClaimNodes(initial);
   }
   return initial;
 }
@@ -1626,7 +1627,7 @@ function claimInitialNodes(parent, multi, initial) {
 function reclaimHydrationRegion(current, parent, marker) {
   if (!sharedConfig.hydrating || current == null || !parent.isConnected) return current;
   // A swap can take a middle node of the region, past a live head (#4807).
-  if (Array.isArray(current) ? current.every(n => !n || n.isConnected) : current.isConnected)
+  if (isArray(current) ? current.every(n => !n || n.isConnected) : current.isConnected)
     return current;
   if (!marker) return collectClaimNodes(parent.childNodes, true);
   const nodes = [];
@@ -3271,7 +3272,7 @@ function insertExpression(parent, value, current, marker) {
     // residue. Claimed nodes are connected (or under a declared claim
     // root); phantom renders are neither, and keep `current` as-is.
     if (value && value !== current) {
-      const arr = Array.isArray(value);
+      const arr = isArray(value);
       for (const n of arr ? value : [value]) {
         if (n && n.nodeType) {
           if (!isHydrating(n)) return current;
@@ -3290,7 +3291,7 @@ function insertExpression(parent, value, current, marker) {
       }
       // The claimed nodes are part of the region: a deferred boundary
       // claimed nothing beside them (see keepPending).
-      if (arr && Array.isArray(current) && value.every(n => current.includes(n))) {
+      if (arr && isArray(current) && value.every(n => current.includes(n))) {
         current.forEach(n => value.includes(n) || (n._$u = 1));
         return current;
       }
@@ -3339,7 +3340,7 @@ function insertExpression(parent, value, current, marker) {
   } else if (value === undefined) {
     cleanChildren(parent, current, marker);
   } else if (value.nodeType) {
-    if (Array.isArray(current)) {
+    if (isArray(current)) {
       cleanChildren(parent, current, marker ?? null, value);
     } else if (current != null && current.nodeType) {
       // `current` is a node we previously inserted but it may have been
@@ -3358,8 +3359,8 @@ function insertExpression(parent, value, current, marker) {
       parent.appendChild(value);
     }
     claimSlot(value, marker, parent);
-  } else if (Array.isArray(value)) {
-    const currentArray = Array.isArray(current);
+  } else if (isArray(value)) {
+    const currentArray = isArray(current);
     // Commit-time text materialization (normalize left primitives raw): a
     // primitive slot adopts the positional text node with a `.data` write
     // when one is there, and allocates only otherwise. The adopted node's
@@ -3447,7 +3448,7 @@ function applySelectValue(p) {
 function normalize(value, current, multi, doNotUnwrap) {
   value = flatten(value, { skipNonRendered: true, doNotUnwrap });
   if (doNotUnwrap && isFunction(value)) return value;
-  if (multi && !Array.isArray(value)) value = [value != null ? value : ""];
+  if (multi && !isArray(value)) value = [value != null ? value : ""];
   // Before the text adoption below, so a waiting boundary's kept nodes hold
   // their positions (see keepPending).
   if (claimInitial !== null) value = keepPending(value, current);
@@ -3467,7 +3468,7 @@ function normalize(value, current, multi, doNotUnwrap) {
   // lands.
   // Only hydrate() raises `hydrating`, and it installs the runtime first: the
   // guard folds away in client-only bundles with the claim it gates.
-  if (claimInitial !== null && sharedConfig.hydrating && Array.isArray(value)) {
+  if (claimInitial !== null && sharedConfig.hydrating && isArray(value)) {
     for (let i = 0, len = value.length; i < len; i++) {
       const item = value[i],
         prev = current && current[i];
@@ -3493,7 +3494,7 @@ function hostGetter(this: any) {
   return this[$$HOST]();
 }
 function tagHost(value, host) {
-  if (Array.isArray(value)) {
+  if (isArray(value)) {
     for (let i = 0, len = value.length; i < len; i++) tagHost(value[i], host);
   } else if (value && value.nodeType && value[$$HOST] !== host) {
     value[$$HOST] = host;
@@ -3511,7 +3512,7 @@ function tagHost(value, host) {
 // behavior.
 function ownsAllChildren(parent, current) {
   if (current == null) return true;
-  if (Array.isArray(current)) {
+  if (isArray(current)) {
     return current.length
       ? parent.firstChild === current[0] && parent.lastChild === current[current.length - 1]
       : parent.firstChild === null;
@@ -3526,7 +3527,7 @@ function ownsAllChildren(parent, current) {
 // Remove only the nodes tracked by `current` from a root-level (markerless)
 // region, leaving foreign siblings in place.
 function removeOwnedChildren(parent, current) {
-  if (Array.isArray(current)) {
+  if (isArray(current)) {
     for (let i = 0; i < current.length; i++) {
       const el = current[i];
       if (el.parentNode === parent) el.remove();
