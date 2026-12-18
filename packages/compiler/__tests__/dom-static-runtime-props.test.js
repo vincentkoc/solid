@@ -459,6 +459,43 @@ describe.each(["babel", "oxc"])("%s", compiler => {
       }
     });
 
+    test("HTML script and style keep less-than signs in folded comparison text", async () => {
+      const source = `
+        export const seen = [];
+        const op = "<";
+        export const view = () => <section>
+          <script type="application/json" ref={el => seen.push(el.textContent)}>{'"1'}{op}{'2"'}</script>
+          <style>{'/* x < y && z <'}</style>
+          <template><style>{'/* x<<3 */'}</style></template>
+          <i/>
+        </section>;`;
+      const { seen, view } = await loadModule(compile(compiler, hydratable, source));
+      const [script, style, template, end] = view().children;
+      expect(JSON.parse(script.textContent)).toBe("1<2");
+      expect(seen).toEqual(['"1<2"']);
+      expect(style.textContent).toBe("/* x < y && z <");
+      expect(template.content.firstElementChild.textContent).toBe("/* x<<3 */");
+      expect(end.localName).toBe("i");
+    });
+
+    test("validation preserves comparison text next to a literal entity spelling", async () => {
+      const source = `
+        export const seen = [];
+        export const view = () => <section>
+          <script type="application/json">{'"x<y &lt;"'}</script>
+          <style>{'/* x<y &lt; */'}</style>
+          <i ref={el => seen.push(el)}/>
+        </section>;`;
+      const { view, seen } = await loadModule(
+        compile(compiler, hydratable, source, { validate: true })
+      );
+      const [script, style, end] = view().children;
+      expect(JSON.parse(script.textContent)).toBe("x<y &lt;");
+      expect(style.textContent).toBe("/* x<y &lt; */");
+      expect(seen).toHaveLength(1);
+      expect(seen[0]).toBe(end);
+    });
+
     test("a static select value after a sibling selects its option", () => {
       const { root, dispose } = mount("selectValue");
       try {

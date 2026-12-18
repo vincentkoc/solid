@@ -8,7 +8,7 @@ use crate::shared::utils::{
     static_jsx_expression_value, trim_jsx_text,
 };
 
-pub(crate) fn static_ampersand_text(
+pub(crate) fn static_raw_expression_text(
     ctx: &AstDomTransform<'_, '_>,
     element: &JSXElement<'_>,
     tag: &str,
@@ -27,7 +27,11 @@ pub(crate) fn static_ampersand_text(
         }
         text.push_str(&ctx.static_jsx_expression_value(&container.expression)?);
     }
-    (text.contains('&') && !text.contains(['<', '\r', '\0', '\u{fffd}'])).then_some(text)
+    (text.contains(['&', '<'])
+        && !text.contains("</")
+        && !text.contains("<!")
+        && !text.contains(['\r', '\0', '\u{fffd}']))
+    .then_some(text)
 }
 
 pub(crate) fn lower_static_native_template<'a>(
@@ -94,8 +98,9 @@ pub(crate) fn lower_static_native_template<'a>(
         (Some(child), _) | (_, Some(child)) => std::slice::from_ref(child),
         (None, None) => &element.children,
     };
-    let children = if let Some(text) = static_ampersand_text(ctx, element, &tag_name, children) {
-        template.push_both(&text);
+    let children = if let Some(text) = static_raw_expression_text(ctx, element, &tag_name, children)
+    {
+        template.push_raw_text(&text);
         &[][..]
     } else {
         children

@@ -87,6 +87,12 @@ impl TemplateHtml {
         self.closed.push_str(text);
     }
 
+    pub(crate) fn push_raw_text(&mut self, text: &str) {
+        self.html.push_str(text);
+        // The structural validator only needs the position of this raw text node.
+        self.closed.push('x');
+    }
+
     pub(crate) fn append(&mut self, other: TemplateHtml) {
         self.html.push_str(&other.html);
         self.closed.push_str(&other.closed);

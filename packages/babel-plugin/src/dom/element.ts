@@ -1464,7 +1464,7 @@ function findLastElement(children: JSXChildPath[], hydratable?: boolean): number
   return lastElement;
 }
 
-function staticAmpersandText(path: BabelPath<babelTypes.JSXElement>, tagName: string) {
+function staticRawExpressionText(path: BabelPath<babelTypes.JSXElement>, tagName: string) {
   if (
     (tagName !== "script" && tagName !== "style") ||
     (path.node as { _foreignContent?: boolean })._foreignContent
@@ -1479,7 +1479,7 @@ function staticAmpersandText(path: BabelPath<babelTypes.JSXElement>, tagName: st
     if (value === false || (typeof value === "string" && /[\uD800-\uDFFF]/u.test(value))) return;
     text += value;
   }
-  if (text.includes("&") && !/[<\r\0\uD800-\uDFFF\uFFFD]/u.test(text)) return text;
+  if (/[&<]/.test(text) && !/<[!\/]|[\r\0\uD800-\uDFFF\uFFFD]/u.test(text)) return text;
 }
 
 function transformChildren(
@@ -1491,10 +1491,11 @@ function transformChildren(
     tagName = getTagName(path.node),
     childPostExprs: babelTypes.Statement[] = [],
     i = 0;
-  const text = staticAmpersandText(path, tagName);
+  const text = staticRawExpressionText(path, tagName);
   if (text !== undefined) {
     results.template += text;
-    results.templateWithClosingTags += text;
+    // The structural validator only needs the position of this raw text node.
+    results.templateWithClosingTags += "x";
     return;
   }
   const filteredChildren = filterChildren(path.get("children")),
