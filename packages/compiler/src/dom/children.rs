@@ -50,16 +50,61 @@ impl<'a> AstDomTransform<'a, '_> {
         let saved_walk = self.last_child_walk.take();
         let saved_dropped = std::mem::take(&mut self.dropped_leading_children);
         let saved_facts = std::mem::take(&mut self.child_facts);
+        let fragment = (!self.hydratable && tag_name.eq_ignore_ascii_case("template"))
+            .then(|| self.next_element_id());
+        let first_child_declaration = declarations.len();
+        let first_child_operation = operations.len();
         let result = self.lower_dom_children_inner(
             element,
             tag_name,
-            element_id,
+            fragment.as_deref().unwrap_or(element_id),
             close_context,
             template,
             declarations,
             operations,
             dynamics,
         );
+        if let Some(fragment) = fragment
+            && (declarations.len() != first_child_declaration
+                || operations.len() != first_child_operation)
+        {
+            let span = element.span;
+            let html = self.ast().expression_binary(
+                span,
+                self.static_member_expression(span, element_id, "namespaceURI"),
+                oxc_ast::ast::BinaryOperator::StrictEquality,
+                self.ast()
+                    .expression_string_literal(span, "http://www.w3.org/1999/xhtml", None),
+            );
+            let template_name = self.ast().expression_binary(
+                span,
+                self.static_member_expression(span, element_id, "localName"),
+                oxc_ast::ast::BinaryOperator::StrictEquality,
+                self.ast().expression_string_literal(span, "template", None),
+            );
+            let html_template = self.ast().expression_logical(
+                span,
+                html,
+                oxc_ast::ast::LogicalOperator::And,
+                template_name,
+            );
+            let content = self.ast().expression_logical(
+                span,
+                html_template,
+                oxc_ast::ast::LogicalOperator::And,
+                self.static_member_expression(span, element_id, "content"),
+            );
+            let parent = self.ast().expression_logical(
+                span,
+                content,
+                oxc_ast::ast::LogicalOperator::Or,
+                self.identifier_expression(span, element_id),
+            );
+            declarations.insert(
+                first_child_declaration,
+                self.variable_statement(span, &fragment, parent),
+            );
+        }
         self.hydration_walk_anchor = saved_anchor;
         self.last_child_walk = saved_walk;
         self.dropped_leading_children = saved_dropped;

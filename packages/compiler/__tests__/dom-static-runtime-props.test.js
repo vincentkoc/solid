@@ -217,6 +217,88 @@ describe.each(["babel", "oxc"])("%s", compiler => {
     }
   });
 
+  test("refs reach the elements in nested template contents", async () => {
+    const source = `
+      export const seen = {};
+      export const view = () => <main>
+        <template ref={el => seen.outer = el}>
+          <b /><teMplate><i ref={el => seen.inner = el}/></teMplate>
+          <span ref={el => seen.last = el}/>
+        </template>
+        <i ref={el => seen.sibling = el}/>
+        <svg><template><g ref={el => seen.foreign = el}/></template></svg>
+      </main>;`;
+    const { seen, view } = await loadModule(compile(compiler, false, source));
+    const [outer, sibling, svg] = view().children;
+    const [, inner, last] = outer.content.children;
+    expect(seen.outer).toBe(outer);
+    expect(seen.inner).toBe(inner.content.firstElementChild);
+    expect(seen.last).toBe(last);
+    expect(seen.sibling).toBe(sibling);
+    expect(seen.foreign).toBe(svg.firstElementChild.firstElementChild);
+  });
+
+  test("a mixed-case XHTML element keeps its own children", async () => {
+    const { JSDOM } = require("jsdom");
+    const xml = new JSDOM('<html xmlns="http://www.w3.org/1999/xhtml"><body/></html>', {
+      contentType: "application/xhtml+xml",
+      url: "https://example.test/"
+    });
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, "document");
+    Object.defineProperty(xml.window.HTMLUnknownElement.prototype, "content", {
+      get() {
+        throw new Error("unexpected template content read");
+      }
+    });
+    try {
+      Object.defineProperty(globalThis, "document", {
+        configurable: true,
+        value: xml.window.document
+      });
+      const source = "export const view = visit => <teMplate><i ref={visit}></i></teMplate>";
+      const { view } = await loadModule(
+        compile(compiler, false, source, {
+          omitLastClosingTag: false,
+          omitNestedClosingTags: false
+        })
+      );
+      const visit = vi.fn();
+      const root = view(visit);
+      expect(root.localName).toBe("teMplate");
+      expect(visit).toHaveBeenCalledOnce();
+      expect(visit.mock.calls[0][0]).toBe(root.firstChild);
+      expect(root.firstChild.localName).toBe("i");
+    } finally {
+      Object.defineProperty(globalThis, "document", descriptor);
+      xml.window.close();
+    }
+  });
+
+  test("direct template children update inside the content fragment", async () => {
+    const source = `
+      import { createSignal, createRoot, flush } from "solid-js";
+      export function view() {
+        return createRoot(dispose => {
+          const [label, setLabel] = createSignal("first");
+          const root = <template><i />{label()}<b /></template>;
+          return { root, update: () => { setLabel("second"); flush(); }, dispose };
+        });
+      }`;
+    const { view } = await loadModule(compile(compiler, false, source));
+    const { root, update, dispose } = view();
+    try {
+      const [first, last] = root.content.children;
+      expect(root.content.textContent).toBe("first");
+      update();
+      expect(root.content.textContent).toBe("second");
+      expect(root.content.firstElementChild).toBe(first);
+      expect(root.content.lastElementChild).toBe(last);
+      expect(root.childNodes).toHaveLength(0);
+    } finally {
+      dispose();
+    }
+  });
+
   describe.each([false, true])("hydratable=%s", hydratable => {
     let runtime;
     beforeAll(async () => {

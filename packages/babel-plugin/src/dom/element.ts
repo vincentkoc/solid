@@ -1487,8 +1487,7 @@ function transformChildren(
   results: DOMTransformResult,
   config: DOMTransformInfo
 ): void {
-  let tempPath = (results.id && results.id.name) || "",
-    tagName = getTagName(path.node),
+  let tagName = getTagName(path.node),
     childPostExprs: babelTypes.Statement[] = [],
     i = 0;
   const text = staticRawExpressionText(path, tagName);
@@ -1545,6 +1544,42 @@ function transformChildren(
   // the marker is truthy — shared or null markers let one slot's cleanup
   // destroy a node that migrated to its neighbor (solidjs/solid#2830).
   const dynamicSlots = childNodes.reduce((n, c) => (c && !c.id && c.exprs.length ? n + 1 : n), 0);
+
+  let parent = results.id;
+  if (
+    parent &&
+    !config.hydratable &&
+    tagName.toLowerCase() === "template" &&
+    childNodes.some(child => child.id || child.exprs.length)
+  ) {
+    const fragment = path.scope.generateUidIdentifier("el$");
+    const html = t.binaryExpression(
+      "===",
+      t.memberExpression(parent, t.identifier("namespaceURI")),
+      t.stringLiteral("http://www.w3.org/1999/xhtml")
+    );
+    const template = t.logicalExpression(
+      "&&",
+      html,
+      t.binaryExpression(
+        "===",
+        t.memberExpression(parent, t.identifier("localName")),
+        t.stringLiteral("template")
+      )
+    );
+    results.declarations.push(
+      t.variableDeclarator(
+        fragment,
+        t.logicalExpression(
+          "||",
+          t.logicalExpression("&&", template, t.memberExpression(parent, t.identifier("content"))),
+          parent
+        )
+      )
+    );
+    parent = fragment;
+  }
+  let tempPath = parent?.name || "";
 
   if (droppedLineBreak) {
     results.template += "\n";
@@ -1668,25 +1703,21 @@ function transformChildren(
         }
         const args = contentId
           ? ([
-              results.id!,
+              parent!,
               child.exprs[0] as babelTypes.Expression,
               exprId,
               contentId
             ] as babelTypes.Expression[])
-          : ([
-              results.id!,
-              child.exprs[0] as babelTypes.Expression,
-              exprId
-            ] as babelTypes.Expression[]);
+          : ([parent!, child.exprs[0] as babelTypes.Expression, exprId] as babelTypes.Expression[]);
         emitInsert(args);
       } else if (multi) {
         emitInsert([
-          results.id!,
+          parent!,
           child.exprs[0] as babelTypes.Expression,
           nextChild(childNodes, index) || t.nullLiteral()
         ]);
       } else {
-        emitInsert([results.id!, child.exprs[0] as babelTypes.Expression]);
+        emitInsert([parent!, child.exprs[0] as babelTypes.Expression]);
       }
     }
   });
