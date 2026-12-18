@@ -281,18 +281,23 @@ describe.each(["babel", "oxc"])("%s", compiler => {
         return createRoot(dispose => {
           const [label, setLabel] = createSignal("first");
           const root = <template><i />{label()}<b /></template>;
-          return { root, update: () => { setLabel("second"); flush(); }, dispose };
+          return { root, update: value => { setLabel(value); flush(); }, dispose };
         });
       }`;
     const { view } = await loadModule(compile(compiler, false, source));
     const { root, update, dispose } = view();
     try {
       const [first, last] = root.content.children;
-      expect(root.content.textContent).toBe("first");
-      update();
-      expect(root.content.textContent).toBe("second");
-      expect(root.content.firstElementChild).toBe(first);
-      expect(root.content.lastElementChild).toBe(last);
+      function expectSlot(value) {
+        expect(root.content.firstChild).toBe(first);
+        expect(root.content.lastChild).toBe(last);
+        expect(root.content.textContent).toBe(value);
+      }
+      expectSlot("first");
+      for (const value of ["second", "", "third"]) {
+        update(value);
+        expectSlot(value);
+      }
       expect(root.childNodes).toHaveLength(0);
     } finally {
       dispose();
