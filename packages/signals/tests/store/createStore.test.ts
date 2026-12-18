@@ -1721,7 +1721,7 @@ describe("Proxy invariant correctness", () => {
       const raw = localFirst
         ? { local: undefined, source: row }
         : { source: row, local: undefined };
-      const [base] = createStore<{ source: Row; local?: Row }>(raw);
+      const [base, setBase] = createStore<{ source: Row; local?: Row }>(raw);
       const [view, edit] = createStore<{ source: Row; local?: Row }>(() => base, raw);
       expect(base.source.self).toBe(base.source);
       edit(draft => {
@@ -1737,6 +1737,20 @@ describe("Proxy invariant correctness", () => {
       expect(copy.source).toBe(row);
       expect(copy.local?.n).toBe(9);
       expect(copy.local?.self).toBe(copy.local);
+
+      edit(draft => {
+        draft.local!.n = 11;
+      });
+      setBase(draft => {
+        draft.source.n = 13;
+      });
+      flush();
+      const next = snapshot(view);
+      expect([next.source.n, next.source.self?.n, next.local?.n]).toEqual([13, 13, 11]);
+      expect(next.source.self).not.toBe(next.local);
+      expect(next.source.self?.self).toBe(next.source.self);
+      expect(next.local?.self).toBe(next.local);
+      expect([copy.source.n, copy.local?.n]).toEqual([1, 9]);
     }
   );
 
