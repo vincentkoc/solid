@@ -15,8 +15,8 @@
  * (as hydration/loading-lazy-resume-3749.spec.tsx builds its preload).
  */
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { createEffect, createRoot, createSignal, flush } from "solid-js";
-import { hydrate } from "@solidjs/web";
+import { createEffect, createRoot, createSignal, flush, isHydrating, onCleanup } from "solid-js";
+import { hydrate, render } from "@solidjs/web";
 import {
   bootHy,
   hydrationInProgress,
@@ -605,6 +605,27 @@ describe("GH6 — disposing a root during its module preload cancels the deferre
       globalThis.reportError = prevReportError;
       spies.restore();
     }
+  });
+
+  test("a root replacing a cancelled preload at hydration end keeps its DOM", async () => {
+    const hy = bootHy({ r: { _assets: { "0": "/assets/A.js" } }, modules: {}, loading: {} });
+    const land = pendingPreload(hy, "0");
+    const host = document.body.appendChild(document.createElement("div"));
+    const replacement = document.createElement("span");
+    const events: string[] = [];
+    const dispose = hydrate(() => {
+      onCleanup(() => events.push(isHydrating() ? "claiming" : "cleanup"));
+      dispose();
+      onHydrationEnd(() => {
+        events.push("end");
+        disposers.push(render(() => replacement, host));
+      });
+      return null;
+    }, host);
+    land();
+    await macrotask();
+    expect(events).toEqual(["cleanup", "end"]);
+    expect(host.firstChild).toBe(replacement);
   });
 
   test("disposing a deferred root during its own render preserves claiming and tears down afterwards", async () => {

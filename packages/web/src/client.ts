@@ -2719,12 +2719,15 @@ export function hydrate(code, element, options = {}) {
       // Re-install this root's scope around its deferred render so it claims
       // exactly what it gathered (the same per-root pairing a late boundary
       // resume gets from captureBoundaryScope).
-      const registry = sharedConfig.registry;
-      const gather = sharedConfig.gather;
+      const { registry, gather } = sharedConfig;
       // This root has claimed nothing yet; another root finishing must not
       // end hydration for the page (preload-hold.spec.tsx).
       const release = sharedConfig.holdHydration?.();
       let disposer, disposed, settled;
+      function receiveDisposer(dispose) {
+        if (disposed) dispose();
+        else disposer = dispose;
+      }
       p.then(
         () => {
           if (disposed) return;
@@ -2732,15 +2735,17 @@ export function hydrate(code, element, options = {}) {
           sharedConfig.registry = registry;
           sharedConfig.gather = gather;
           sharedConfig.hydrating = true;
-          let d;
           try {
-            d = mount();
+            let d;
+            try {
+              d = mount();
+            } finally {
+              sharedConfig.hydrating = false;
+            }
+            receiveDisposer(d);
           } finally {
-            sharedConfig.hydrating = false;
             release?.();
           }
-          if (disposed) d();
-          else disposer = d;
         },
         err => {
           if (disposed) return;
@@ -2772,9 +2777,7 @@ export function hydrate(code, element, options = {}) {
           }
           console.error("Hydration module preload failed, falling back to client render:", err);
           if (disposed) return;
-          const d = mount();
-          if (disposed) d();
-          else disposer = d;
+          receiveDisposer(mount());
         }
       );
       // A root disposed while it waits must not render later (preload-hold.spec.tsx).
