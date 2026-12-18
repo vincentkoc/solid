@@ -966,6 +966,26 @@ describe("Tagged JSX Integration Tests", () => {
         dispose();
       }));
 
+    it("renders mixed-case HTML template children into their content fragment", () =>
+      createRoot(dispose => {
+        const top = (value: string) =>
+          htmlTag`<tEmPlAtE><button data-value=${value}></button></tEmPlAtE>` as HTMLTemplateElement;
+        const nested = (value: string) =>
+          (
+            htmlTag`<div>
+              <tEmPlAtE><button data-value=${value}></button></tEmPlAtE>
+            </div>` as Element
+          ).firstElementChild as HTMLTemplateElement;
+        for (const view of [top, nested]) {
+          for (const value of ["first", "cached"]) {
+            const template = view(value);
+            expect(template.childNodes).toHaveLength(0);
+            expect(template.content.firstElementChild!.getAttribute("data-value")).toBe(value);
+          }
+        }
+        dispose();
+      }));
+
     it("walks foreign elements named template through their ordinary children", () =>
       createRoot(dispose => {
         const view = (value: string) =>

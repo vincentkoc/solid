@@ -57,7 +57,9 @@ function createHtml() {
   };
 
   const templateContent = (name: string, element: Element) =>
-    name === "template" && element.namespaceURI === HTML_NS
+    (name === "template" ||
+      (name.toLowerCase() === "template" && document.contentType === "text/html")) &&
+    element.namespaceURI === HTML_NS
       ? (element as HTMLTemplateElement).content
       : undefined;
 
