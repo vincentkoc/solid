@@ -22,6 +22,27 @@ describe("class hydration", () => {
     container.innerHTML = "";
   });
 
+  test.each(["left\u00a0right", "\v", "\ufeffedge", "a\fb"])(
+    "removes exactly the server class tokens for %j",
+    key => {
+      container.innerHTML = '<div _hk="0"></div>';
+      const element = container.firstElementChild!;
+      element.setAttribute("class", key);
+      const expected = [...element.classList];
+      const [enabled, setEnabled] = createSignal(true);
+      const classes = () => ({ [key]: enabled() });
+      dispose = hydrate(() => <div class={classes()} />, container);
+      flush();
+      expect(container.firstElementChild).toBe(element);
+      setEnabled(false);
+      flush();
+      expect([...element.classList]).toEqual([]);
+      setEnabled(true);
+      flush();
+      expect([...element.classList]).toEqual(expected);
+    }
+  );
+
   test("updates an object value after an in-place mutation", () => {
     const classes = { before: true, after: false };
     const [value, setValue] = createSignal(classes, { equals: false });

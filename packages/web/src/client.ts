@@ -3097,7 +3097,7 @@ function classListToObject(classList) {
     for (let i = 0, len = keys.length; i < len; i++) {
       const key = keys[i];
       if (!classList[key]) continue;
-      const classNames = key.trim().split(/\s+/);
+      const classNames = key.split(/[\t\n\f\r ]+/);
       for (let j = 0, nameLen = classNames.length; j < nameLen; j++)
         classNames[j] && (result[classNames[j]] = true);
     }
