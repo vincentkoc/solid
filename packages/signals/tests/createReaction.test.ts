@@ -4,6 +4,7 @@ import {
   createRoot,
   createSignal,
   flush,
+  onCleanup,
   resetErrorHalt
 } from "../src/index.js";
 
@@ -32,6 +33,29 @@ describe("createReaction", () => {
     setSign("everything");
     flush();
     expect(count).toBe(2);
+  });
+
+  test("a hook disposing its reaction's parent waits for the whole arm", () => {
+    const events: string[] = [];
+    let stopParent = () => {};
+    const [source] = createSignal(0, {
+      unobserved() {
+        stopParent();
+        events.push("returned");
+      }
+    });
+    const track = createRoot(stop => {
+      stopParent = stop;
+      onCleanup(() => events.push("parent"));
+      return createReaction(() => {});
+    });
+    track(() => {
+      onCleanup(() => events.push("arm"));
+      createRoot(() => onCleanup(() => events.push("child")));
+      source();
+    });
+    track(() => {});
+    expect(events).toEqual(["child", "arm", "parent", "returned"]);
   });
 
   test("fires and disposes cleanly when the rerun tracks zero dependencies", () => {
