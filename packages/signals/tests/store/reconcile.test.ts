@@ -1141,6 +1141,29 @@ test.each([false, true])(
   }
 );
 
+test("reads the incoming shallow row before requesting target length", () => {
+  let armed = false;
+  const target = new Proxy([] as number[], {
+    get(array, key, receiver) {
+      if (key === "length" && armed) throw new Error("early length read");
+      return Reflect.get(array, key, receiver);
+    }
+  });
+  const [rows, set] = createStore(target, { shallow: true });
+  const incoming = [9];
+  Object.defineProperty(incoming, 0, {
+    get() {
+      armed = false;
+      return 9;
+    }
+  });
+  armed = true;
+  set(reconcile(incoming, null));
+  flush();
+  expect(rows.length).toBe(1);
+  expect(rows[0]).toBe(9);
+});
+
 test.each(["array", "record"] as const)("reads each shallow %s replacement value once", shape => {
   const initial = shape === "array" ? [0] : { 0: 0 };
   const incoming = shape === "array" ? [0] : { 0: 0 };
