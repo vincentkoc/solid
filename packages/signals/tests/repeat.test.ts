@@ -1,6 +1,8 @@
 import {
   createEffect,
   createRoot,
+  isDisposed,
+  getOwner,
   createSignal,
   createStore,
   flush,
@@ -325,6 +327,306 @@ it.each([false, true])(
     expect(retired).toEqual([first, second]);
   }
 );
+
+it("reuses only shared indexes when fractional windows intersect", () => {
+  const [from, setFrom] = createSignal(0);
+  const cleaned: number[] = [];
+  const { view, dispose } = createRoot(dispose => ({
+    dispose,
+    view: repeat(
+      () => 2,
+      index => {
+        onCleanup(() => cleaned.push(index));
+        return { index };
+      },
+      { from }
+    )
+  }));
+
+  expect(view().map(row => row.index)).toEqual([0, 1]);
+  setFrom(0.5);
+  flush();
+  const half = view();
+  expect(half.map(row => row.index)).toEqual([0.5, 1.5]);
+  expect(cleaned).toEqual([0, 1]);
+  setFrom(1.5);
+  flush();
+  expect(view()[0]).toBe(half[1]);
+  expect(view().map(row => row.index)).toEqual([1.5, 2.5]);
+  expect(cleaned).toEqual([0, 1, 0.5]);
+  dispose();
+  expect([...cleaned].sort((a, b) => a - b)).toEqual([0, 0.5, 1, 1.5, 2.5]);
+});
+
+it("retains an equal numeric index when adjacent fractional offsets round differently", () => {
+  const [from, setFrom] = createSignal(0.3);
+  const retired: number[] = [];
+  const { view, dispose } = createRoot(dispose => ({
+    dispose,
+    view: repeat(
+      () => 2,
+      index => {
+        onCleanup(() => retired.push(index));
+        return { index };
+      },
+      { from }
+    )
+  }));
+  const [first, second] = view();
+  setFrom(0.1 + 0.2);
+  flush();
+  expect(view()[0]).not.toBe(first);
+  expect(view()[0].index).toBe(0.1 + 0.2);
+  expect(view()[1]).toBe(second);
+  expect(retired).toEqual([0.3]);
+  dispose();
+  expect([...retired].sort((a, b) => a - b)).toEqual([0.3, 0.1 + 0.2, 1.3]);
+});
+
+it.each([2, 3])("recreates %i fractional rows after a disjoint integer window", count => {
+  const [window, setWindow] = createSignal([-0.4, 1]);
+  const retired: { index: number }[] = [];
+  const { view, dispose } = createRoot(dispose => ({
+    dispose,
+    view: repeat(
+      () => window()[1],
+      index => {
+        const row = { index };
+        onCleanup(() => retired.push(row));
+        return row;
+      },
+      { from: () => window()[0] }
+    )
+  }));
+  try {
+    const first = view()[0];
+    setWindow([-2, 2]);
+    flush();
+    const integers = view();
+    expect(integers.map(row => row.index)).toEqual([-2, -1]);
+    expect(retired).toEqual([first]);
+    setWindow([-0.4, count]);
+    flush();
+    const fractional = view();
+    expect(fractional.map(row => row.index)).toEqual([-0.4, 0.6, 1.6].slice(0, count));
+    expect(fractional[0]).not.toBe(first);
+    expect(retired).toEqual([first, ...integers]);
+    setWindow([10, 1]);
+    flush();
+    expect(view().map(row => row.index)).toEqual([10]);
+    expect(retired).toEqual([first, ...integers, ...fractional]);
+  } finally {
+    dispose();
+  }
+});
+
+it("disposes departing fractional rows in the order their indexes were visited", () => {
+  const [window, setWindow] = createSignal([0.4, 3]);
+  const made: number[] = [];
+  const closed: number[] = [];
+  const { dispose, view } = createRoot(dispose => ({
+    dispose,
+    view: repeat(
+      () => window()[1],
+      index => {
+        made.push(index);
+        onCleanup(() => closed.push(index));
+        return index;
+      },
+      { from: () => window()[0] }
+    )
+  }));
+  try {
+    view();
+    const first = made.slice();
+    expect(first).toHaveLength(3);
+    setWindow([-4, 1]);
+    flush();
+    expect(view()).toEqual([-4]);
+    expect(closed).toEqual(first);
+  } finally {
+    dispose();
+  }
+  expect(closed).toEqual(made);
+});
+
+it("distinguishes adjacent callback indexes that subtract to the same slot", () => {
+  const [window, setWindow] = createSignal([-1.8, 5]);
+  const { dispose, view } = createRoot(dispose => ({
+    dispose,
+    view: repeat(
+      () => window()[1],
+      index => ({ index }),
+      { from: () => window()[0] }
+    )
+  }));
+  try {
+    const previous = view()[2];
+    expect(previous.index).toBe(0.19999999999999996);
+    setWindow([-1.7999999999999998, 3]);
+    flush();
+    const next = view()[2];
+    expect(next.index).toBe(0.20000000000000018);
+    expect(next).not.toBe(previous);
+  } finally {
+    dispose();
+  }
+});
+
+it("keeps retained fractional rows when a new mapper throws", () => {
+  const [window, setWindow] = createSignal([0.5, 2]);
+  const failure = new Error("row unavailable");
+  const made: { index: number }[] = [];
+  const closed: { index: number }[] = [];
+  let fail = true;
+  const { view, dispose } = createRoot(dispose => ({
+    dispose,
+    view: repeat(
+      () => window()[1],
+      index => {
+        const row = { index };
+        made.push(row);
+        onCleanup(() => closed.push(row));
+        if (index === 3.5 && fail) throw failure;
+        return row;
+      },
+      { from: () => window()[0] }
+    )
+  }));
+  try {
+    const initial = view();
+    setWindow([1.5, 3]);
+    flush();
+    let thrown: unknown;
+    try {
+      view();
+    } catch (error) {
+      thrown = error;
+    }
+    expect((thrown as Error | undefined)?.cause).toBe(failure);
+    expect(closed).toEqual(made.slice(2));
+    expect(closed).toHaveLength(2);
+    fail = false;
+    setWindow([1.5, 4]);
+    flush();
+    const retried = view();
+    expect(retried[0]).toBe(initial[1]);
+    expect(retried[1]).not.toBe(made[2]);
+    expect(closed).toEqual([made[2], made[3], initial[0]]);
+    expect(retried.map(row => row.index)).toEqual([1.5, 2.5, 3.5, 4.5]);
+  } finally {
+    dispose();
+  }
+  expect(new Set(closed)).toEqual(new Set(made));
+  expect(closed).toHaveLength(made.length);
+});
+
+it("keeps the committed owner when rollback crosses rounded fractional indexes", () => {
+  const [window, setWindow] = createSignal([0.3, 1]);
+  const closed: number[] = [];
+  const failure = new Error("row failed");
+  const { view, dispose } = createRoot(dispose => ({
+    dispose,
+    view: repeat(
+      () => window()[1],
+      index => {
+        const owner = getOwner()!;
+        onCleanup(() => closed.push(index));
+        if (index === 1.3) throw failure;
+        return { index, owner };
+      },
+      { from: () => window()[0] }
+    )
+  }));
+  try {
+    const committed = view()[0];
+    setWindow([-1.7, 5]);
+    flush();
+    let thrown: unknown;
+    try {
+      view();
+    } catch (error) {
+      thrown = error;
+    }
+    expect((thrown as Error | undefined)?.cause).toBe(failure);
+    expect(closed).toEqual([-1.7, -0.7, 0.30000000000000004, 1.3]);
+    expect(isDisposed(committed.owner)).toBe(false);
+    setWindow([0.3, 1]);
+    flush();
+    expect(view()[0]).toBe(committed);
+  } finally {
+    dispose();
+  }
+  expect(closed).toEqual([-1.7, -0.7, 0.30000000000000004, 1.3, 0.3]);
+});
+
+it("rolls back newly mapped fractional rows inside the numeric overlap", () => {
+  const [window, setWindow] = createSignal([-2, 2]);
+  const failure = new Error("new row failed");
+  const closed: number[] = [];
+  let fail = true;
+  const { view, dispose } = createRoot(dispose => ({
+    dispose,
+    view: repeat(
+      () => window()[1],
+      index => {
+        onCleanup(() => closed.push(index));
+        if (fail && index === 0.6) throw failure;
+        return index;
+      },
+      { from: () => window()[0] }
+    )
+  }));
+  try {
+    expect(view()).toEqual([-2, -1]);
+    setWindow([-0.4, 3]);
+    flush();
+    let thrown: unknown;
+    try {
+      view();
+    } catch (error) {
+      thrown = error;
+    }
+    expect((thrown as Error | undefined)?.cause).toBe(failure);
+    expect(closed).toEqual([-0.4, 0.6]);
+    fail = false;
+    setWindow([-0.4, 3]);
+    flush();
+    expect(view()).toEqual([-0.4, 0.6, 1.6]);
+    expect(closed).toEqual([-0.4, 0.6, -2, -1]);
+  } finally {
+    dispose();
+  }
+});
+
+it("can shift again after crossing fractional origins with different rounding", () => {
+  const [from, setFrom] = createSignal(-1.5e-16);
+  const disposed: number[] = [];
+  const created: number[] = [];
+  const { view, dispose } = createRoot(dispose => ({
+    dispose,
+    view: repeat(
+      () => 1,
+      index => {
+        created.push(index);
+        onCleanup(() => disposed.push(index));
+        return { index };
+      },
+      { from }
+    )
+  }));
+  try {
+    view();
+    for (const start of [0.1 + 0.2, 0]) {
+      setFrom(start);
+      flush();
+      view();
+    }
+  } finally {
+    dispose();
+  }
+  expect(disposed.slice().sort((a, b) => a - b)).toEqual(created.slice().sort((a, b) => a - b));
+});
 
 it("retains a row reached by incrementing a fractional offset", () => {
   const [window, setWindow] = createSignal([-1.5e-16, 3]);

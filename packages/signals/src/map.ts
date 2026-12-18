@@ -802,6 +802,14 @@ function updateRepeatRows<MappedItem>(
     createFallback(this);
     return;
   }
+  const shift =
+    this._len > 0 &&
+    from !== this._offset &&
+    Number.isFinite(from) &&
+    Number.isFinite(this._offset) &&
+    (!Number.isInteger(from) || !Number.isInteger(this._offset))
+      ? { retained: new Set<Root>(), created: new Set<Root>() }
+      : undefined;
   const wide =
     (Number.isInteger(from) && Math.abs(from) + newLen > Number.MAX_SAFE_INTEGER) ||
     (Number.isInteger(this._offset) &&
@@ -820,33 +828,62 @@ function updateRepeatRows<MappedItem>(
 
   const mappings: MappedItem[] = new Array(newLen);
   const nodes: Root[] = new Array(newLen);
-  for (let i = keepStart; i < keepEnd; i++) {
-    nodes[i - start] = this._nodes[i - oldStart];
-    mappings[i - start] = this._mappings[i - oldStart];
-  }
+  if (!shift)
+    for (let i = keepStart; i < keepEnd; i++) {
+      nodes[i - start] = this._nodes[i - oldStart];
+      mappings[i - start] = this._mappings[i - oldStart];
+    }
+  let oldIndex = oldStart;
   let i = start;
   try {
     for (; i < to; i++) {
-      if (i >= keepStart && i < keepEnd) continue;
-      mappings[i - start] = runWithOwner<MappedItem>((nodes[i - start] = createOwner()), () =>
+      if (i >= keepStart && i < keepEnd) {
+        if (!shift) continue;
+        while (oldIndex < i) oldIndex++;
+        if (oldIndex === i) {
+          const slot = i - oldStart;
+          const owner = this._nodes[slot];
+          if (owner && Object.prototype.hasOwnProperty.call(this._nodes, slot)) {
+            shift.retained.add(owner);
+            nodes[i - start] = owner;
+            mappings[i - start] = this._mappings[slot];
+            continue;
+          }
+        }
+      }
+      const owner = (nodes[i - start] = createOwner());
+      shift?.created.add(owner);
+      mappings[i - start] = runWithOwner<MappedItem>(owner, () =>
         this._map(start === from ? i : from + i)
       )!;
     }
   } catch (err) {
-    const created: Root[] = [];
+    if (shift) rollbackRows(err, Array.from(shift.created));
+    const provisional: Root[] = [];
     for (let j = start; ; j++) {
       if (j < keepStart || j >= keepEnd) {
         const node = nodes[j - start];
-        if (node) created.push(node);
+        if (node) provisional.push(node);
       }
       if (j === i) break;
     }
-    rollbackRows(err, created);
+    rollbackRows(err, provisional);
   }
 
   // commit: dispose the previous fallback or the rows leaving the window
   if (this._len === 0) this._nodes[0]?.dispose();
-  else
+  else if (shift) {
+    for (let i = oldStart; i < prevTo; i++) {
+      const slot = i - oldStart;
+      if (Object.prototype.hasOwnProperty.call(this._nodes, slot)) {
+        const owner = this._nodes[slot];
+        if (owner && !shift.retained.has(owner)) {
+          shift.retained.add(owner);
+          owner.dispose();
+        }
+      }
+    }
+  } else
     for (let i = oldStart; i < prevTo; i++)
       if (separate || i < start || i >= to) this._nodes[i - oldStart].dispose();
   this._mappings = mappings;
