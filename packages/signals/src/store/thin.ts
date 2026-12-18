@@ -8,6 +8,7 @@
 import { checkForeignRead } from "../core/copies.js";
 import { forEachDependent } from "../core/async.js";
 import {
+  isObject,
   $REFRESH,
   CONFIG_GUESS,
   CONFIG_HELD,
@@ -308,8 +309,7 @@ let directCommit = false;
 const thinProxies = new WeakSet<object>();
 /** A thin store proxy (asked without a trap: another engine's proxy would
  * answer a symbol read with a node). */
-export const isThin = (v: any): boolean =>
-  v !== null && typeof v === "object" && v[$THIN] !== undefined;
+export const isThin = (v: any): boolean => isObject(v) && v[$THIN] !== undefined;
 export function thinWrap(v: any, fam: StoreFamily | null = null, u: Target | null = null): any {
   const map: WeakMap<object, any> = fam?.map ?? targets;
   let t: Target | undefined = map.get(v);
@@ -1103,7 +1103,7 @@ function thinSlice(this: any, s?: number, e?: number): any[] {
   for (let i = 0, v, wrapped, node: any; i < n; i++) {
     if (lean && (node = t.n?.[i]) !== undefined) {
       v = tracked ? read(node) : peek(node, t, 1);
-      if (v === null || typeof v !== "object") {
+      if (!isObject(v)) {
         if (v !== ABSENT) {
           c[i] = v;
           continue;
@@ -1253,7 +1253,7 @@ const BASE: ProxyHandler<any> = {
     if ((node._config & (CONFIG_HELD | CONFIG_GUESS)) === CONFIG_HELD && t._fam !== null)
       pairLate(t, node);
     const v = frameRead(t, node, tracked);
-    if (v === null || typeof v !== "object")
+    if (!isObject(v))
       // A removed own key reads what the prototype says (#4674 ruling).
       return v !== ABSENT
         ? v
@@ -1902,8 +1902,7 @@ function keyAt(keyFn: (v: any) => any, pt: Target): any {
   const k = (keyFn as any).k;
   if (k !== undefined && pt.c === null && pt.o === null) {
     const v = valueOf(pt, k);
-    if (v === ABSENT ? !(k in pt.v) : v === null || typeof v !== "object")
-      return v === ABSENT ? undefined : v;
+    if (v === ABSENT ? !(k in pt.v) : !isObject(v)) return v === ABSENT ? undefined : v;
   }
   return keyFn(pt.p);
 }
@@ -1928,7 +1927,7 @@ function merge(
     }
     return nv;
   }
-  if (typeof nv !== "object" || nv === null) return nv;
+  if (!isObject(nv)) return nv;
   // A row nothing ever wrapped has no identity or readers to keep.
   if (t._fam === null && map.get(pv) === undefined && !isThin(nv)) return nv;
   if (kept(t, next, map, pv, nv)) return pv;
@@ -2028,11 +2027,11 @@ function reconcileTarget(
       let pv = i < len ? cur : undefined;
       // The same raw at the same slot, its row unmoved by a write: the
       // write would be a no-op and there is nothing below to diff.
-      if (cur === nv && (typeof nv !== "object" || nv === null || !map.get(nv)?.w)) continue;
+      if (cur === nv && (!isObject(nv) || !map.get(nv)?.w)) continue;
       // The source last merged into the row at this slot, re-sent and
       // nothing written since: no pairing or diff (`merge`'s identity skip,
       // and the slot keeps its row, so the write is a no-op).
-      if (nv !== null && typeof nv === "object" && kept(t, next, map, pv, nv)) continue;
+      if (isObject(nv) && kept(t, next, map, pv, nv)) continue;
       const nk = keyFn !== null && isWrappable(nv) ? keyFn(nv) : undefined;
       if (
         nk !== undefined &&
@@ -2109,7 +2108,7 @@ function reconcileTarget(
           key,
           new Box({ value: nv, writable: true, enumerable: false, configurable: true })
         );
-    } else if (typeof nv !== "object" || nv === null) {
+    } else if (!isObject(nv)) {
       if (pv !== nv) write(t, key, nv, t._fam === null ? pv : write);
     } else if (pv !== nv || map.get(nv)?.w) {
       const m = merge(t, next, map, keyFn, pv === ABSENT ? undefined : pv, nv);
@@ -2216,7 +2215,7 @@ export function thinSnapshot(
   function visit(value: any, family: StoreFamily | null, accept: Update): void {
     if (isThin(value)) family = value[$THIN]._fam;
     const raw = unwrapThin(value);
-    if (!isObj(raw)) return accept(raw);
+    if (!isObject(raw)) return accept(raw);
     const t: Target | undefined = ((family?.map as any) ?? targets).get(raw);
     if (t === undefined) return accept(raw);
     if (seen.has(raw)) {
@@ -2254,7 +2253,7 @@ export function thinSnapshot(
             else {
               const iv = valueOf(it, k);
               const sc =
-                t.r && isObj(iv)
+                t.r && isObject(iv)
                   ? rowChains.get(t)?.get((((it._fam?.map as any) ?? targets).get(iv) as Target)?.p)
                   : subChains.get(t)?.get(k);
               if (sc !== undefined && unwrapThin(sc.c) === iv) child = sc.p;
@@ -2302,7 +2301,7 @@ export function thinSnapshot(
             setProp(copy, raw, k, v);
             return;
           }
-          if (isObj(v)) {
+          if (isObject(v)) {
             visit(v, family, result => {
               receive(k, v, result);
               const listeners = waiting?.get(result);
@@ -2376,7 +2375,6 @@ function plainData(o: any, r: boolean): boolean {
 }
 /** Tracking copy: subscribes to every reachable key set and value, and
  * returns snapshot()'s copy (its shape and identity). */
-const isObj = (v: any): boolean => v !== null && typeof v === "object";
 export function thinDeep(value: any): any {
   const each = createStoreTraversal();
   const seen = new Set<Target>();
@@ -2396,12 +2394,12 @@ export function thinDeep(value: any): any {
         if (
           n !== undefined &&
           n._x === null &&
-          !isObj(n._value) &&
-          (n._pendingValue === NOT_PENDING || !isObj(n._pendingValue))
+          !isObject(n._value) &&
+          (n._pendingValue === NOT_PENDING || !isObject(n._pendingValue))
         )
           return;
         const c = valueOf(t, k);
-        if (c !== null && typeof c === "object" && !(c instanceof Box)) walk(child(t, c));
+        if (isObject(c) && !(c instanceof Box)) walk(child(t, c));
       });
       return;
     }

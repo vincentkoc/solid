@@ -5,7 +5,7 @@
  * its own field nodes. Installed by thinOptimistic.ts, so a bundle without
  * optimistic stores carries none of this.
  */
-import { CONFIG_GUESS, CONFIG_HELD, NOT_PENDING } from "../core/constants.js";
+import { isObject, CONFIG_GUESS, CONFIG_HELD, NOT_PENDING } from "../core/constants.js";
 import { forEachDependent } from "../core/async.js";
 import { context, read, untrack } from "../core/core.js";
 import { attrHooks } from "../core/attribution-hooks.js";
@@ -48,7 +48,6 @@ import {
 } from "./thin.js";
 import { isWrappable } from "./types.js";
 
-const isObj = (v: any): boolean => v !== null && typeof v === "object";
 /** A list key's index: -1 for `length`, -2 for any other key. */
 const ix = (key: PropertyKey): number =>
   typeof key === "number" ? key : key === "length" ? -1 : isIndex(key) ? +key : -2;
@@ -133,7 +132,7 @@ function get(t: Target, i: number, tracked: boolean): any {
   return v === ABSENT ? undefined : shown(t, i, v);
 }
 function shown(t: Target, i: number, v: any): any {
-  if (!isObj(v)) return v;
+  if (!isObject(v)) return v;
   const p = child(t, v);
   if ((__OBSERVE__ && attrHooks !== null) || signalHook !== null) noteParent(p, t, i);
   return p;
@@ -173,7 +172,7 @@ function write(t: Target, i: number, v: any): void {
       const pk = kf && isWrappable(p) ? keyOf(t._fam!.map as any, kf, p) : undefined;
       if (pk !== undefined && p !== v && isWrappable(v) && !isThin(v) && kf!(v) === pk)
         return replace(wrap(p, t._fam, t)[$THIN], v);
-      if (t.da === null && !isObj(p) && !isObj(v) && p !== ABSENT && v !== ABSENT) {
+      if (t.da === null && !isObject(p) && !isObject(v) && p !== ABSENT && v !== ABSENT) {
         let c = t.n?.[i];
         if (Object.is(c !== undefined ? peek(c, t, 1) : p, v)) return;
         if (c === undefined) {
