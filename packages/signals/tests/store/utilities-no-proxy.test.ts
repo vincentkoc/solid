@@ -122,6 +122,138 @@ describe("merge/omit without Proxy", () => {
     expect(Object.keys(byRule).sort()).toEqual(["as", "class", "count"]);
   });
 
+  test("omit preserves visible symbol descriptors and filters symbols by identity", () => {
+    const keep = Symbol("prop");
+    const hide = Symbol("prop");
+    const source = { id: 1, [keep]: 2, [hide]: 3 };
+    Object.defineProperty(source, keep, { enumerable: false, writable: false });
+
+    const byKey = omit(source, hide);
+    expect(Reflect.ownKeys(byKey)).toEqual(["id", keep]);
+    expect(Object.getOwnPropertyDescriptor(byKey, keep)).toEqual(
+      Object.getOwnPropertyDescriptor(source, keep)
+    );
+    const seen: (string | symbol)[] = [];
+    const byPredicate = omit(source, key => {
+      seen.push(key);
+      return key === keep;
+    });
+    expect(seen).toEqual(["id", keep, hide]);
+    expect(Reflect.ownKeys(byPredicate)).toEqual(["id", hide]);
+    expect(byPredicate[hide]).toBe(3);
+  });
+
+  test("omit reads a supplied proxy's keys once and preserves its predicate order", () => {
+    const sym = Symbol();
+    let enumerations = 0;
+    const source = new Proxy(
+      { id: 1, [sym]: 2 },
+      {
+        ownKeys() {
+          enumerations++;
+          return [sym, "id"];
+        }
+      }
+    );
+    const seen: (string | symbol)[] = [];
+    const result = omit(source, key => {
+      seen.push(key);
+      return false;
+    });
+    expect(enumerations).toBe(1);
+    expect(seen).toEqual([sym, "id"]);
+    expect(result[sym]).toBe(2);
+
+    const reflection = Object.getOwnPropertyDescriptor(globalThis, "Reflect")!;
+    enumerations = 0;
+    seen.length = 0;
+    try {
+      delete (globalThis as Record<string, unknown>).Reflect;
+      omit(source, key => {
+        seen.push(key);
+        return false;
+      });
+    } finally {
+      Object.defineProperty(globalThis, "Reflect", reflection);
+    }
+    expect(enumerations).toBe(1);
+    expect(seen).toEqual(["id"]);
+  });
+
+  test("omit can copy names without globalThis, Reflect or a symbol enumerator", () => {
+    const realm = globalThis;
+    const saved = [
+      [realm, "globalThis"],
+      [realm, "Reflect"],
+      [Object, "getOwnPropertySymbols"]
+    ] as const;
+    const descriptors = saved.map(([obj, key]) => Object.getOwnPropertyDescriptor(obj, key)!);
+    let result;
+    try {
+      for (const [obj, key] of saved) delete (obj as Record<string, unknown>)[key];
+      result = omit({ value: 1, drop: 0 }, "drop");
+    } finally {
+      saved.forEach(([obj, key], i) => Object.defineProperty(obj, key, descriptors[i]));
+    }
+    expect(result).toEqual({ value: 1 });
+  });
+
+  test("omit skips symbols removed by the hiding predicate", () => {
+    const keep = Symbol();
+    const remove = Symbol();
+    const source: { id: number; [keep]: number; [remove]?: number } = {
+      id: 1,
+      [remove]: 2,
+      [keep]: 3
+    };
+    const seen: PropertyKey[] = [];
+    const result = omit(source, key => {
+      seen.push(key);
+      if (key === "id") delete source[remove];
+      return false;
+    });
+    expect(seen).toEqual(["id", remove, keep]);
+    expect(Reflect.ownKeys(result)).toEqual(["id", keep]);
+    expect(result[keep]).toBe(3);
+  });
+
+  test("omit reads the host key enumerator once with its receiver", () => {
+    const reflection = Reflect;
+    const global = Object.getOwnPropertyDescriptor(globalThis, "Reflect")!;
+    const descriptor = Object.getOwnPropertyDescriptor(reflection, "ownKeys")!;
+    const ownKeys = reflection.ownKeys;
+    let reads = 0;
+    let receiver: unknown;
+    let result;
+    try {
+      Object.defineProperty(globalThis, "Reflect", {
+        configurable: true,
+        get() {
+          delete (globalThis as Record<string, unknown>).Reflect;
+          return reflection;
+        }
+      });
+      Object.defineProperty(reflection, "ownKeys", {
+        configurable: true,
+        get() {
+          if (++reads > 1) return undefined;
+          const enumerate = function (this: unknown, source: object) {
+            receiver = this;
+            return ownKeys(source);
+          };
+          return Object.setPrototypeOf(enumerate, null);
+        }
+      });
+      result = omit({ id: 1 });
+    } finally {
+      Object.defineProperty(reflection, "ownKeys", descriptor);
+      Object.defineProperty(globalThis, "Reflect", global);
+    }
+    expect(reads).toBe(1);
+    expect(receiver).toBe(Reflect);
+    expect(result).toEqual({ id: 1 });
+  });
+
   test("the component chain resolves the same way it does through views", () => {
     const [label, setLabel] = createSignal("l");
     const user = {

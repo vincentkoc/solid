@@ -1147,14 +1147,25 @@ export function omit(props: any, ...keys: any[]): any {
     }
     return new Proxy(new OmitView(source, kind, hidden), omitTraps);
   }
-  const result: Record<string, any> = {};
-  const propNames = Object.getOwnPropertyNames(props);
-  const isHiddenKey: (key: string) => boolean =
+  const result: Record<string | symbol, any> = {};
+  let reflection: typeof Reflect | undefined;
+  let ownKeys: typeof Reflect.ownKeys | undefined;
+  try {
+    reflection = Reflect;
+    ownKeys = reflection.ownKeys;
+  } catch {
+    // Hosts without reflection use the string-key copy path.
+  }
+  const propNames =
+    typeof ownKeys === "function" && Object(props) === props
+      ? (Function.prototype.call.call(ownKeys, reflection, props) as (string | symbol)[])
+      : Object.getOwnPropertyNames(props);
+  const isHiddenKey: (key: string | symbol) => boolean =
     typeof hidden === "function"
       ? hidden
       : hidden.length > 4 && propNames.length > hidden.length
         ? (
-            blocked => (key: string) =>
+            blocked => (key: string | symbol) =>
               blocked.has(key)
           )(new Set(hidden))
         : key => hidden.includes(key);
@@ -1162,6 +1173,7 @@ export function omit(props: any, ...keys: any[]): any {
   for (const propName of propNames) {
     if (!isHiddenKey(propName)) {
       const desc = Object.getOwnPropertyDescriptor(props, propName)!;
+      if (typeof propName === "symbol" && !desc) continue;
       if (!desc.get && !desc.set && desc.enumerable && desc.writable && desc.configurable) {
         result[propName] = desc.value;
       } else if (desc.get || desc.set) {
