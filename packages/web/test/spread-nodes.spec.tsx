@@ -431,6 +431,47 @@ describe("sources array", () => {
     s.dispose();
   });
 
+  test("a present but undefined child shadows the earlier getter until the key is absent", () => {
+    const reads: string[] = [];
+    const earlier = {
+      get children() {
+        reads.push("earlier");
+        return "fallback";
+      }
+    };
+    const [present, setPresent] = createSignal(true);
+    const s = spreadInto([
+      earlier,
+      () => {
+        const fields = present() ? { children: undefined } : {};
+        return new Proxy(fields, {
+          has(target, key) {
+            if (key === "children") reads.push("has");
+            return Reflect.has(target, key);
+          },
+          get(target, key, receiver) {
+            if (key === "children") reads.push("get");
+            return Reflect.get(target, key, receiver);
+          }
+        });
+      }
+    ]);
+    try {
+      expect(s.el.textContent).toBe("");
+      expect(reads.splice(0)).toEqual(["has", "get"]);
+      setPresent(false);
+      flush();
+      expect(s.el.textContent).toBe("fallback");
+      expect(reads.splice(0)).toEqual(["has", "earlier"]);
+      setPresent(true);
+      flush();
+      expect(s.el.textContent).toBe("");
+      expect(reads).toEqual(["has", "get"]);
+    } finally {
+      s.dispose();
+    }
+  });
+
   test("ref in a sources array is applied once and diffed by identity", () => {
     const refFn = vi.fn();
     const [title, setTitle] = createSignal("t");
