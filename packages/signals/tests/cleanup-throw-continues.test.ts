@@ -154,6 +154,31 @@ describe("root dispose", () => {
     expect(() => flush()).not.toThrow();
   });
 
+  it.each([undefined, null, false, 0, ""])(
+    "rethrows the first falsy cleanup failure once (%j)",
+    value => {
+      const later = vi.fn(() => boom("later"));
+      const dispose = createRoot(stop => {
+        onCleanup(later);
+        onCleanup(() => {
+          throw value;
+        });
+        return stop;
+      });
+
+      const caught: unknown[] = [];
+      try {
+        dispose();
+      } catch (error) {
+        caught.push(error);
+      }
+      expect(caught).toStrictEqual([value]);
+      expect(later).toHaveBeenCalledOnce();
+      expect(dispose).not.toThrow();
+      expect(flush).not.toThrow();
+    }
+  );
+
   it("a throwing effect cleanup does not stop the owner's own cleanups", () => {
     const log: string[] = [];
     const dispose = createRoot(dispose => {
