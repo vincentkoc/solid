@@ -1614,6 +1614,113 @@ describe("Proxy invariant correctness", () => {
     expect([view.x, copy.x]).toEqual([1, 1]);
   });
 
+  test.each([false, true])(
+    "a chained snapshot reads the current getter value (tracked: %s)",
+    tracked => {
+      const receivers: object[] = [];
+      const { source, view, setView, setSource, read, dispose } = createRoot(dispose => {
+        const [source, setSource] = createStore({
+          n: 1,
+          get x() {
+            receivers.push(this);
+            return this.n;
+          }
+        });
+        const [view, setView] = createStore<{ n: number; readonly x?: number }>(() => source, {
+          n: 0
+        });
+        const read = tracked ? createMemo(() => view.x) : () => view.x;
+        return { source, view, setView, setSource, read, dispose };
+      });
+      try {
+        expect(read()).toBe(1);
+        setView(draft => {
+          draft.n = 2;
+        });
+        setSource(draft => {
+          draft.n = 9;
+        });
+        flush();
+        expect(read()).toBe(9);
+        receivers.length = 0;
+        const copy = snapshot(view);
+        expect([copy.n, copy.x]).toEqual([2, 9]);
+        expect(receivers).toHaveLength(1);
+        expect(receivers[0]).toBe(source);
+      } finally {
+        dispose();
+      }
+    }
+  );
+
+  test("a snapshot follows nested edits to a delegated getter result", () => {
+    const [source] = createStore({
+      kid: { n: 1 },
+      get value() {
+        return this.kid;
+      }
+    });
+    const [middle, edit] = createStore<typeof source>(() => source, source);
+    const [view] = createStore<typeof middle>(() => middle, middle);
+    edit(draft => {
+      draft.value.n = 2;
+    });
+    flush();
+    expect(snapshot(view).value.n).toBe(2);
+    expect(snapshot(middle).value.n).toBe(2);
+    expect(source.value.n).toBe(1);
+  });
+
+  test("a chained array snapshot follows its getter's edited row", () => {
+    const raw = [{ n: 0 }, { n: 1 }];
+    Object.defineProperty(raw, 0, {
+      get() {
+        return this[1];
+      },
+      enumerable: true,
+      configurable: true
+    });
+    const [source] = createStore(raw);
+    const [view, edit] = createStore<typeof raw>(() => source, []);
+    edit(draft => {
+      draft[0].n = 2;
+    });
+    flush();
+    expect(snapshot(view)[0].n).toBe(2);
+    expect(source[0].n).toBe(1);
+  });
+
+  test("a delegated child keeps its source family when the view stores the same raw row", () => {
+    const row = { n: 1 };
+    const [source] = createStore({ sourceRow: row });
+    const [view, edit] = createStore<{ sourceRow: typeof row; localRow?: typeof row }>(
+      () => source,
+      { sourceRow: row }
+    );
+    edit(draft => {
+      draft.localRow = row;
+    });
+    flush();
+    edit(draft => {
+      draft.localRow!.n = 9;
+    });
+    flush();
+    const copy = snapshot(view);
+    expect(copy.sourceRow).toBe(row);
+    expect(copy.localRow).not.toBe(copy.sourceRow);
+    expect([copy.sourceRow.n, copy.localRow?.n]).toEqual([1, 9]);
+  });
+
+  test("snapshotting a chained record preserves its untouched shared child", () => {
+    const row = { n: 1 };
+    const [base] = createStore({ left: row, right: row });
+    const [middle] = createStore<Partial<typeof base>>(() => base, {});
+    const [view] = createStore<Partial<typeof base>>(() => middle, {});
+    const copy = snapshot(view);
+    expect(copy.left).toBe(row);
+    expect(copy.right).toBe(copy.left);
+  });
+
   test("writing over an inherited property yields an own data descriptor and a safe snapshot", () => {
     // This used to return no descriptor, which also crashed snapshot().
     const proto = { label: "proto" };

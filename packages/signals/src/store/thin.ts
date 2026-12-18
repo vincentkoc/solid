@@ -663,7 +663,9 @@ function keysOf(t: Target): OwnKey[] {
     return keys;
   }
   if (t.c !== null) {
-    const out = keysOf(t.c[$THIN]).filter(key => valueOf(t, key) !== ABSENT);
+    const out = keysOf(t.c[$THIN]).filter(
+      key => n?.[key] === undefined || peek(n[key], t) !== ABSENT
+    );
     const at = out.length;
     if (n !== null)
       for (const key of Reflect.ownKeys(n))
@@ -2217,6 +2219,25 @@ function createStoreTraversal() {
   };
 }
 
+function snapshotSlot(t: Target, key: PropertyKey): any {
+  const node = t.n?.[key];
+  let value;
+  if (t.l && L!.ix(key) !== -2) value = valueOf(t, key);
+  else if (node !== undefined) value = peek(node, t);
+  else if (t.c !== null) value = DELEGATE;
+  else value = Reflect.get(t.v, key, t.p);
+
+  if (value === DELEGATE) {
+    const inherited = inner(t, () => snapshotSlot(t.c[$THIN], key));
+    const cached = t.r ? rowChains.get(t)?.get(inherited) : subChains.get(t)?.get(key);
+    return cached !== undefined && cached.c !== null && cached.c === inherited
+      ? cached.p
+      : inherited;
+  }
+  if (value instanceof Box) value = value.d.get ? value.d.get.call(t.p) : value.d.value;
+  return (((t._fam?.map as any) ?? targets).get(value) as Target | undefined)?.p ?? value;
+}
+
 /** Plain copy of the reader's frame; untouched subtrees keep source identity. */
 export function thinSnapshot(
   value: any,
@@ -2264,36 +2285,19 @@ export function thinSnapshot(
     };
 
     if (t.c !== null) {
-      const it: Target = t.c[$THIN];
       allocate();
       return each(
         keysOf(t),
         k => {
           if (t.r && k === "length") return;
-          let child: any;
-          let childFamily = family;
-          if (t.l && L!.ix(k) !== -2) child = valueOf(t, k);
-          else {
-            const node = t.n?.[k as any];
-            if (node !== undefined && peek(node, t) !== DELEGATE) child = valueOf(t, k);
-            else {
-              const iv = valueOf(it, k);
-              const sc =
-                t.r && isObject(iv)
-                  ? rowChains.get(t)?.get((((it._fam?.map as any) ?? targets).get(iv) as Target)?.p)
-                  : subChains.get(t)?.get(k);
-              if (sc !== undefined && unwrapThin(sc.c) === iv) child = sc.p;
-              else {
-                child = iv;
-                childFamily = it._fam;
-              }
-            }
-          }
-          visit(child, childFamily, result => {
+          const assign = (result: any) => {
             copy[k] = result;
             const listeners = waiting?.get(result);
             if (listeners) subscribe(raw, listeners, c => (copy[k] = c));
-          });
+          };
+          const member = snapshotSlot(t, k);
+          if (isThin(member)) visit(member, family, assign);
+          else assign(member);
         },
         () => accept(copy)
       );
