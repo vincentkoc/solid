@@ -8,6 +8,28 @@ use crate::shared::utils::{
     static_jsx_expression_value, trim_jsx_text,
 };
 
+pub(crate) fn static_ampersand_text(
+    ctx: &AstDomTransform<'_, '_>,
+    element: &JSXElement<'_>,
+    tag: &str,
+    children: &[JSXChild<'_>],
+) -> Option<String> {
+    if !matches!(tag, "script" | "style") || ctx.foreign_raw_text_spans.contains(&element.span) {
+        return None;
+    }
+    let mut text = String::new();
+    for child in children {
+        let JSXChild::ExpressionContainer(container) = child else {
+            return None;
+        };
+        if matches!(container.expression, JSXExpression::EmptyExpression(_)) {
+            continue;
+        }
+        text.push_str(&ctx.static_jsx_expression_value(&container.expression)?);
+    }
+    (text.contains('&') && !text.contains(['<', '\r', '\0', '\u{fffd}'])).then_some(text)
+}
+
 pub(crate) fn lower_static_native_template<'a>(
     ctx: &AstDomTransform<'a, '_>,
     element: &JSXElement<'a>,
@@ -71,6 +93,12 @@ pub(crate) fn lower_static_native_template<'a>(
     let children: &[JSXChild<'a>] = match (&children_replacement, &attribute_child) {
         (Some(child), _) | (_, Some(child)) => std::slice::from_ref(child),
         (None, None) => &element.children,
+    };
+    let children = if let Some(text) = static_ampersand_text(ctx, element, &tag_name, children) {
+        template.push_both(&text);
+        &[][..]
+    } else {
+        children
     };
     let last_element = ctx.find_last_element(children);
     let dropped = ctx.leading_line_break_end(&tag_name, children);

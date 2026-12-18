@@ -1200,6 +1200,25 @@ function staticAttribute(node: t.JSXElement, name: string): string | undefined {
   }
 }
 
+export function mayHaveForeignAncestor(path: NodePath<t.JSXElement>): boolean {
+  for (let p: NodePath | null = path; p; p = p.parentPath) {
+    if (!p.isJSXElement()) continue;
+    const name = getTagName(p.node);
+    if (isComponent(name)) continue;
+    const tag = name.toLowerCase();
+    const xmlns = staticAttribute(p.node, "xmlns");
+    if (
+      tag === "svg" ||
+      tag === "math" ||
+      xmlns === Namespaces.svg ||
+      xmlns === Namespaces.mathml ||
+      (p !== path && (SVGElements.has(name) || MathMLElements.has(name)))
+    )
+      return true;
+  }
+  return false;
+}
+
 /**
  * Whether an element parses in SVG/MathML (foreign) content, where `<style>`
  * and `<script>` are ordinary elements: their text is markup and character

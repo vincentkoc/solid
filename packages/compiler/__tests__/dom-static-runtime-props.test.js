@@ -430,6 +430,35 @@ describe.each(["babel", "oxc"])("%s", compiler => {
       expect(span.getAttribute("data-end")).toBe("ok");
     });
 
+    test("HTML script and style preserve ampersands in static expressions", async () => {
+      const source = `
+        export const seen = [];
+        const first = '"A&';
+        export const view = () => <main>
+          <script type="application/json" ref={el => seen.push(el.textContent)}>{first}{'B"'}</script>
+          <style>{'a::after { content: "&amp;"; }'}</style>
+          <template><script type="application/json">{'"R&D"'}</script></template>
+          <svg><style>{'/* A&B */'}</style></svg>
+          <p>{'A&amp;B'}</p>
+          <sVg><style>{'/* &amp; */'}</style></sVg>
+          <mAth><style>{'/* &amp; */'}</style></mAth>
+          <math><title><style>{'/* &amp; */'}</style></title></math>
+        </main>;`;
+      const { seen, view } = await loadModule(compile(compiler, hydratable, source));
+      const [script, style, template, svg, paragraph, mixedSvg, mixedMath, math] = view().children;
+      expect(seen).toEqual(['"A&B"']);
+      expect(JSON.parse(script.textContent)).toBe("A&B");
+      expect(style.textContent).toBe('a::after { content: "&amp;"; }');
+      expect(JSON.parse(template.content.firstElementChild.textContent)).toBe("R&D");
+      expect(svg.firstElementChild.textContent).toBe("/* A&B */");
+      expect(paragraph.textContent).toBe("A&amp;B");
+      for (const foreign of [mixedSvg, mixedMath, math]) {
+        const child = foreign.querySelector("style");
+        expect(child.namespaceURI).toBe(foreign.namespaceURI);
+        expect(child.textContent).toBe("/* &amp; */");
+      }
+    });
+
     test("a static select value after a sibling selects its option", () => {
       const { root, dispose } = mount("selectValue");
       try {

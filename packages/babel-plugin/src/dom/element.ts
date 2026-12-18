@@ -1464,6 +1464,24 @@ function findLastElement(children: JSXChildPath[], hydratable?: boolean): number
   return lastElement;
 }
 
+function staticAmpersandText(path: BabelPath<babelTypes.JSXElement>, tagName: string) {
+  if (
+    (tagName !== "script" && tagName !== "style") ||
+    (path.node as { _foreignContent?: boolean })._foreignContent
+  )
+    return;
+
+  let text = "";
+  for (const child of path.get("children")) {
+    if (!child.isJSXExpressionContainer()) return;
+    if (t.isJSXEmptyExpression(child.node.expression)) continue;
+    const value = getStaticExpression(child);
+    if (value === false || (typeof value === "string" && /[\uD800-\uDFFF]/u.test(value))) return;
+    text += value;
+  }
+  if (text.includes("&") && !/[<\r\0\uD800-\uDFFF\uFFFD]/u.test(text)) return text;
+}
+
 function transformChildren(
   path: BabelPath<babelTypes.JSXElement>,
   results: DOMTransformResult,
@@ -1473,6 +1491,12 @@ function transformChildren(
     tagName = getTagName(path.node),
     childPostExprs: babelTypes.Statement[] = [],
     i = 0;
+  const text = staticAmpersandText(path, tagName);
+  if (text !== undefined) {
+    results.template += text;
+    results.templateWithClosingTags += text;
+    return;
+  }
   const filteredChildren = filterChildren(path.get("children")),
     lastElement = findLastElement(filteredChildren, config.hydratable),
     droppedLineBreak = leadingLineBreakChildren(tagName, filteredChildren),

@@ -140,7 +140,16 @@ fn classify(element: &JSXElement<'_>, tag_name: &str) -> Namespace {
 /// Spans of the `<script>`/`<style>` elements in `program` that sit in
 /// foreign content.
 pub(crate) fn foreign_raw_text_spans(program: &Program<'_>) -> std::vec::Vec<Span> {
+    collect_raw_text_spans(program, false)
+}
+
+pub(crate) fn dom_foreign_raw_text_spans(program: &Program<'_>) -> std::vec::Vec<Span> {
+    collect_raw_text_spans(program, true)
+}
+
+fn collect_raw_text_spans(program: &Program<'_>, dom_template: bool) -> std::vec::Vec<Span> {
     struct Collector {
+        dom_template: bool,
         ancestors: std::vec::Vec<Namespace>,
         spans: std::vec::Vec<Span>,
     }
@@ -157,16 +166,30 @@ pub(crate) fn foreign_raw_text_spans(program: &Program<'_>) -> std::vec::Vec<Spa
             };
             if (tag_name == "script" || tag_name == "style")
                 && (has_foreign_xmlns(element)
-                    || self
-                        .ancestors
-                        .iter()
-                        .rev()
-                        .find(|ns| **ns != Namespace::Undecided)
-                        == Some(&Namespace::Foreign))
+                    || if self.dom_template {
+                        self.ancestors.contains(&Namespace::Foreign)
+                    } else {
+                        self.ancestors
+                            .iter()
+                            .rev()
+                            .find(|ns| **ns != Namespace::Undecided)
+                            == Some(&Namespace::Foreign)
+                    })
             {
                 self.spans.push(element.span);
             }
-            self.ancestors.push(classify(element, &tag_name));
+            let ns = if self.dom_template
+                && (tag_name.eq_ignore_ascii_case("svg")
+                    || tag_name.eq_ignore_ascii_case("math")
+                    || svg_elements(&tag_name)
+                    || mathml_elements(&tag_name)
+                    || has_foreign_xmlns(element))
+            {
+                Namespace::Foreign
+            } else {
+                classify(element, &tag_name)
+            };
+            self.ancestors.push(ns);
             walk::walk_jsx_element(self, element);
             self.ancestors.pop();
         }
@@ -175,6 +198,7 @@ pub(crate) fn foreign_raw_text_spans(program: &Program<'_>) -> std::vec::Vec<Spa
         }
     }
     let mut collector = Collector {
+        dom_template,
         ancestors: std::vec::Vec::new(),
         spans: std::vec::Vec::new(),
     };

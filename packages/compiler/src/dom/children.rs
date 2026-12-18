@@ -1,6 +1,6 @@
 use crate::dom::attrs::CloseTagContext;
 use crate::dom::element::{AstDomTransform, has_attribute_named, jsx_expression_to_expression};
-use crate::dom::static_template::lower_static_native_template;
+use crate::dom::static_template::{lower_static_native_template, static_ampersand_text};
 use crate::dom::template::InsertMarker;
 use crate::error::{Error, Result};
 use crate::shared::classify::check_length;
@@ -79,6 +79,10 @@ impl<'a> AstDomTransform<'a, '_> {
         operations: &mut std::vec::Vec<Statement<'a>>,
         dynamics: &mut crate::dom::dynamics::DynamicsBatch<'a>,
     ) -> Result<()> {
+        if let Some(text) = static_ampersand_text(self, element, tag_name, &element.children) {
+            template.push_both(&text);
+            return Ok(());
+        }
         let child_to_be_closed = self.child_close_context(tag_name, close_context);
         let last_element = self.find_last_element(&element.children);
         // Mirror of the Babel generate: when a parent hosts multiple dynamic

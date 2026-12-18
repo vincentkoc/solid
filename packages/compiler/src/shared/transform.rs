@@ -741,6 +741,7 @@ impl<'a> JsxTransform<'a> for AstDomTransform<'a, '_> {
     }
 
     fn scan_taken_names(&mut self, program: &Program<'a>) {
+        self.foreign_raw_text_spans = crate::ssr::foreign::dom_foreign_raw_text_spans(program);
         self.bindings.scan_taken_names(program);
         let built_ins = self.built_ins.clone();
         self.bindings.scan_builtin_shadowing(program, &built_ins);
@@ -903,6 +904,7 @@ impl<'a> JsxTransform<'a> for AstUniversalTransform<'a, '_> {
         // Dynamic mode routes native elements through the embedded DOM
         // transform, whose generators consult their own binding table.
         if let Some(dom) = &mut self.dynamic_dom {
+            dom.foreign_raw_text_spans = crate::ssr::foreign::dom_foreign_raw_text_spans(program);
             dom.bindings.scan_taken_names(program);
             let dom_built_ins = dom.built_ins.clone();
             dom.bindings.scan_builtin_shadowing(program, &dom_built_ins);
