@@ -2134,12 +2134,71 @@ function setProp(copy: any, raw: any, k: PropertyKey, v: any): void {
   else if (typeof k === "symbol" && !d.enumerable) return;
   else Object.defineProperty(copy, k, { ...d, value: v, configurable: true });
 }
+function createStoreTraversal() {
+  type Steps = Generator<OwnKey, void>;
+  type Frame = {
+    steps: Steps;
+    visit: (key: OwnKey) => void;
+    finish?: () => void;
+    parent?: Frame;
+  };
+  let depth = 0;
+  let stack: Frame | undefined;
+
+  function* steps(keys: OwnKey[], indexed: boolean): Steps {
+    if (indexed) {
+      for (let i = 0; i < keys.length; i++) yield keys[i];
+    } else {
+      for (const key of keys) yield key;
+    }
+  }
+
+  return (keys: OwnKey[], visit: (k: OwnKey) => void, finish?: () => void, indexed = false) => {
+    if (depth < 32) {
+      depth++;
+      try {
+        if (indexed) {
+          for (let i = 0; i < keys.length; i++) visit(keys[i]);
+        } else {
+          for (const key of keys) visit(key);
+        }
+        finish?.();
+      } finally {
+        depth--;
+      }
+      return;
+    }
+    const parent = stack;
+    stack = { steps: steps(keys, indexed), visit, finish, parent };
+    if (parent) return;
+    try {
+      while (stack) {
+        const current: Frame = stack;
+        const next = current.steps.next();
+        if (next.done) {
+          stack = current.parent;
+          current.finish?.();
+        } else current.visit(next.value);
+      }
+    } catch (cause) {
+      while (stack) {
+        try {
+          stack.steps.throw(cause);
+        } catch {}
+        stack = stack.parent;
+      }
+      throw cause;
+    }
+  };
+}
+
 /** Plain copy of the reader's frame; untouched subtrees keep source identity. */
 export function thinSnapshot(
   value: any,
   seen = new Map<object, any>(),
   fam: StoreFamily | null = isThin(value) ? value[$THIN]._fam : null
 ): any {
+  const each = createStoreTraversal();
   type Update = (copy: any) => void;
   let waiting: Map<object, Set<Update>> | undefined;
   let pending: Set<() => void> | undefined;
@@ -2154,17 +2213,17 @@ export function thinSnapshot(
     if (seen.get(parent) === undefined) watch(parent);
   }
 
-  function visit(value: any, family: StoreFamily | null): any {
+  function visit(value: any, family: StoreFamily | null, accept: Update): void {
     if (isThin(value)) family = value[$THIN]._fam;
     const raw = unwrapThin(value);
-    if (!isObj(raw)) return raw;
+    if (!isObj(raw)) return accept(raw);
     const t: Target | undefined = ((family?.map as any) ?? targets).get(raw);
-    if (t === undefined) return raw;
+    if (t === undefined) return accept(raw);
     if (seen.has(raw)) {
       const result = seen.get(raw);
-      if (result !== undefined) return result;
+      if (result !== undefined) return accept(result);
       watch(raw);
-      return raw;
+      return accept(raw);
     }
     seen.set(raw, undefined);
     let copy: any = null;
@@ -2182,35 +2241,43 @@ export function thinSnapshot(
     if (t.c !== null) {
       const it: Target = t.c[$THIN];
       allocate();
-      for (const k of keysOf(t)) {
-        if (t.r && k === "length") continue;
-        let child: any;
-        let childFamily = family;
-        if (t.l && L!.ix(k) !== -2) child = valueOf(t, k);
-        else {
-          const node = t.n?.[k as any];
-          if (node !== undefined && peek(node, t) !== DELEGATE) child = valueOf(t, k);
+      return each(
+        keysOf(t),
+        k => {
+          if (t.r && k === "length") return;
+          let child: any;
+          let childFamily = family;
+          if (t.l && L!.ix(k) !== -2) child = valueOf(t, k);
           else {
-            const iv = valueOf(it, k);
-            const sc =
-              t.r && isObj(iv)
-                ? rowChains.get(t)?.get((((it._fam?.map as any) ?? targets).get(iv) as Target)?.p)
-                : subChains.get(t)?.get(k);
-            if (sc !== undefined && unwrapThin(sc.c) === iv) child = sc.p;
+            const node = t.n?.[k as any];
+            if (node !== undefined && peek(node, t) !== DELEGATE) child = valueOf(t, k);
             else {
-              child = iv;
-              childFamily = it._fam;
+              const iv = valueOf(it, k);
+              const sc =
+                t.r && isObj(iv)
+                  ? rowChains.get(t)?.get((((it._fam?.map as any) ?? targets).get(iv) as Target)?.p)
+                  : subChains.get(t)?.get(k);
+              if (sc !== undefined && unwrapThin(sc.c) === iv) child = sc.p;
+              else {
+                child = iv;
+                childFamily = it._fam;
+              }
             }
           }
-        }
-        const result = visit(child, childFamily);
-        copy[k] = result;
-        const listeners = waiting?.get(result);
-        if (listeners) subscribe(raw, listeners, c => (copy[k] = c));
-      }
-      return copy;
+          visit(child, childFamily, result => {
+            copy[k] = result;
+            const listeners = waiting?.get(result);
+            if (listeners) subscribe(raw, listeners, c => (copy[k] = c));
+          });
+        },
+        () => accept(copy)
+      );
     }
 
+    const finish = () => {
+      if (copy === null) seen.set(raw, raw);
+      accept(copy ?? raw);
+    };
     const keys = keysOf(t);
     if ((t.pl ??= plainData(raw, t.r))) {
       const written = t.w;
@@ -2220,26 +2287,36 @@ export function thinSnapshot(
         observed!.forEach((value, key) => (copy[key] = value));
       };
       if (written) allocate();
-      for (let i = 0; i < keys.length; i++) {
-        const k = keys[i];
-        if (t.r && k === "length") continue;
-        const v = written ? valueOf(t, k) : raw[k];
-        if (v instanceof Box) {
-          if (copy === null) begin();
-          setProp(copy, raw, k, v);
-          continue;
-        }
-        const result = isObj(v) ? visit(v, family) : v;
+      const receive = (k: PropertyKey, v: any, result: any) => {
         if (copy === null && result !== v) begin();
         if (copy !== null) copy[k] = result;
         else observed!.set(k, result);
-        const listeners = waiting?.get(result);
-        if (listeners)
-          subscribe(raw, listeners, c => {
+      };
+      return each(
+        keys,
+        k => {
+          if (t.r && k === "length") return;
+          const v = written ? valueOf(t, k) : raw[k];
+          if (v instanceof Box) {
             if (copy === null) begin();
-            copy[k] = c;
-          });
-      }
+            setProp(copy, raw, k, v);
+            return;
+          }
+          if (isObj(v)) {
+            visit(v, family, result => {
+              receive(k, v, result);
+              const listeners = waiting?.get(result);
+              if (listeners)
+                subscribe(raw, listeners, c => {
+                  if (copy === null) begin();
+                  copy[k] = c;
+                });
+            });
+          } else receive(k, v, v);
+        },
+        finish,
+        true
+      );
     } else {
       const descriptors = t.w ? null : new Map<PropertyKey, PropertyDescriptor>();
       const start = (deferred: boolean) => {
@@ -2260,27 +2337,31 @@ export function thinSnapshot(
         }
       };
       if (t.w) start(false);
-      for (const k of keys) {
-        if (t.r && k === "length") continue;
-        const desc = Object.getOwnPropertyDescriptor(copy ?? raw, k);
-        if (copy === null && desc) descriptors!.set(k, desc);
-        if (!desc || !owns(desc, "value")) continue;
-        const result = visit(desc.value, family);
-        const put = (c: any, deferred: boolean) => {
-          start(deferred);
-          if (typeof k !== "symbol" || desc.enumerable)
-            Object.defineProperty(copy, k, { ...desc, value: c });
-        };
-        if (result !== desc.value) put(result, false);
-        const listeners = waiting?.get(result);
-        if (listeners) subscribe(raw, listeners, c => put(c, true));
-      }
+      each(
+        keys,
+        k => {
+          if (t.r && k === "length") return;
+          const desc = Object.getOwnPropertyDescriptor(copy ?? raw, k);
+          if (copy === null && desc) descriptors!.set(k, desc);
+          if (!desc || !owns(desc, "value")) return;
+          visit(desc.value, family, result => {
+            const put = (c: any, deferred: boolean) => {
+              start(deferred);
+              if (typeof k !== "symbol" || desc.enumerable)
+                Object.defineProperty(copy, k, { ...desc, value: c });
+            };
+            if (result !== desc.value) put(result, false);
+            const listeners = waiting?.get(result);
+            if (listeners) subscribe(raw, listeners, c => put(c, true));
+          });
+        },
+        finish
+      );
     }
-    if (copy === null) seen.set(raw, raw);
-    return copy ?? raw;
   }
 
-  const result = visit(value, fam);
+  let result;
+  visit(value, fam, top => (result = top));
   if (pending) for (const update of pending) update();
   return seen.get(result) ?? result;
 }
@@ -2297,6 +2378,7 @@ function plainData(o: any, r: boolean): boolean {
  * returns snapshot()'s copy (its shape and identity). */
 const isObj = (v: any): boolean => v !== null && typeof v === "object";
 export function thinDeep(value: any): any {
+  const each = createStoreTraversal();
   const seen = new Set<Target>();
   // The traps called directly: a Proxy's invariant checks cost as much again.
   const walk = (v: any) => {
@@ -2307,7 +2389,7 @@ export function thinDeep(value: any): any {
     // it, its key set's too): values and keys are read, not tracked.
     if (t._fam === null && t.c === null && !inDraft(t) && getObserver() !== null) {
       read((t.dv ??= slot(t, 0, isEqual, $DEEP)) as any);
-      for (const k of keysOf(t)) {
+      each(keysOf(t), k => {
         // A leaf's node outside any lane, primitive staged and committed:
         // nothing below it to walk (the frame value is one of the two).
         const n = t.n?.[k as any];
@@ -2317,14 +2399,14 @@ export function thinDeep(value: any): any {
           !isObj(n._value) &&
           (n._pendingValue === NOT_PENDING || !isObj(n._pendingValue))
         )
-          continue;
+          return;
         const c = valueOf(t, k);
         if (c !== null && typeof c === "object" && !(c instanceof Box)) walk(child(t, c));
-      }
+      });
       return;
     }
     const shell = { [$S]: t };
-    for (const k of ownKeysOf(t)) walk(BASE.get!(shell, k, t.p));
+    each(ownKeysOf(t), k => walk(BASE.get!(shell, k, t.p)));
   };
   walk(value);
   // One untracked frame for the copy, not one per value read.
