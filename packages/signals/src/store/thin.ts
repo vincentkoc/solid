@@ -221,6 +221,7 @@ interface Target {
   p: any;
   /** array? */
   r: boolean;
+  reconcileIndex?: () => number;
   /** derived-store family (projection), or null */
   _fam: StoreFamily | null;
   /** the family code reads these names */
@@ -1033,8 +1034,11 @@ function arrayLength(value: any): number {
 }
 
 function trimArray(t: Target, length: number, visited = 0): void {
-  for (let i = length, end = Math.max(visited, valueOf(t, "length")); i < end; i++)
-    write(t, i, ABSENT);
+  const current = +valueOf(t, "length");
+  let end = Math.max(visited, current);
+  if (t.reconcileIndex && typeof length === "number" && length < current)
+    end = Math.max(end, t.reconcileIndex());
+  for (let i = length; i < end; i++) write(t, i, ABSENT);
 }
 
 function writeLength(t: Target, length: number): void {
@@ -1972,46 +1976,20 @@ function nextArraySlot(next: any[], i: number, shallow = false): any {
   return present || value !== undefined ? value : ABSENT;
 }
 
-function reconcileTarget(
-  t: Target,
-  next: any,
-  keyFn: ((v: any) => any) | null,
-  root: 0 | 1 | 2
-): void {
-  const proxy = t.p;
-  // A derive returned a store: chain to it (#2941); a plain value ends a chain.
-  if (root === 1 && t._fam !== null) {
-    if (isThin(next) && next[$THIN]._fam !== t._fam) return (chainTo(t, next), answered(t));
-    if (t.c !== null) unchain(t);
-  }
-  next = unwrapThin(next);
-  if (next === t.v && t.n === null && !(t.l && (t.k !== null || t.da !== null))) return;
-  if (root && keyFn !== null) {
-    const k = keyFn(proxy);
-    if (k !== undefined && k !== keyFn(next)) {
-      if (root > 1)
-        throw new Error(__DEV__ ? "Cannot reconcile states with different identity" : "");
-      return replace(t, next);
-    }
-  }
-  if (t.s && t._fam === null) {
-    if (t.r) {
-      let i = 0;
+function reconcileArray(t: Target, next: any, keyFn: ((v: any) => any) | null): void {
+  let i = 0;
+  const plain = t._fam === null;
+  const previous = t.reconcileIndex;
+  const outer = previous?.() ?? 0;
+  if (plain) t.reconcileIndex = () => Math.max(outer, i);
+  try {
+    if (t.s && plain) {
       for (; i < next.length; i++) write(t, i, nextArraySlot(next, i, true));
       trimArray(t, next.length, i);
       write(t, "length", next.length);
-    } else {
-      for (const key of keysOf(t)) if (!owns(next, key)) write(t, key, ABSENT);
-      for (const key of ownOf(next)) {
-        const value = next[key];
-        rawThin(value);
-        write(t, key, value);
-      }
+      return;
     }
-    return;
-  }
-  const map: WeakMap<object, any> = (t._fam?.map as any) ?? targets;
-  if (t.r) {
+    const map: WeakMap<object, any> = (t._fam?.map as any) ?? targets;
     const len = curOf(t, "length");
     const sf = sentFor,
       ss = sentSet;
@@ -2023,7 +2001,6 @@ function reconcileTarget(
     // The old rows' keys from the first mismatch on (`keyOf` once per row).
     let oldKeys: any[] | null = null;
     let oldVals: any[] | null = null;
-    let i = 0;
     const savedHold = holdIn;
     try {
       try {
@@ -2095,8 +2072,44 @@ function reconcileTarget(
       }
     }
     write(t, "length", next.length);
+  } finally {
+    if (plain) t.reconcileIndex = previous;
+  }
+}
+
+function reconcileTarget(
+  t: Target,
+  next: any,
+  keyFn: ((v: any) => any) | null,
+  root: 0 | 1 | 2
+): void {
+  const proxy = t.p;
+  // A derive returned a store: chain to it (#2941); a plain value ends a chain.
+  if (root === 1 && t._fam !== null) {
+    if (isThin(next) && next[$THIN]._fam !== t._fam) return (chainTo(t, next), answered(t));
+    if (t.c !== null) unchain(t);
+  }
+  next = unwrapThin(next);
+  if (next === t.v && t.n === null && !(t.l && (t.k !== null || t.da !== null))) return;
+  if (root && keyFn !== null) {
+    const k = keyFn(proxy);
+    if (k !== undefined && k !== keyFn(next)) {
+      if (root > 1)
+        throw new Error(__DEV__ ? "Cannot reconcile states with different identity" : "");
+      return replace(t, next);
+    }
+  }
+  if (t.r) return reconcileArray(t, next, keyFn);
+  if (t.s && t._fam === null) {
+    for (const key of keysOf(t)) if (!owns(next, key)) write(t, key, ABSENT);
+    for (const key of ownOf(next)) {
+      const value = next[key];
+      rawThin(value);
+      write(t, key, value);
+    }
     return;
   }
+  const map: WeakMap<object, any> = (t._fam?.map as any) ?? targets;
   // Keys `next` lacks go absent (`write` skips one already absent).
   if (t.c !== null) {
     for (const key of keysOf(t)) if (!owns(next, key)) write(t, key, ABSENT);

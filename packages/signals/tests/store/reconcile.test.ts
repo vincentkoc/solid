@@ -1261,3 +1261,76 @@ test.each([0, 1])("restores array notifications when reading replacement row %i 
     dispose();
   }
 });
+
+test.each([false, true])(
+  "a nested truncation drops rows already reconciled (shallow=%s)",
+  shallow => {
+    for (const row of [7, undefined]) {
+      for (const fail of [false, true]) {
+        const [rows, set] = createStore<(number | undefined)[]>([0, 1], { shallow });
+        const incoming = [0, 1, row, 8];
+        const error = new Error("stop");
+        let during: unknown[] = [];
+        Object.defineProperty(incoming, 3, {
+          get() {
+            set(draft => {
+              draft.length = 1;
+              during = [draft.length, 2 in draft, Object.hasOwn(draft, 2), draft[2]];
+            });
+            if (fail) throw error;
+            return 8;
+          }
+        });
+
+        let caught: unknown;
+        try {
+          set(reconcile(incoming, null));
+        } catch (cause) {
+          caught = cause;
+        }
+        expect(caught).toBe(fail ? error : undefined);
+        expect(during).toEqual([1, false, false, undefined]);
+        flush();
+        expect(rows.length).toBe(fail ? 1 : 4);
+        expect(rows[3]).toBe(fail ? undefined : 8);
+        expect(2 in rows).toBe(false);
+        expect(Object.hasOwn(rows, 2)).toBe(false);
+        expect(rows[2]).toBeUndefined();
+        expect(Reflect.ownKeys(rows)).toEqual(fail ? ["0", "length"] : ["0", "3", "length"]);
+        set(draft => {
+          draft.length = 4;
+        });
+        flush();
+        expect(2 in rows).toBe(false);
+      }
+    }
+  }
+);
+
+test.each([false, true])("a truncation coerces the backing length once (shallow=%s)", shallow => {
+  let armed = false;
+  let conversions = 0;
+  const extent = {
+    valueOf() {
+      if (++conversions !== 1) throw new Error("extra length conversion");
+      return 2;
+    }
+  };
+  const backing = new Proxy([10, 20], {
+    get(target, key, receiver) {
+      return armed && key === "length" ? extent : Reflect.get(target, key, receiver);
+    }
+  });
+  const [rows, set] = createStore(backing, { shallow });
+  try {
+    armed = true;
+    set(draft => {
+      draft.length = 1;
+    });
+  } finally {
+    armed = false;
+  }
+  flush();
+  expect(conversions).toBe(1);
+  expect([...rows]).toEqual([10]);
+});
