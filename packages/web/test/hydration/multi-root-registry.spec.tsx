@@ -24,7 +24,8 @@
  */
 import { describe, expect, test, vi, beforeEach, afterEach } from "vitest";
 import { createMemo, createSignal, flush, Loading } from "solid-js";
-import { hydrate } from "@solidjs/web";
+import { sharedConfig } from "solid-js/internal";
+import { hydrate, installServerComponentHydration } from "@solidjs/web";
 import { A_SHELL, A_REST, B_SHELL, B_REST } from "./multi-root-registry.chunks.js";
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
@@ -61,6 +62,150 @@ function makeApp(label: string) {
 
 describe("multi-root hydration — per-root registry/gather (#2917)", () => {
   let disposers: (() => void)[] = [];
+
+  test("a root started during another claim leaves both server elements in place", () => {
+    const a = document.body.appendChild(document.createElement("div"));
+    const b = document.body.appendChild(document.createElement("div"));
+    a.innerHTML = '<i _hk="a0">A</i>';
+    b.innerHTML = '<b _hk="b0">B</b>';
+    const originalA = a.firstElementChild;
+    const originalB = b.firstElementChild;
+    const [text, setText] = createSignal("A");
+    let refA: HTMLElement | undefined;
+    let refB: HTMLElement | undefined;
+    try {
+      disposers.push(
+        hydrate(
+          () => {
+            disposers.push(
+              hydrate(
+                () => (
+                  <b
+                    ref={el => {
+                      refB = el;
+                    }}
+                  >
+                    B
+                  </b>
+                ),
+                b,
+                Object.freeze({ renderId: "b" })
+              )
+            );
+            return (
+              <i
+                ref={el => {
+                  refA = el;
+                }}
+              >
+                {text()}
+              </i>
+            );
+          },
+          a,
+          { renderId: "a" }
+        )
+      );
+      expect(refA).toBe(originalA);
+      expect(refB).toBe(originalB);
+      setText("updated");
+      flush();
+      expect(a.firstElementChild).toBe(originalA);
+      expect(a.textContent).toBe("updated");
+      expect(b.firstElementChild).toBe(originalB);
+    } finally {
+      a.remove();
+      b.remove();
+    }
+  });
+
+  test.each([false, true])(
+    "a frame opened by a mounting root survives an inner hydrate (throw=%s)",
+    fail => {
+      const a = document.body.appendChild(document.createElement("div"));
+      const b = document.body.appendChild(document.createElement("div"));
+      a.innerHTML = '<i _hk="a0">A</i>';
+      b.innerHTML = '<b _hk="b0">B</b>';
+      const originalA = a.firstElementChild;
+      const originalB = b.firstElementChild;
+      installServerComponentHydration();
+      const hydrateWindow = "hydrateWindow" in sharedConfig && sharedConfig.hydrateWindow;
+      if (typeof hydrateWindow !== "function") throw new Error("frame hydration was not installed");
+      const error = new Error("inner root");
+      const frame = { registry: new Map<string, object>(), gather: vi.fn() };
+      try {
+        disposers.push(
+          hydrate(
+            () => {
+              hydrateWindow(
+                undefined,
+                () => {
+                  const enter = () =>
+                    hydrate(
+                      () => {
+                        if (fail) throw error;
+                        return <b>B</b>;
+                      },
+                      b,
+                      { renderId: "b" }
+                    );
+                  if (fail) expect(enter).toThrow(error);
+                  else {
+                    disposers.push(enter());
+                    expect(b.firstElementChild).toBe(originalB);
+                  }
+                  expect(sharedConfig.registry).toBe(frame.registry);
+                  expect(sharedConfig.gather).toBe(frame.gather);
+                  expect(sharedConfig.hydrating).toBe(true);
+                },
+                frame
+              );
+              return <i>A</i>;
+            },
+            a,
+            { renderId: "a" }
+          )
+        );
+        expect(a.firstElementChild).toBe(originalA);
+      } finally {
+        a.remove();
+        b.remove();
+      }
+    }
+  );
+
+  test("gathers under the render ID used by the mount", () => {
+    const container = document.body.appendChild(document.createElement("div"));
+    container.innerHTML = '<i _hk="b0">B</i>';
+    const original = container.firstElementChild;
+    let reads = 0;
+    let claimed: HTMLElement | undefined;
+    try {
+      disposers.push(
+        hydrate(
+          () => (
+            <i
+              ref={el => {
+                claimed = el;
+              }}
+            >
+              B
+            </i>
+          ),
+          container,
+          {
+            get renderId() {
+              return reads++ === 0 ? "a" : "b";
+            }
+          }
+        )
+      );
+      expect(claimed).toBe(original);
+      expect(container.firstElementChild).toBe(original);
+    } finally {
+      container.remove();
+    }
+  });
 
   beforeEach(() => {
     (globalThis as any)._$HY = { events: [], completed: new WeakSet(), r: {}, fe() {} };

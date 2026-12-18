@@ -312,7 +312,7 @@ export const getHydrationWriter: () => HydrationWriter | undefined = voidFn;
 export function takeHydrationValue<T = unknown>(key: string): HydrationValue<T> | undefined;
 
 export function takeHydrationValue(key) {
-  const registry = globalThis._$HY && globalThis._$HY.r;
+  const registry = hydrationData() && hydrationData().r;
   if (!registry || !(key in registry)) return;
   const v = registry[key];
   delete registry[key];
@@ -351,7 +351,7 @@ export function setLinkClaim(_handler: LinkClaimHandler | undefined): boolean {
  * @internal
  */
 export function hasServerLinkState(): boolean {
-  const registry = globalThis._$HY && globalThis._$HY.r;
+  const registry = hydrationData() && hydrationData().r;
   return !!registry && registry.links === 1;
 }
 /**
@@ -1523,10 +1523,24 @@ let hydrationKeyMisses = 0;
 // Dev: whether any hydration walk asked for a key (claim or miss) since the
 // last hydrate() — non-hydratable client code never does.
 let hydrationWalked = false;
+let mountingHydrationRoots = 0;
+function setHydrationScope(scope) {
+  Object.assign(sharedConfig, scope);
+}
+function hydrationPassActive() {
+  return sharedConfig.hydrating;
+}
+function endHydrationPass() {
+  sharedConfig.hydrating = false;
+}
+function activeHydrationScope() {
+  const { registry, gather } = sharedConfig;
+  return { registry, gather };
+}
 function unscopedHoleSnapshot(accessor, parent) {
   if (
     accessor.$s ||
-    !sharedConfig.hydrating ||
+    !hydrationPassActive() ||
     parent === unscopedByDesign ||
     sharedConfig.devPeekNextContextId === undefined
   )
@@ -1625,7 +1639,7 @@ function claimInitialNodes(parent, multi, initial) {
 // tracks no node, so it cannot tell a swap happened: the region is
 // re-claimed (#4374).
 function reclaimHydrationRegion(current, parent, marker) {
-  if (!sharedConfig.hydrating || current == null || !parent.isConnected) return current;
+  if (!hydrationPassActive() || current == null || !parent.isConnected) return current;
   // A swap can take a middle node of the region, past a live head (#4807).
   if (isArray(current) ? current.every(n => !n || n.isConnected) : current.isConnected)
     return current;
@@ -2143,7 +2157,7 @@ function initHeadRegistry() {
       ? t.getAttribute("data-dhf")
       : t.textContent
     : null;
-  if (globalThis._$HY) globalThis._$HY.h = applyServerHeadOps;
+  if (hydrationData()) hydrationData().h = applyServerHeadOps;
 }
 
 // Server patch ops arriving after the registry is live (a boundary streamed
@@ -2198,7 +2212,7 @@ function scheduleHeadApply() {
 }
 
 function flushHeadRegistry() {
-  if (sharedConfig.hydrating) {
+  if (hydrationPassActive()) {
     // Collect, don't touch: server state stays authoritative until hydration
     // completes. Macrotask (not microtask) retry so an async hydration path
     // (module preloads) can make progress.
@@ -2478,13 +2492,17 @@ export function useHead(tags) {
   );
 }
 
+function hydrationData() {
+  return globalThis._$HY;
+}
+
 // Module asset loading for hydration. `mapping` pairs opaque keys with
 // client-loadable entry URLs. Keys are chosen by the reactive library's
 // server-side lazy() (e.g. hydration ids) and are never interpreted here —
 // they only need to match what the client-side lazy() looks up in
 // `_$HY.modules` after preload.
 function loadModuleAssets(mapping) {
-  const hy = globalThis._$HY;
+  const hy = hydrationData();
   if (!hy) return;
   const pending = [];
   for (const key in mapping) {
@@ -2538,7 +2556,7 @@ export function hydrate(
 export function hydrate(code, element, options = {}) {
   enableHydration();
   installHydrationRuntime();
-  const hy = globalThis._$HY;
+  const hy = hydrationData();
   const id = options.renderId || "";
   // #3971: an `async` entry runs as soon as it loads, which can be while the
   // parser is still inside the server shell; the claim walk would gather only
@@ -2598,47 +2616,43 @@ export function hydrate(code, element, options = {}) {
   options.renderId ||= "";
   hy.modules ||= {};
   hy.loading ||= {};
-  sharedConfig.completed = hy.completed;
-  sharedConfig.events = hy.events;
-  sharedConfig.load = id => globalThis._$HY.r[id];
-  sharedConfig.has = id => id in globalThis._$HY.r;
-  sharedConfig.gather = root => gatherHydratable(element, root);
-  sharedConfig.loadModuleAssets = loadModuleAssets;
-  // Removes the placeholder template and everything after it through its
-  // `<!--pl-id-->` end marker.
-  sharedConfig.cleanupFragment = id => {
-    const opening = document.getElementById("pl-" + id);
-    if (!opening) return;
-    for (let node = opening.nextSibling; node; node = node.nextSibling) {
-      if (node.nodeType !== 8 || node.nodeValue !== "pl-" + id) continue;
-      const range = opening.ownerDocument.createRange();
-      range.setStartBefore(opening);
-      range.setEndAfter(node);
-      range.deleteContents();
-      break;
+  const registry = new Map();
+  const scope = { registry, gather: key => gatherHydratable(element, key), hydrating: true };
+  setHydrationScope({
+    completed: hy.completed,
+    events: hy.events,
+    load: id => hydrationData().r[id],
+    has: id => id in hydrationData().r,
+    loadModuleAssets,
+    // Removes the placeholder template and everything after it through its
+    // `<!--pl-id-->` end marker.
+    cleanupFragment(id) {
+      const opening = document.getElementById("pl-" + id);
+      if (!opening) return;
+      for (let node = opening.nextSibling; node; node = node.nextSibling) {
+        if (node.nodeType !== 8 || node.nodeValue !== "pl-" + id) continue;
+        const range = opening.ownerDocument.createRange();
+        range.setStartBefore(opening);
+        range.setEndAfter(node);
+        range.deleteContents();
+        break;
+      }
+    },
+    // Multiple hydrate() roots share one sharedConfig, but each call replaces
+    // registry/gather. A boundary that resumes after another root has started
+    // must claim against the root it registered under (solidjs/solid#2917), so
+    // the reactive library calls captureBoundaryScope at boundary-registration
+    // time — the pair is unambiguous there, keyed by the full boundary id (no
+    // prefix parsing: root id and counter path have no delimiter). The resume
+    // path reads and removes the entry, falling back to the live globals when
+    // none exists. The map is shared across roots, so create it only once.
+    captureBoundaryScope(id) {
+      if (sharedConfig.registry) sharedConfig.boundaryScopes.set(id, activeHydrationScope());
     }
-  };
-  sharedConfig.registry = new Map();
-  // Multiple hydrate() roots share one sharedConfig, but each call replaces
-  // registry/gather. A boundary that resumes after another root has started
-  // must claim against the root it registered under (solidjs/solid#2917), so
-  // the reactive library calls captureBoundaryScope at boundary-registration
-  // time — the pair is unambiguous there, keyed by the full boundary id (no
-  // prefix parsing: root id and counter path have no delimiter). The resume
-  // path reads and removes the entry, falling back to the live globals when
-  // none exists. The map is shared across roots, so create it only once.
-  if (!sharedConfig.boundaryScopes) sharedConfig.boundaryScopes = new Map();
-  sharedConfig.captureBoundaryScope = id => {
-    if (sharedConfig.registry)
-      sharedConfig.boundaryScopes.set(id, {
-        registry: sharedConfig.registry,
-        gather: sharedConfig.gather
-      });
-  };
-  sharedConfig.hydrating = true;
+  });
+  sharedConfig.boundaryScopes ||= new Map();
   if ("_SOLID_DEV_") {
-    hydrationWalked = false;
-    sharedConfig.verifyHydration = () => {
+    scope.verifyHydration = () => {
       // Hydration ended, the walk never asked for a key, and the root holds
       // server elements, none of them keyed (a server-component region,
       // `data-fid`, is claimed by its own path): neither side was compiled
@@ -2667,108 +2681,111 @@ export function hydrate(code, element, options = {}) {
       }
     };
   }
-  // Root module maps serialize under a renderId-scoped name — island
-  // integrations run one render per island into the same document, and a
-  // single page-global "_assets" name would leave only the last island's map
-  // alive. The bare name remains as fallback for the OTHER islands shape: a
-  // single document render (renderId "") whose islands re-enter through
-  // Hydration ids — every island's modules live in that one root map, and
-  // each hydrate() root preloads it (loadModuleAssets dedupes the fetches).
-  const hyr = hy.r;
-  const rootMapping = hyr && (hyr[options.renderId + "_assets"] || hyr["_assets"]);
-  if (rootMapping && typeof rootMapping === "object") {
-    const p = loadModuleAssets(rootMapping);
-    if (p) {
-      gatherHydratable(element, options.renderId);
-      // This root's render is deferred behind the preload, but sharedConfig
-      // is shared and LIVE: another hydrate() root can run its synchronous
-      // prologue before this .then fires — islands entry-clients start
-      // several roots in one tick — replacing registry/gather, and the first
-      // deferred root to finish clears `hydrating` for everyone after it.
-      // Re-install this root's scope around its deferred render so it claims
-      // exactly what it gathered (the same per-root pairing a late boundary
-      // resume gets from captureBoundaryScope).
-      const { registry, gather } = sharedConfig;
-      // This root has claimed nothing yet; another root finishing must not
-      // end hydration for the page (preload-hold.spec.tsx).
-      const release = sharedConfig.holdHydration?.();
-      let disposer, disposed, settled;
-      function receiveDisposer(dispose) {
-        if (disposed) dispose();
-        else disposer = dispose;
-      }
-      p.then(
-        () => {
-          if (disposed) return;
-          settled = 1;
-          sharedConfig.registry = registry;
-          sharedConfig.gather = gather;
-          sharedConfig.hydrating = true;
-          try {
-            let d;
-            try {
-              d = mount();
-            } finally {
-              sharedConfig.hydrating = false;
-            }
-            receiveDisposer(d);
-          } finally {
-            release?.();
-          }
-        },
-        err => {
-          if (disposed) return;
-          settled = 1;
-          // A chunk failed to preload; hydration can't claim the server DOM
-          // (lazy components have no module). Fall back to a fresh client
-          // render replacing the server markup — lazy's own import() gets to
-          // retry through normal channels — instead of a silently dead page.
-          // A document root has no such fallback: the shell (<html>/<head>/
-          // <body>) cannot be client-created, and rendering the document tree
-          // fresh dies deep in the walk with an unrelated "Hydration Mismatch"
-          // (#3338). Abandon hydration explicitly instead — the server markup
-          // stays — and hand the failure to the platform's uncaught-error
-          // channel (window.onerror / error monitoring) with its real cause,
-          // the same way an uncaught reactive error is reported.
-          sharedConfig.hydrating = false;
-          sharedConfig.registry = undefined;
-          release?.();
-          if (element.nodeType === 9) {
-            // The preload failure itself is what monitoring needs (which chunk,
-            // why); the framing is dev-only so prod ships no wrapper Error.
-            if ("_SOLID_DEV_")
-              console.error(
-                "Hydration module preload failed for a document root; a document shell cannot " +
-                  "be client-rendered, so hydration was abandoned and the page is not interactive."
-              );
-            (globalThis.reportError || console.error)(err);
-            return;
-          }
-          console.error("Hydration module preload failed, falling back to client render:", err);
-          if (disposed) return;
-          receiveDisposer(mount());
-        }
-      );
-      // A root disposed while it waits must not render later (preload-hold.spec.tsx).
-      return () => {
-        if (disposed) return;
-        disposed = 1;
-        if (disposer) return disposer();
-        if (settled) return;
-        // Only dev's unclaimed-node check reads the registry after this.
-        if ("_SOLID_DEV_") registry.clear();
-        // Leave another root's running pass hydrating.
-        if (sharedConfig.registry === registry) sharedConfig.hydrating = false;
-        release?.();
-      };
+  let preload = true;
+  const claim = run => {
+    const outer = mountingHydrationRoots && activeHydrationScope();
+    const walked = hydrationWalked;
+    if ("_SOLID_DEV_") {
+      if (outer) outer.verifyHydration = sharedConfig.verifyHydration;
+      hydrationWalked = false;
     }
-  }
-  try {
+    mountingHydrationRoots++;
+    try {
+      setHydrationScope(scope);
+      return run();
+    } finally {
+      mountingHydrationRoots--;
+      if (outer) {
+        setHydrationScope(outer);
+        if ("_SOLID_DEV_") hydrationWalked = walked;
+      } else if (!preload) endHydrationPass();
+    }
+  };
+  return claim(() => {
+    // Root module maps serialize under a renderId-scoped name — island
+    // integrations run one render per island into the same document, and a
+    // single page-global "_assets" name would leave only the last island's map
+    // alive. The bare name remains as fallback for the OTHER islands shape: a
+    // single document render (renderId "") whose islands re-enter through
+    // Hydration ids — every island's modules live in that one root map, and
+    // each hydrate() root preloads it (loadModuleAssets dedupes the fetches).
+    const hyr = hy.r;
+    const rootMapping = hyr && (hyr[options.renderId + "_assets"] || hyr._assets);
+    preload = rootMapping && typeof rootMapping === "object" && loadModuleAssets(rootMapping);
     gatherHydratable(element, options.renderId);
-    return mount();
-  } finally {
-    sharedConfig.hydrating = false;
-  }
+    if (!preload) return mount();
+    // This root's render is deferred behind the preload, but sharedConfig
+    // is shared and LIVE: another hydrate() root can run its synchronous
+    // prologue before this .then fires — islands entry-clients start
+    // several roots in one tick — replacing registry/gather, and the first
+    // deferred root to finish clears `hydrating` for everyone after it.
+    // Re-install this root's scope around its deferred render so it claims
+    // exactly what it gathered (the same per-root pairing a late boundary
+    // resume gets from captureBoundaryScope).
+    // This root has claimed nothing yet; another root finishing must not
+    // end hydration for the page (preload-hold.spec.tsx).
+    const release = sharedConfig.holdHydration?.();
+    let disposer, disposed;
+    function receiveDisposer(dispose) {
+      if (disposed) dispose();
+      else disposer = dispose;
+    }
+    preload.then(
+      () => {
+        if (disposed) return;
+        preload = undefined;
+        try {
+          receiveDisposer(claim(mount));
+        } finally {
+          release?.();
+        }
+      },
+      err => {
+        if (disposed) return;
+        preload = undefined;
+        // A chunk failed to preload; hydration can't claim the server DOM
+        // (lazy components have no module). Fall back to a fresh client
+        // render replacing the server markup — lazy's own import() gets to
+        // retry through normal channels — instead of a silently dead page.
+        // A document root has no such fallback: the shell (<html>/<head>/
+        // <body>) cannot be client-created, and rendering the document tree
+        // fresh dies deep in the walk with an unrelated "Hydration Mismatch"
+        // (#3338). Abandon hydration explicitly instead — the server markup
+        // stays — and hand the failure to the platform's uncaught-error
+        // channel (window.onerror / error monitoring) with its real cause,
+        // the same way an uncaught reactive error is reported.
+        endHydrationPass();
+        sharedConfig.registry = undefined;
+        release?.();
+        if (element.nodeType === 9) {
+          // The preload failure itself is what monitoring needs (which chunk,
+          // why); the framing is dev-only so prod ships no wrapper Error.
+          if ("_SOLID_DEV_")
+            console.error(
+              "Hydration module preload failed for a document root; a document shell cannot " +
+                "be client-rendered, so hydration was abandoned and the page is not interactive."
+            );
+          (globalThis.reportError || console.error)(err);
+          return;
+        }
+        console.error("Hydration module preload failed, falling back to client render:", err);
+        if (disposed) return;
+        receiveDisposer(mount());
+      }
+    );
+    // A root disposed while it waits must not render later (preload-hold.spec.tsx).
+    return () => {
+      if (disposed) return;
+      disposed = 1;
+      if (!preload) return disposer?.();
+      preload = undefined;
+      // Only dev's unclaimed-node check reads the registry after this.
+      if ("_SOLID_DEV_") registry.clear();
+      // Leave another root's running pass hydrating.
+      if (sharedConfig.registry === registry) endHydrationPass();
+      release?.();
+    };
+  });
 } /** Hydration-walk primitive; not for hand-written code. @internal */
 export function getNextElement(template?: () => Element): Element;
 
@@ -2776,8 +2793,8 @@ export function getNextElement(template) {
   // The key is consumed whenever hydration is on, claiming or not: a
   // rejected fragment's fresh render adopts its server answers by id, and
   // the server spent one on this element, so ids after it line up.
-  if ("_SOLID_DEV_" && sharedConfig.hydrating) hydrationWalked = true;
-  let key = sharedConfig.hydrating && getHydrationKey(),
+  if ("_SOLID_DEV_" && hydrationPassActive()) hydrationWalked = true;
+  let key = hydrationPassActive() && getHydrationKey(),
     node = isHydrating() && sharedConfig.registry.get(key);
   if (!node) {
     if (!template) {
@@ -2958,7 +2975,7 @@ export function runHydrationEvents() {
         flush();
       }
       if (sharedConfig.done) {
-        for (const config of [sharedConfig, globalThis._$HY]) {
+        for (const config of [sharedConfig, hydrationData()]) {
           if (config) config.events = config.completed = null;
         }
       }
@@ -2969,7 +2986,7 @@ export function runHydrationEvents() {
 
 // Internal Functions
 function isHydrating(node) {
-  if (!sharedConfig.hydrating) return false;
+  if (!hydrationPassActive()) return false;
   // A streamed boundary's resume window claims only the subtree under that
   // boundary; the rest of the page hydrated in the root pass. A render the
   // window forces outside it — the resumed content's onSettled writing a
@@ -3312,7 +3329,7 @@ function insertExpression(parent, value, current, marker) {
   // nodes, and reverses them when a sibling's `nextSibling` is the
   // boundary's first node. So the tracked nodes must all be among the items,
   // in the same order — a removal or a reorder still reconciles.
-  if (claimInitial !== null && sharedConfig.hydrating && value && value.length !== 0) {
+  if (claimInitial !== null && hydrationPassActive() && value && value.length !== 0) {
     const tracked = [].concat(current ?? []);
     const items = [].concat(value);
     let matched = 0;
@@ -3468,7 +3485,7 @@ function normalize(value, current, multi, doNotUnwrap) {
   // lands.
   // Only hydrate() raises `hydrating`, and it installs the runtime first: the
   // guard folds away in client-only bundles with the claim it gates.
-  if (claimInitial !== null && sharedConfig.hydrating && isArray(value)) {
+  if (claimInitial !== null && hydrationPassActive() && isArray(value)) {
     for (let i = 0, len = value.length; i < len; i++) {
       const item = value[i],
         prev = current && current[i];

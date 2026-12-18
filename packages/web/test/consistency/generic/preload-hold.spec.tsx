@@ -101,6 +101,108 @@ describe("GH5 — hydration-done counts a root's module preload (C3)", () => {
     expect(A.firstElementChild).toBe(serverA);
   });
 
+  test.each([false, true])(
+    "gathers after the module URL getter returns (nested root=%s)",
+    async nested => {
+      const container = document.body.appendChild(document.createElement("div"));
+      const original = document.createElement("i");
+      original.setAttribute("_hk", "b0");
+      original.textContent = "B";
+      const other = document.body.appendChild(document.createElement("div"));
+      other.innerHTML = '<b _hk="c0">C</b>';
+      const originalC = other.firstElementChild;
+      let claimedC: HTMLElement | undefined;
+      const hy = bootHy({
+        r: {
+          b_assets: {
+            get chunk() {
+              container.append(original);
+              if (nested)
+                disposers.push(
+                  hydrate(
+                    () => (
+                      <b
+                        ref={el => {
+                          claimedC = el;
+                        }}
+                      >
+                        C
+                      </b>
+                    ),
+                    other,
+                    { renderId: "c" }
+                  )
+                );
+              return "/assets/B.js";
+            }
+          }
+        },
+        modules: {},
+        loading: {}
+      });
+      const land = pendingPreload(hy, "chunk");
+      let claimed: HTMLElement | undefined;
+      disposers.push(
+        hydrate(
+          () => (
+            <i
+              ref={el => {
+                claimed = el;
+              }}
+            >
+              B
+            </i>
+          ),
+          container,
+          { renderId: "b" }
+        )
+      );
+      expect(claimed).toBeUndefined();
+      if (nested) expect(claimedC).toBe(originalC);
+      land();
+      await macrotask();
+      expect(claimed).toBe(original);
+      expect(container.firstElementChild).toBe(original);
+    }
+  );
+
+  test("a synchronous module map failure leaves the server element available for retry", async () => {
+    const failed = new Error("module map");
+    const hy = bootHy({
+      r: {
+        get b_assets() {
+          throw failed;
+        }
+      },
+      modules: {},
+      loading: {}
+    });
+    const container = document.body.appendChild(document.createElement("div"));
+    container.innerHTML = '<i _hk="b0">B</i>';
+    const original = container.firstElementChild;
+    let ref: HTMLElement | undefined;
+    const start = () =>
+      hydrate(
+        () => (
+          <i
+            ref={el => {
+              ref = el;
+            }}
+          >
+            B
+          </i>
+        ),
+        container,
+        { renderId: "b" }
+      );
+    expect(start).toThrow(failed);
+    delete hy.r.b_assets;
+    await macrotask();
+    disposers.push(start());
+    expect(ref).toBe(original);
+    expect(container.firstElementChild).toBe(original);
+  });
+
   test("waits for a root opened by an effect during the hydration-end flush", async () => {
     const hy = bootHy({
       r: { a_assets: { a: "/a.js" }, b_assets: { b: "/b.js" } },
