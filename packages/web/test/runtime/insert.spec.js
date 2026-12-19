@@ -79,6 +79,60 @@ describe("r.insert", () => {
     }
   });
 
+  it("removes later entries before reading the first entry on root replacement", () => {
+    const parent = document.createElement("section");
+    const row = parent.appendChild(document.createElement("b"));
+    const after = parent.appendChild(document.createElement("i"));
+    const next = document.createElement("span");
+    const error = new Error("first entry");
+    const current = [null, row];
+    const observations = [];
+    Object.defineProperty(current, 0, {
+      get() {
+        observations.push([row.parentNode, next.parentNode, parent.firstChild]);
+        throw error;
+      }
+    });
+
+    let caught;
+    try {
+      r.insert(parent, next, undefined, current);
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught).toBe(error);
+    expect(observations).toHaveLength(1);
+    const [observed] = observations;
+    expect(observed[0]).toBeNull();
+    expect(observed[1]).toBeNull();
+    expect(observed[2]).toBe(after);
+    expect(parent.firstChild).toBe(after);
+  });
+
+  it("replaces at the first row when a later row shadows nextSibling", () => {
+    const parent = document.createElement("section");
+    const first = parent.appendChild(document.createElement("b"));
+    const last = parent.appendChild(document.createElement("i"));
+    const after = parent.appendChild(document.createElement("aside"));
+    const next = document.createElement("span");
+    let reads = 0;
+    Object.defineProperty(last, "nextSibling", {
+      get() {
+        reads++;
+        throw new Error("unexpected sibling lookup");
+      }
+    });
+
+    r.insert(parent, next, undefined, [first, last]);
+
+    expect(reads).toBe(0);
+    expect(parent.firstChild).toBe(next);
+    expect(next.nextSibling).toBe(after);
+    expect(parent.lastChild).toBe(after);
+    expect(first.parentNode).toBeNull();
+    expect(last.parentNode).toBeNull();
+  });
+
   it("prepends to a DOM whose Node constructor is outside the global scope", () => {
     const parent = document.createElement("section");
     const old = document.createElement("i");
