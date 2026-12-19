@@ -1,5 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { mkdir, rm } from "shelljs";
+import { afterAll, beforeAll, describe, expect, inject, test } from "vitest";
 import { download, extract } from "gitly";
 import {
   appendFileSync,
@@ -8,6 +7,7 @@ import {
   readFileSync,
   readdirSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync
@@ -152,8 +152,6 @@ function applyHydrationLatchExpectation(repoDir: string) {
 }
 
 function applyPatch(repoDir: string, patch: string) {
-  // The fixture sits inside this repository's work tree: without the ceiling,
-  // `git apply` would resolve paths against this repository and skip the lot.
   run(`git apply --verbose "${patch}"`, repoDir, {
     ...process.env,
     GIT_CEILING_DIRECTORIES: dirname(repoDir)
@@ -241,15 +239,15 @@ function locateCompilerBinding(): string {
 }
 
 describe("TanStack Solid Query against workspace-built core", () => {
-  const queryRepoDir = resolve(
-    join(__dirname, "fixtures", "downloaded", QUERY_REPO.replace(/[#/]/g, "-"))
-  );
+  let queryRepoDir: string;
   let tarballs: Array<{ name: string; path: string }> = [];
   let compilerBinding: string;
 
-  let archiveDir: string;
+  let closed = false;
+  let cleanup: (() => void) | undefined;
   afterAll(() => {
-    if (archiveDir) rmSync(archiveDir, { recursive: true, force: true });
+    closed = true;
+    cleanup?.();
   });
 
   beforeAll(async () => {
@@ -262,21 +260,27 @@ describe("TanStack Solid Query against workspace-built core", () => {
       throw new Error("packages/babel-plugin is not built. Run `pnpm build` first.");
     }
     compilerBinding = locateCompilerBinding();
-    archiveDir = mkdtempSync(resolve(tmpdir(), "solid-query-"));
-    tarballs = [...CORE_PACKAGES, ...COMPILER_PACKAGES].map(dir =>
-      pack(packageRoot(dir), archiveDir)
-    );
-
-    // Fresh download every run: the gate must see TanStack's current branch
-    // head, and a stale extraction with a mutated lockfile would poison
-    // reruns. `force`: gitly serves its cached tarball first for any ref but
-    // master/main, so without it the gate re-tested the first download.
-    rm("-rf", queryRepoDir);
-    const source = await download(QUERY_REPO, { force: true });
-    mkdir("-p", queryRepoDir);
-    await extract(source, queryRepoDir);
-    applySharedConfigMigration(queryRepoDir);
-    applyHydrationLatchExpectation(queryRepoDir);
+    const projectRoot = inject("solidQueryFixtureRoot");
+    const fixture = mkdtempSync(resolve(projectRoot ?? tmpdir(), "solid-query-"));
+    try {
+      queryRepoDir = join(fixture, "query");
+      tarballs = [...CORE_PACKAGES, ...COMPILER_PACKAGES].map(dir =>
+        pack(packageRoot(dir), fixture)
+      );
+      const source = await download(QUERY_REPO, { force: true, temp: fixture, throw: true });
+      if (closed) return;
+      const extracted = await extract(source, queryRepoDir);
+      if (closed) return;
+      if (!extracted) throw new Error("Could not extract " + QUERY_REPO);
+      applySharedConfigMigration(queryRepoDir);
+      applyHydrationLatchExpectation(queryRepoDir);
+    } finally {
+      // A timed-out hook can still have an active download or extraction.
+      cleanup = projectRoot
+        ? () => renameSync(fixture, fixture + ".complete")
+        : () => rmSync(fixture, { recursive: true, force: true });
+      if (closed) cleanup();
+    }
   }, 300_000);
 
   test("solid-query suite is green", () => {
