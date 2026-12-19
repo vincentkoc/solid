@@ -230,6 +230,76 @@ describe("affects — propagation through derivation", () => {
     dispose();
   });
 
+  it.each(["plain", "memo"] as const)(
+    "a mark on an unrelated store leaves a root proxy's symbol reads alone (%s)",
+    mode => {
+      let armed = false;
+      let symbolReads = 0;
+      const [root] = createStore(
+        new Proxy(
+          { value: 7 },
+          {
+            get(target, key, receiver) {
+              if (armed && typeof key === "symbol") {
+                symbolReads++;
+                throw new Error("unexpected root symbol read");
+              }
+              return Reflect.get(target, key, receiver);
+            }
+          }
+        )
+      );
+      const [other] = createStore({ value: 7 });
+      const read = () => root.value;
+      affects(other);
+      armed = true;
+      try {
+        createRoot(dispose => {
+          try {
+            const value = mode === "memo" ? createMemo(read) : read;
+            expect(isPending(() => other.value)).toBe(true);
+            expect(isPending(value)).toBe(false);
+            expect(value()).toBe(7);
+            expect(symbolReads).toBe(0);
+          } finally {
+            dispose();
+          }
+        });
+      } finally {
+        armed = false;
+        flush();
+      }
+      expect(isPending(() => other.value)).toBe(false);
+    }
+  );
+
+  it("a linked root can witness a mark on its forwarding source", () => {
+    const [source] = createStore({ value: 7 });
+    let probing = false;
+    const reads: PropertyKey[] = [];
+    const forwarded = new Proxy(source, {
+      get(target, key, receiver) {
+        if (probing) reads.push(key);
+        return key === "value" ? 11 : Reflect.get(target, key, receiver);
+      }
+    });
+    const [root] = createStore(() => forwarded, { value: 0 });
+    flush();
+    affects(source);
+    try {
+      expect(source.value).toBe(7);
+      expect(root.value).toBe(11);
+      probing = true;
+      expect(isPending(() => root.value)).toBe(true);
+      expect(reads).toEqual([expect.any(Symbol), expect.any(Symbol), "value"]);
+      expect(reads[0]).toBe(reads[1]);
+    } finally {
+      probing = false;
+      flush();
+    }
+    expect(isPending(() => root.value)).toBe(false);
+  });
+
   it("store record mark pends a derived memo reading a captured row proxy", async () => {
     type Row = { name: string };
     let state!: { rows: Row[] };

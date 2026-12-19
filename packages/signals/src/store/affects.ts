@@ -125,8 +125,8 @@ function covering(t: StoreTarget, key: PropertyKey | undefined, skip?: Marked): 
     if (c && entry._scope.has(c[$THIN].v)) return carrier;
     // A view of another store born in the window is covered through the
     // row it was read from.
-    for (let p: any = t; (p.c || p.v[$THIN]) && (p = p.u) !== null; )
-      if (entry._scope.has(p.v)) return carrier;
+    for (let p: any = t; p.u !== null && (p.c || p.v[$THIN]); p = p.u)
+      if (entry._scope.has(p.u.v)) return carrier;
   }
   return null;
 }
