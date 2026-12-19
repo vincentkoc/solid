@@ -159,10 +159,20 @@ const hooks: AffectsHooks = {
   // the carrier's last registration).
   _born(t, node, key) {
     if (scopes.size === 0 || key === $AFFECTS) return;
-    const carrier = covering(t, key, node);
-    if (!carrier) return;
-    GlobalQueue._mark!(node);
-    scopes.get(carrier)!._inherited.push(node);
+    const first = covering(t, key, node);
+    if (!first) return;
+    for (const [carrier, entry] of scopes) {
+      if (
+        carrier !== first &&
+        (carrier === node ||
+          !carrier._x?._marks ||
+          (entry._key !== undefined && entry._key !== key) ||
+          !entry._scope.has(t.v))
+      )
+        continue;
+      GlobalQueue._mark!(node);
+      entry._inherited.push(node);
+    }
   },
   // An untracked probe (`isPending(() => s.x)` with no observer) reading a
   // record a live mark covers: no node carries the mark for it — the

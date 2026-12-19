@@ -300,6 +300,141 @@ describe("affects — propagation through derivation", () => {
     expect(isPending(() => root.value)).toBe(false);
   });
 
+  it.each([0, 1])(
+    "a reader born under two store declarations stays pending until both settle, first %i (F-9, D-23)",
+    async first => {
+      const row = { value: 1 };
+      const [store] = createStore({ left: { row }, right: { row }, other: { value: 1 } });
+      const captured = store.left.row;
+      const releases: Array<() => void> = [];
+      const start = action(function* (target: typeof store.left) {
+        affects(target);
+        yield new Promise<void>(resolve => releases.push(resolve));
+      });
+      const actions = [start(store.left)];
+      flush();
+      actions.push(start(store.right));
+      flush();
+      const [read, dispose] = createRoot(stop => [createMemo(() => captured.value), stop] as const);
+      const sample = () => [
+        isPending(read),
+        isPending(() => captured.value),
+        isPending(() => store.other.value),
+        read()
+      ];
+      try {
+        expect(sample()).toEqual([true, true, false, 1]);
+        releases[first]();
+        await actions[first];
+        flush();
+        expect(sample()).toEqual([true, true, false, 1]);
+        releases[1 - first]();
+        await actions[1 - first];
+        flush();
+        expect(sample()).toEqual([false, false, false, 1]);
+      } finally {
+        for (const release of releases) release();
+        await Promise.all(actions);
+        flush();
+        dispose();
+      }
+    }
+  );
+
+  it("a rejected declaration does not grant another mark to a new reader", async () => {
+    const row = { value: 1 };
+    const cause = new Error("rejected declaration");
+    let armed = false;
+    const blocked = new Proxy(
+      {},
+      {
+        ownKeys(target) {
+          if (armed) throw cause;
+          return Reflect.ownKeys(target);
+        }
+      }
+    );
+    const [store] = createStore({ left: { row }, right: { row, blocked } });
+    const captured = store.left.row;
+    let settle!: () => void;
+    const done = action(function* () {
+      affects(store.left);
+      yield new Promise<void>(resolve => {
+        settle = resolve;
+      });
+    })();
+    flush();
+    try {
+      armed = true;
+      let thrown: unknown;
+      try {
+        affects(store.right);
+      } catch (error) {
+        thrown = error;
+      }
+      expect(thrown).toBe(cause);
+      armed = false;
+      const [read, dispose] = createRoot(stop => [createMemo(() => captured.value), stop] as const);
+      try {
+        expect(isPending(read)).toBe(true);
+        settle();
+        await done;
+        flush();
+        expect(read()).toBe(1);
+        expect(isPending(read)).toBe(false);
+      } finally {
+        dispose();
+      }
+    } finally {
+      armed = false;
+      settle();
+      await done;
+      affects(store.right);
+      flush();
+    }
+  });
+
+  it("an unrelated later mark adds no forwarding reads when a memo is created", () => {
+    const [source] = createStore({ value: 7 });
+    const [other] = createStore({ value: 7 });
+    let probing = false;
+    const reads: PropertyKey[] = [];
+    const forwarded = new Proxy(source, {
+      get(target, key, receiver) {
+        if (probing) reads.push(key);
+        return key === "value" ? 11 : Reflect.get(target, key, receiver);
+      }
+    });
+    const [root] = createStore(() => forwarded, { value: 0 });
+    flush();
+    affects(source);
+    affects(other);
+    try {
+      createRoot(dispose => {
+        try {
+          probing = true;
+          const read = createMemo(() => root.value);
+          expect(read()).toBe(11);
+          probing = false;
+          expect(reads).toEqual([
+            expect.any(Symbol),
+            expect.any(Symbol),
+            expect.any(Symbol),
+            "value"
+          ]);
+          expect(reads[0]).toBe(reads[1]);
+          expect(reads[1]).toBe(reads[2]);
+          expect(isPending(read)).toBe(true);
+        } finally {
+          probing = false;
+          dispose();
+        }
+      });
+    } finally {
+      flush();
+    }
+  });
+
   it("store record mark pends a derived memo reading a captured row proxy", async () => {
     type Row = { name: string };
     let state!: { rows: Row[] };
