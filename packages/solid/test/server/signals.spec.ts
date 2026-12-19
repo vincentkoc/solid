@@ -122,6 +122,39 @@ describe("Server createMemo", () => {
     }
   });
 
+  test("a suspension thrown by retry cleanup escapes without delaying the next pull", async () => {
+    const wake = Promise.resolve();
+    const pending = new NotReadyError(wake);
+    const cleanup = new NotReadyError(wake);
+    let attempts = 0;
+    const [read, stop] = createRoot(dispose => {
+      const memo = createMemo(
+        () => {
+          if (++attempts === 1) {
+            onCleanup(() => {
+              throw cleanup;
+            });
+            throw pending;
+          }
+          return 7;
+        },
+        { sync: true }
+      );
+      return [vi.fn(memo), dispose] as const;
+    });
+    try {
+      expect(read).toThrow(NotReadyError);
+      expect(read.mock.results[0].value).toBe(pending);
+      await wake;
+      expect(read).toThrow(NotReadyError);
+      expect(read.mock.results[1].value).toBe(cleanup);
+      expect(attempts).toBe(1);
+      expect(read()).toBe(7);
+    } finally {
+      stop();
+    }
+  });
+
   test("creates and reads a memo", () => {
     createRoot(
       () => {
