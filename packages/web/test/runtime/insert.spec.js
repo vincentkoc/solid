@@ -54,6 +54,31 @@ describe("r.insert", () => {
     }
   );
 
+  it.each(["clear", "text", "replace"])("keeps a form claimed by a marked slot on %s", change => {
+    for (const single of [true, false]) {
+      const parent = document.createElement("section");
+      const form = document.createElement("form");
+      const input = form.appendChild(document.createElement("input"));
+      input.name = "parentNode";
+      Object.defineProperty(form, "parentNode", { value: input, configurable: true });
+      const old = single ? form : [form];
+      r.insert(parent, old);
+      const marker = parent.appendChild(document.createComment("end"));
+      r.insert(parent, [form], marker, []);
+      const next = document.createElement("b");
+      r.insert(
+        parent,
+        change === "clear" ? null : change === "text" ? "text" : next,
+        undefined,
+        old
+      );
+
+      expect(form.nextSibling).toBe(marker);
+      if (change === "replace") expect(marker.nextSibling).toBe(next);
+      if (change === "text") expect(parent.firstChild.data).toBe("text");
+    }
+  });
+
   it.each([false, true, null, undefined])(
     "skips a non-rendered child in the initial array on clear (%s)",
     skipped => {
