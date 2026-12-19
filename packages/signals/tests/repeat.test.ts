@@ -657,6 +657,36 @@ it("retains a row reached by incrementing a fractional offset", () => {
   }
 });
 
+it("retains a shared row when its exclusive end rounds back to its index", () => {
+  const start = Number.MAX_SAFE_INTEGER;
+  const [window, setWindow] = createSignal([start, 2]);
+  const retired: number[] = [];
+  const { view, dispose } = createRoot(dispose => ({
+    dispose,
+    view: repeat(
+      () => window()[1],
+      index => {
+        onCleanup(() => retired.push(index));
+        return { index };
+      },
+      { from: () => window()[0] }
+    )
+  }));
+
+  const shared = view()[1];
+  expect(shared.index).toBe(start + 1);
+  setWindow([start + 1, 1]);
+  flush();
+  expect(view()[0]).toBe(shared);
+  expect(retired).toEqual([start]);
+  setWindow([start + 1, 1]);
+  flush();
+  expect(view()[0]).toBe(shared);
+  expect(retired).toEqual([start]);
+  dispose();
+  expect(retired).toEqual([start, start + 1]);
+});
+
 it("disposes the rows that leave the window when `from` advances from a non-zero offset", () => {
   const cleanups: number[] = [];
   const [from, setFrom] = createSignal(1);

@@ -784,6 +784,11 @@ function updateRepeat<MappedItem>(this: RepeatData<MappedItem>): any[] {
   return this._mappings;
 }
 
+function unitIndexWindow(from: number, count: number): boolean {
+  const limit = Number.MAX_SAFE_INTEGER + 1;
+  return Number.isInteger(from) && from >= -limit && from <= limit - (count - 1);
+}
+
 // Not a per-call closure: V8 drops a dead closure's optimized code at each major GC.
 function updateRepeatRows<MappedItem>(
   this: RepeatData<MappedItem>,
@@ -817,10 +822,15 @@ function updateRepeatRows<MappedItem>(
   const separate =
     wide &&
     (!this._len || from > this._offset + (this._len - 1) || this._offset > from + (newLen - 1));
-  const local = separate || (wide && from === this._offset);
+  const local =
+    separate ||
+    (wide &&
+      (from === this._offset ||
+        (unitIndexWindow(from, newLen) && unitIndexWindow(this._offset, this._len))));
   // At large offsets, adding one can leave a binary64 index unchanged.
   const start = local && Number.isInteger(from) ? 0 : from;
-  const oldStart = local && Number.isInteger(this._offset) ? 0 : this._offset;
+  const oldStart =
+    local && Number.isInteger(this._offset) ? (separate ? 0 : this._offset - from) : this._offset;
   const to = start + newLen;
   const prevTo = oldStart + this._len;
   const keepStart = Math.max(start, oldStart);
