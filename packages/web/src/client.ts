@@ -3573,6 +3573,15 @@ function cleanChildren(parent, current, marker, replacement) {
     let inserted = false;
     for (let i = current.length - 1; i >= 0; i--) {
       const el = current[i];
+      if (
+        (el === null || el === undefined) &&
+        replacement &&
+        marker === null &&
+        i > 0 &&
+        i < 0xffffffff &&
+        i >>> 0 === i
+      )
+        continue;
       if (replacement !== el) {
         const tag = el[$$SLOT];
         const owns = el.parentNode === parent && (!tag || tag === (marker || parent));

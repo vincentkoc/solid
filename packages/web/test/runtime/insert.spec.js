@@ -79,6 +79,39 @@ describe("r.insert", () => {
     }
   });
 
+  it.each([null, undefined])("skips a nullish tail when replacing a root array (%s)", skip => {
+    const parent = document.createElement("section");
+    const before = parent.appendChild(document.createElement("aside"));
+    const first = parent.appendChild(document.createElement("b"));
+    const second = parent.appendChild(document.createElement("i"));
+    const after = parent.appendChild(document.createElement("small"));
+    const next = document.createElement("span");
+
+    r.insert(parent, next, undefined, [first, skip, second, skip]);
+
+    expect(parent.firstChild).toBe(before);
+    expect(before.nextSibling).toBe(next);
+    expect(next.nextSibling).toBe(after);
+    expect(parent.lastChild).toBe(after);
+    expect(first.parentNode).toBeNull();
+    expect(second.parentNode).toBeNull();
+  });
+
+  it("keeps the existing replacement in its slot across a sparse tail", () => {
+    const parent = document.createElement("section");
+    const first = parent.appendChild(document.createElement("b"));
+    const next = parent.appendChild(document.createElement("i"));
+    const after = parent.appendChild(document.createElement("small"));
+    const old = [first, next];
+    old.length = 3;
+
+    r.insert(parent, next, undefined, old);
+
+    expect(parent.firstChild).toBe(next);
+    expect(next.nextSibling).toBe(after);
+    expect(first.parentNode).toBeNull();
+  });
+
   it("removes later entries before reading the first entry on root replacement", () => {
     const parent = document.createElement("section");
     const row = parent.appendChild(document.createElement("b"));
