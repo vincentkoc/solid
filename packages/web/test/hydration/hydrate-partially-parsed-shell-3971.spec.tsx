@@ -292,6 +292,43 @@ describe("hydrate() started mid-parse (#3971)", () => {
     }
   });
 
+  test("a re-parked root can be disposed while its module is loading", async () => {
+    const serverRoot = setup({ s: {}, r: { b_assets: { module: "/widget.js" } } });
+    const hy = (globalThis as any)._$HY;
+    let land!: () => void;
+    const pending = new Promise<void>(resolve => (land = resolve));
+    const readModule = vi.fn(() => pending);
+    hy.loading = Object.defineProperty({}, "module", { get: readModule });
+    const options = { renderId: "a" };
+    const mount = vi.fn(() => null);
+    const stop = hydrate(mount, container, options);
+    options.renderId = "b";
+    hy.sw("a");
+    await Promise.resolve();
+    expect(hy.sp.map(([id]: [string]) => id)).toEqual(["b"]);
+
+    expect(readModule).not.toHaveBeenCalled();
+    hy.s.b = 1;
+    hy.sw("b");
+    await Promise.resolve();
+    expect(hy.sp).toHaveLength(0);
+    expect(readModule).toHaveBeenCalled();
+    expect(mount).not.toHaveBeenCalled();
+    stop();
+    const replacement = document.createElement("button");
+    const unmount = render(() => replacement, container);
+    try {
+      land();
+      await tick();
+      stop();
+      expect(mount).not.toHaveBeenCalled();
+      expect(container.firstChild).toBe(serverRoot);
+      expect(container.lastChild).toBe(replacement);
+    } finally {
+      unmount();
+    }
+  });
+
   test("dispose before the marker cancels the parked start", async () => {
     const main = setup({ s: {} });
     const dispose = hydrate(
