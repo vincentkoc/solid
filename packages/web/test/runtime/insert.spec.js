@@ -79,6 +79,21 @@ describe("r.insert", () => {
     }
   });
 
+  it("prepends to a DOM whose Node constructor is outside the global scope", () => {
+    const parent = document.createElement("section");
+    const old = document.createElement("i");
+    const added = document.createElement("b");
+    const ctor = globalThis.Node;
+    try {
+      globalThis.Node = undefined;
+      r.insert(parent, [old], undefined, []);
+      r.insert(parent, [added, old], undefined, [old]);
+      expect([...parent.childNodes]).toEqual([added, old]);
+    } finally {
+      globalThis.Node = ctor;
+    }
+  });
+
   it.each([false, true, null, undefined])(
     "skips a non-rendered child in the initial array on clear (%s)",
     skipped => {
