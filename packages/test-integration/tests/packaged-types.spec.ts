@@ -10,7 +10,7 @@ describe("Packed package type resolution", () => {
   let fixtureRun: string;
 
   beforeAll(() => {
-    fixtureRun = mkdtempSync(join(tmpdir(), "solid-packaged-types-"));
+    fixtureRun = mkdtempSync(resolve(tmpdir(), "solid-packaged-types-"));
     cpSync(fixtureSource, fixtureRun, { recursive: true });
     const manifestPath = join(fixtureRun, "package.json");
     const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
