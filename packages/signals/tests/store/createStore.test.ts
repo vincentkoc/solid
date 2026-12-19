@@ -1575,6 +1575,42 @@ describe("Proxy invariant correctness", () => {
     expect(Object.keys(state)).toEqual(["visible"]);
   });
 
+  test("a rejected nonconfigurable accessor does not extend a store array", () => {
+    const [state, setState] = createStore<number[]>([]);
+    setState(draft => {
+      expect(() =>
+        Object.defineProperty(draft, "2", { get: () => 7, enumerable: true, configurable: false })
+      ).toThrow(TypeError);
+      expect(draft.length).toBe(0);
+      expect(Object.keys(draft)).toEqual([]);
+    });
+    flush();
+    expect(state.length).toBe(0);
+    expect(Object.keys(state)).toEqual([]);
+  });
+
+  test("a rejected definition does not extend a store array made nonextensible during the write", () => {
+    const [state, setState] = createStore<object[]>([]);
+    setState(draft => {
+      const value = new Proxy(
+        {},
+        {
+          get(target, key, receiver) {
+            Object.preventExtensions(draft);
+            return Reflect.get(target, key, receiver);
+          }
+        }
+      );
+      expect(() =>
+        Object.defineProperty(draft, "2", { value, writable: false, configurable: true })
+      ).toThrow(TypeError);
+      expect(Object.isExtensible(draft)).toBe(false);
+      expect(draft.length).toBe(0);
+    });
+    flush();
+    expect(state.length).toBe(0);
+  });
+
   test("written accessor properties keep accessor descriptors", () => {
     const source = {
       _count: 1,
