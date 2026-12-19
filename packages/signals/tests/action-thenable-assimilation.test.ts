@@ -319,6 +319,33 @@ describe("action thenable assimilation failures (#2918)", () => {
     expect(steps).toEqual(["start", "caught: assimilation boom", "end"]);
   });
 
+  it("ignores a saved callback after then throws", async () => {
+    let late: (v: string) => void;
+    let release: (v: string) => void;
+    const gate = new Promise<string>(resolve => (release = resolve));
+    const failure = new Error("registration failed");
+    let caught: unknown;
+    const run = action(function* () {
+      try {
+        yield {
+          then(resolve: (v: string) => void) {
+            late = resolve;
+            throw failure;
+          }
+        };
+      } catch (error) {
+        caught = error;
+      }
+      const result: string = yield gate;
+      return result;
+    });
+    const task = run();
+    expect(caught).toBe(failure);
+    late!("stale");
+    release!("current");
+    await expect(task).resolves.toBe("current");
+  });
+
   it("ignores a `then()` throw after the thenable already settled synchronously (A+ 2.3.3.3.4.1)", async () => {
     const [value, setValue] = createSignal(0);
 
