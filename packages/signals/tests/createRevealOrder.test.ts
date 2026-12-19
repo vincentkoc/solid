@@ -328,6 +328,76 @@ describe("createRevealOrder", () => {
     }
   );
 
+  it.each([false, true])(
+    "reads a ready nested natural slot during mount (pending sibling: %s)",
+    pending => {
+      const first = deferred<string>();
+      const natural = { order: "natural" } as const;
+      createRoot(dispose => {
+        try {
+          const value = createRevealOrder(() => {
+            if (pending)
+              createLoadingBoundary(
+                createMemo(() => first.promise),
+                () => "first fallback"
+              );
+            return createRevealOrder(
+              () =>
+                createLoadingBoundary(
+                  () => "ready",
+                  () => "wait"
+                )(),
+              natural
+            );
+          }, natural);
+          flush();
+          expect(value).toBe("ready");
+        } finally {
+          dispose();
+          first.resolve("first");
+        }
+      });
+    }
+  );
+
+  it.each([false, true])(
+    "reads a ready slot when its pending predecessor is disposed during mount (collapsed: %s)",
+    collapsed => {
+      const first = deferred<string>();
+      createRoot(dispose => {
+        try {
+          const value = createRevealOrder(
+            () => {
+              const remove = createRoot(remove => {
+                createLoadingBoundary(
+                  createMemo(() => first.promise),
+                  () => "first fallback"
+                );
+                return remove;
+              });
+              return createRevealOrder(
+                () => {
+                  remove();
+                  return createLoadingBoundary(
+                    () => "ready",
+                    () => "wait"
+                  )();
+                },
+                { order: "natural" }
+              );
+            },
+            { order: "sequential", collapsed }
+          );
+          flush();
+          expect(value).toBe("ready");
+        } finally {
+          dispose();
+          first.resolve("first");
+        }
+      });
+    }
+  );
+
   it("together does not create fallbacks when every sibling is ready", () => {
     const fallbacks: string[] = [];
     let result: string[] = [];
