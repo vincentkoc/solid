@@ -82,6 +82,17 @@ it("visits siblings after a nested array's length suspends", () => {
   expect(touched).toEqual(["sibling"]);
 });
 
+it("revisits a shared fragment and an ancestor returned once by a getter", () => {
+  let reads = 0;
+  const child: any[] = [];
+  Object.defineProperty(child, 0, {
+    get() {
+      return ++reads === 1 ? child : reads;
+    }
+  });
+  expect(flatten([child, child])).toEqual([2, 3]);
+});
+
 it("uses the same child rules at the root and in nested arrays", () => {
   const renderProp = (value: number) => value;
   for (const value of [null, undefined, false, true, "", 0, "0", renderProp]) {
