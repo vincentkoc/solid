@@ -16,6 +16,40 @@ import {
 } from "../src/index.js";
 
 describe("action thenable assimilation failures (#2918)", () => {
+  it("throws a yielded value getter failure back into the generator", async () => {
+    const [value, setValue] = createSignal(0);
+    const failure = new Error("value lookup");
+    const run = action(() => {
+      const iterator = (function* () {
+        setValue(1);
+        try {
+          yield;
+        } catch (error) {
+          expect(error).toBe(failure);
+          return "recovered";
+        }
+      })();
+      const next = iterator.next.bind(iterator);
+      iterator.next = (...args) => {
+        const result = next(...args);
+        return result.done
+          ? result
+          : Object.defineProperty(result, "value", {
+              get() {
+                throw failure;
+              }
+            });
+      };
+      return iterator;
+    });
+    await expect(run()).resolves.toBe("recovered");
+    flush();
+    expect(value()).toBe(1);
+    setValue(2);
+    flush();
+    expect(value()).toBe(2);
+  });
+
   it.each(["done", "value"])(
     "releases the hold if reading a completed iterator result's %s throws",
     async key => {
