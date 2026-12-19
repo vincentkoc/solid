@@ -919,6 +919,37 @@ describe("r.render error handling", () => {
     }
   });
 
+  it("keeps a separately acquired root when disposal retries a failed DOM clear", () => {
+    const container = document.createElement("div");
+    const first = document.createElement("i");
+    const after = document.createElement("button");
+    const clicked = vi.fn();
+    r.delegateEvents(["click"]);
+    r.addEvent(after, "click", clicked, true);
+    const dispose = r.render(() => first, container);
+    const failure = Error("DOM clear");
+    const clear = vi.spyOn(container, "textContent", "set").mockImplementationOnce(() => {
+      throw failure;
+    });
+    try {
+      expect(dispose).toThrow(failure);
+      expect(first.parentNode).toBe(container);
+      r.registerDelegatedRoot(container);
+      dispose();
+      expect(first.parentNode).toBeNull();
+      expect(r.getDelegatedRoot(container)).toBe(container);
+      container.append(after);
+      after.click();
+      expect(clicked).toHaveBeenCalledTimes(1);
+      r.unregisterDelegatedRoot(container);
+      expect(r.getDelegatedRoot(container)).toBeUndefined();
+    } finally {
+      clear.mockRestore();
+      r.unregisterDelegatedRoot(container);
+      dispose();
+    }
+  });
+
   it("unregisters the delegated root when init throws", () => {
     const container = document.createElement("div");
     expect(() =>

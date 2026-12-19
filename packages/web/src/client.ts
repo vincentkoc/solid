@@ -427,7 +427,7 @@ export function render(code, element, init, options = {}) {
   // reload; in production a halt stays a hard crash.
   if ("_SOLID_DEV_") resetErrorHalt();
   if ("_SOLID_DEV_") enforceLoadingBoundary(true);
-  let disposer;
+  let disposer, released;
   registerDelegatedContainer(element);
   try {
     root(
@@ -462,7 +462,10 @@ export function render(code, element, init, options = {}) {
   return () => {
     if (!disposer) return;
     disposer();
-    unregisterDelegatedContainer(element);
+    if (!released) {
+      unregisterDelegatedContainer(element);
+      released = true;
+    }
     element.textContent = "";
     disposer = undefined;
   };
