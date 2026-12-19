@@ -359,6 +359,25 @@ describe("store key order", () => {
     expect(Object.keys(s.byId)).toEqual(Object.keys(snapshot(s).byId));
   });
 
+  it("lists the new names of a returned projection record before its retained symbols", () => {
+    const first = Symbol("slot");
+    const second = Symbol("slot");
+    const { view, dispose } = createRoot(dispose => ({
+      view: createProjection<Record<PropertyKey, number | undefined>>(
+        () => ({ 2: 2, tail: 4, [first]: 9, [second]: undefined }),
+        { 7: 7, seed: 1, [first]: 2, [second]: undefined }
+      ),
+      dispose
+    }));
+    try {
+      expect(Reflect.ownKeys(view)).toEqual(["2", "tail", first, second]);
+      expect(view[first]).toBe(9);
+      expect(view[second]).toBeUndefined();
+    } finally {
+      dispose();
+    }
+  });
+
   it("orders the keys a projection's derive adds", () => {
     const meta = Symbol("meta");
     const [src, setSrc] = createStore({ on: false });
