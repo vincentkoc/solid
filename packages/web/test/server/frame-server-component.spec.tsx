@@ -216,14 +216,18 @@ describe("watched slot args through Solid's reactive core (DR-2 case 1)", () => 
     expect(has(chunks[chunks.length - 1], ":complete")).toBe(true);
   });
 
-  it("a getter through a sync-derivation memo recomputes per commit (epoch caching)", async () => {
+  it.each([
+    ["default", undefined],
+    ["sync", { sync: true }],
+    ["lazy sync", { sync: true, lazy: true }]
+  ] as const)("a getter through a %s memo recomputes per frame commit", async (_label, options) => {
     // The cliff the design forbids: `v={derived()}` must behave like the
     // inlined expression. Server memos cache — per RENDER in document SSR,
     // per commit EPOCH in frame renders — so the sweep's re-read pulls a
     // fresh derivation instead of the first render's cache.
     const ServerComp = (props: any) => {
       const state = { n: 1 };
-      const derived = createMemo(() => state.n * 10);
+      const derived = createMemo(() => state.n * 10, options);
       const done = createMemo(async () => {
         await asyncValue(null, 10);
         state.n = 2;
