@@ -2,8 +2,8 @@
  * @jsxImportSource @solidjs/web
  */
 import { describe, expect, test } from "vitest";
-import { renderToString, resolveSSRNode, ssrElement, dynamic } from "@solidjs/web";
-import { NotReadyError, createMemo, createComponent } from "solid-js";
+import { renderToStream, renderToString, resolveSSRNode, ssrElement, dynamic } from "@solidjs/web";
+import { Loading, NotReadyError, createMemo, createComponent } from "solid-js";
 import type { JSX } from "@solidjs/web";
 
 const SEP = "<!--!$-->";
@@ -67,6 +67,47 @@ describe("SSR text separators (#3383)", () => {
     const html = renderToString(() => <div>{items.map(f => createMemo(f))}</div>);
     expect(strip(html)).toBe(`<div>a<b>1</b>c${SEP}d<i></i>5</div>`);
   });
+
+  test.each(["text", "element"] as const)(
+    "separates adjacent text when nested %s content finishes streaming",
+    async shape => {
+      const gate = Promise.withResolvers<string>();
+      const chunks: string[] = [];
+      const done = new Promise<void>((resolve, reject) => {
+        renderToStream(
+          () => {
+            const middle = createMemo(() => gate.promise);
+            return (
+              <main>
+                <Loading fallback="waiting">
+                  <section>
+                    {
+                      [
+                        () => "first",
+                        [shape === "text" ? () => middle() : <b>{middle()}</b>],
+                        () => "last"
+                      ] as unknown as JSX.Element
+                    }
+                  </section>
+                </Loading>
+              </main>
+            );
+          },
+          { onCompleteShell: () => gate.resolve("middle"), onError: reject }
+        ).pipe({
+          write(chunk: string) {
+            chunks.push(chunk);
+          },
+          end: resolve
+        });
+      });
+      await done;
+      const html = strip(chunks.join(""));
+      expect(html).toContain("waiting");
+      const content = shape === "text" ? `first${SEP}middle${SEP}last` : "first<b>middle</b>last";
+      expect(html.match(/<section>.*?<\/section>/gs)).toEqual([`<section>${content}</section>`]);
+    }
+  );
 
   test("a large list of element-returning components emits no separators", () => {
     const Row = (p: { i: number }) => createMemo(() => <li>{p.i}</li>) as unknown as JSX.Element;
