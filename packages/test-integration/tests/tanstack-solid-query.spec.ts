@@ -1,17 +1,20 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { exec, mkdir, rm } from "shelljs";
+import { mkdir, rm } from "shelljs";
 import { download, extract } from "gitly";
 import {
   appendFileSync,
   existsSync,
+  mkdtempSync,
   readFileSync,
   readdirSync,
   realpathSync,
+  rmSync,
   statSync,
   writeFileSync
 } from "fs";
 import { dirname, join, resolve } from "path";
-import { spawnSync } from "child_process";
+import { execSync, spawnSync } from "child_process";
+import { tmpdir } from "node:os";
 
 /**
  * Integration check: the TanStack Solid Query adapter's full suite against the
@@ -87,12 +90,14 @@ function run(command: string, cwd: string, env: NodeJS.ProcessEnv = process.env)
   if (result.status !== 0) throw new Error(`\`${command}\` exited with ${result.status}`);
 }
 
-function pack(packageRoot: string) {
-  const pkg = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8"));
-  const result = exec("npm pack --json", { cwd: packageRoot, silent: true });
-  if (result.code !== 0) throw new Error(`npm pack failed in ${packageRoot}:\n${result.stderr}`);
-  const packedPkg = JSON.parse(result.stdout)[0].filename;
-  return { name: pkg.name as string, path: join(packageRoot, packedPkg) };
+function pack(packageRoot: string, destination: string): { name: string; path: string } {
+  const output = execSync("npm pack --json", {
+    cwd: packageRoot,
+    encoding: "utf8",
+    env: { ...process.env, npm_config_pack_destination: destination }
+  });
+  const [{ name, filename }] = JSON.parse(output);
+  return { name, path: join(destination, filename) };
 }
 
 // TEMPORARY — delete this block and the patch file once TanStack's adapter
@@ -242,10 +247,9 @@ describe("TanStack Solid Query against workspace-built core", () => {
   let tarballs: Array<{ name: string; path: string }> = [];
   let compilerBinding: string;
 
-  // The tarballs are packed into their package directories (untracked
-  // there); pnpm has copied them into its store by the time the suite ran.
+  let archiveDir: string;
   afterAll(() => {
-    for (const { path } of tarballs) rm("-f", path);
+    if (archiveDir) rmSync(archiveDir, { recursive: true, force: true });
   });
 
   beforeAll(async () => {
@@ -258,7 +262,10 @@ describe("TanStack Solid Query against workspace-built core", () => {
       throw new Error("packages/babel-plugin is not built. Run `pnpm build` first.");
     }
     compilerBinding = locateCompilerBinding();
-    tarballs = [...CORE_PACKAGES, ...COMPILER_PACKAGES].map(dir => pack(packageRoot(dir)));
+    archiveDir = mkdtempSync(resolve(tmpdir(), "solid-query-"));
+    tarballs = [...CORE_PACKAGES, ...COMPILER_PACKAGES].map(dir =>
+      pack(packageRoot(dir), archiveDir)
+    );
 
     // Fresh download every run: the gate must see TanStack's current branch
     // head, and a stale extraction with a mutated lockfile would poison
@@ -288,16 +295,19 @@ describe("TanStack Solid Query against workspace-built core", () => {
       .devDependencies["@solidjs/vite-plugin"];
     expect(vitePluginVersion, "root devDependency @solidjs/vite-plugin").toBeTruthy();
     const overrideLines = [
-      ...tarballs.map(t => `  '${t.name}': 'file:${t.path}'`),
-      ...COMPILER_PLATFORMS.map(
-        p => `  '@solidjs/compiler-${p}': 'link:${join(packageRoot("compiler"), "npm", p)}'`
-      ),
-      `  '@solidjs/vite-plugin': '${vitePluginVersion}'`
-    ].join("\n");
+      ...tarballs.map(t => [t.name, `file:${t.path}`]),
+      ...COMPILER_PLATFORMS.map(p => [
+        `@solidjs/compiler-${p}`,
+        `link:${join(packageRoot("compiler"), "npm", p)}`
+      ]),
+      ["@solidjs/vite-plugin", vitePluginVersion]
+    ]
+      .map(([name, version]) => `  ${JSON.stringify(name)}: ${JSON.stringify(version)}`)
+      .join("\n");
     if (/^overrides:/m.test(workspaceYaml)) {
       writeFileSync(
         workspaceYamlPath,
-        workspaceYaml.replace(/^overrides:/m, `overrides:\n${overrideLines}`)
+        workspaceYaml.replace(/^overrides:/m, () => `overrides:\n${overrideLines}`)
       );
     } else {
       appendFileSync(workspaceYamlPath, `\noverrides:\n${overrideLines}\n`);
