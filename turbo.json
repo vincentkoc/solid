@@ -68,6 +68,10 @@
       "dependsOn": ["^types"],
       "outputs": []
     },
+    "@solidjs/signals#typecheck": {
+      "dependsOn": ["^types", "@solidjs/signals#build"],
+      "outputs": []
+    },
     "test": {
       "outputs": []
     },

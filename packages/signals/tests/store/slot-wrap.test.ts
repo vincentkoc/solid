@@ -95,7 +95,7 @@ it.each([false, true])("serves a reentrant family slot read (optimistic: %s)", o
     const stop = createRoot(dispose => {
       const [store] = optimistic
         ? createOptimisticStore(raw, { shallow })
-        : createStore(() => {}, raw, { shallow });
+        : createStore<typeof raw>(() => {}, raw, { shallow });
       probe = () => {
         nested = untrack(() => store.child);
       };
