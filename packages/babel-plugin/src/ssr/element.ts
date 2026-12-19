@@ -11,6 +11,7 @@ import {
   filterChildren,
   checkLength,
   escapeHTML,
+  escapeStringForTemplate,
   reservedNameSpaces,
   getConfig,
   trimWhitespace,
@@ -663,7 +664,7 @@ function normalizeAttributes(path: BabelPath<babelTypes.JSXElement>): JSXAttribu
           t.templateElement({
             raw:
               (prev ? prev.value.raw : "") +
-              `${(attr.value as babelTypes.StringLiteral).value}` +
+              escapeStringForTemplate(String((attr.value as babelTypes.StringLiteral).value)) +
               (isLast ? "" : " ")
           })
         );

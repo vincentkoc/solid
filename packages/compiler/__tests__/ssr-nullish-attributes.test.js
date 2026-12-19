@@ -76,6 +76,11 @@ async function loadRuntime(code, generate = "ssr") {
   return mod.exports;
 }
 
+test.each(["<Tag />", "<></>"])("Babel accepts a JSX-valued class beside a spread: %s", value => {
+  const source = `export const View = p => <div class=${value} {...p} class="ok" />;`;
+  expect(() => compileBabel(source, { moduleName: "@solidjs/web", generate: "ssr" })).not.toThrow();
+});
+
 for (const compiler of ["babel", "oxc"]) {
   for (const hydratable of [false, true]) {
     describe(`${compiler}, hydratable=${hydratable}`, () => {
@@ -556,6 +561,15 @@ for (const compiler of ["babel", "oxc"]) {
         expect(await renderSource(code, "Keys", { color: "<&", on: true })).toBe(
           div(' style="x&quot;:&lt;&amp;" class="a&quot;&amp; b&quot;  base"')
         );
+      });
+      test("preserves a literal backslash in repeated class attributes beside a spread", async () => {
+        const html = await renderSource(
+          String.raw`export const Keys = p => <div class="md\:wide" {...p.attrs} class="md\:wide" />;`,
+          "Keys",
+          { attrs: {} }
+        );
+        const node = require("jsdom").JSDOM.fragment(html).firstChild;
+        expect([...node.classList]).toEqual(["md\\:wide"]);
       });
       test("keeps template delimiters in literal class object keys", async () => {
         const code =
