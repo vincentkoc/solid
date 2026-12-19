@@ -134,11 +134,12 @@ export function action<Args extends any[], Y, R>(
       t._open = 1;
       t._acted = true;
       const q = nextQuestion();
-      const done = (v?: R, e?: any, failed = false) => {
+      const settle = <T>(deliver: (value: T) => void, value: T) => {
         resolveTx(t)._open--;
         schedule();
-        failed ? reject(e) : resolve(v!);
+        deliver(value);
       };
+      const fail = (error: unknown) => settle(reject, error);
       const step = (v?: any, err?: boolean): void => {
         let r: IteratorResult<Y, R> | Promise<IteratorResult<Y, R>>;
         // Attribution hooks bracket the synchronous slice of generator body
@@ -171,7 +172,7 @@ export function action<Args extends any[], Y, R>(
           if (__DEV__)
             (exitCallback(), setEffectCallback(effectCallback, effectEvent, effectOwner));
           if (__OBSERVE__ && attrHooks !== null) attrHooks.actionStepEnd(it);
-          return done(undefined, e, true);
+          return fail(e);
         }
         exitAction();
         if (__DEV__) (exitCallback(), setEffectCallback(effectCallback, effectEvent, effectOwner));
@@ -179,7 +180,7 @@ export function action<Args extends any[], Y, R>(
         // A rejected iterator result (async generators) means the error already
         // escaped the generator body — it is completed, and throwing back in
         // would just reject again forever. Settle instead.
-        if (isThenable(r)) return void r.then(run, e => done(undefined, e, true));
+        if (isThenable(r)) return void r.then(run, fail);
         run(r);
       };
       const resume = (read: () => unknown, failed?: boolean) => {
@@ -192,17 +193,20 @@ export function action<Args extends any[], Y, R>(
         setQuestion(prevQ);
       };
       const run = (r: IteratorResult<Y, R>) => {
-        if (r.done) return done(r.value);
         // Thenable assimilation can itself throw synchronously (a `then`
         // getter, or a `then()` method that throws — #2918). Match `await`
         // semantics: the failure is thrown back into the generator at the
         // yield point (catchable there); if uncaught, step()'s guard settles
         // the action. The settled flag implements A+ 2.3.3.3.4.1: a throw
         // after the thenable already called a callback is ignored.
+        let complete = true;
         let settled = false;
+        let value: Y | R;
         try {
-          const value = r.value;
-          const then = isObject(value) && (value as Partial<PromiseLike<unknown>>).then;
+          complete = !!r.done;
+          value = r.value;
+          const then =
+            !complete && isObject(value) && (value as Partial<PromiseLike<unknown>>).then;
           if (typeof then === "function")
             return void Reflect.apply(then, value, [
               (v: unknown) => {
@@ -217,10 +221,19 @@ export function action<Args extends any[], Y, R>(
               }
             ]);
         } catch (e) {
+          if (complete) {
+            try {
+              fail(e);
+            } catch {
+              reject(e);
+            }
+            return;
+          }
           if (settled) return;
           settled = true;
           return resume(() => e, true);
         }
+        if (complete) return settle(resolve, value as R);
         resume(() => r.value);
       };
       // The first slice's writes are carried by the tick's scheduled flush;
