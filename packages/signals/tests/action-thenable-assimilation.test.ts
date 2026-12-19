@@ -9,6 +9,107 @@ import { describe, expect, it } from "vitest";
 import { action, createSignal, flush } from "../src/index.js";
 
 describe("action thenable assimilation failures (#2918)", () => {
+  it("reads a yielded object's then method once with its original receiver", async () => {
+    let reads = 0;
+    const value = {
+      get then() {
+        if (++reads > 1) throw new Error("duplicate lookup");
+        return Object.assign(
+          function (this: unknown, resolve: (n: number) => void) {
+            expect(this).toBe(value);
+            resolve(42);
+          },
+          { call: null }
+        );
+      }
+    };
+    const run = action(function* () {
+      const result: number = yield value;
+      return result;
+    });
+    await expect(run()).resolves.toBe(42);
+    expect(reads).toBe(1);
+  });
+
+  it("reads a plain iterator result again when delivering its value", async () => {
+    let reads = 0;
+    const run = action(() => {
+      const iterator = (function* () {
+        const result: number = yield 0;
+        return result;
+      })();
+      const next = iterator.next.bind(iterator);
+      iterator.next = (...args) => {
+        const result = next(...args);
+        return result.done
+          ? result
+          : Object.defineProperty(result, "value", { get: () => ++reads });
+      };
+      return iterator;
+    });
+    await expect(run()).resolves.toBe(2);
+    expect(reads).toBe(2);
+  });
+
+  it("keeps writes from the delivery read in the resumed action (D-7)", async () => {
+    const [a, setA] = createSignal(0);
+    const [b, setB] = createSignal(0);
+    const before = Promise.withResolvers<void>();
+    const delivered = Promise.withResolvers<void>();
+    const after = Promise.withResolvers<void>();
+    let reads = 0;
+    const run = action(() => {
+      const iterator = (async function* () {
+        setA(1);
+        await before.promise;
+        yield 0;
+        await after.promise;
+      })();
+      const next = iterator.next.bind(iterator);
+      iterator.next = (...args) =>
+        next(...args).then(result =>
+          result.done
+            ? result
+            : Object.defineProperty(result, "value", {
+                get() {
+                  if (++reads === 2) {
+                    setB(1);
+                    flush();
+                    delivered.resolve();
+                  }
+                  return 0;
+                }
+              })
+        );
+      return iterator;
+    });
+    const task = run();
+    try {
+      flush();
+      before.resolve();
+      await delivered.promise;
+      expect([a(), b()]).toEqual([0, 0]);
+    } finally {
+      after.resolve();
+      await task;
+    }
+    flush();
+    expect([a(), b()]).toEqual([1, 1]);
+  });
+
+  it("resumes with a yielded function without consulting its properties", async () => {
+    const value = Object.defineProperty(() => 42, "then", {
+      get() {
+        throw new Error("unexpected lookup");
+      }
+    });
+    const run = action(function* () {
+      const result: unknown = yield value;
+      return result === value;
+    });
+    await expect(run()).resolves.toBe(true);
+  });
+
   it("rejects and commits pre-yield writes when a yielded thenable's `then` getter throws", async () => {
     const [value, setValue] = createSignal(0);
 

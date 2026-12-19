@@ -1,3 +1,4 @@
+import { isObject } from "./constants.js";
 import { isThenable } from "./async.js";
 import { enterCallback, exitCallback, ownedScope } from "./core.js";
 import type { Owner } from "./types.js";
@@ -18,34 +19,12 @@ import {
   resolveTx,
   schedule,
   setEffectCallback,
-  setQuestion,
-  type Transaction
+  setQuestion
 } from "./scheduler.js";
 
 const ACTION_CALLED_IN_OWNED_SCOPE_MESSAGE =
   "[ACTION_CALLED_IN_OWNED_SCOPE] Calling an action inside an owned scope (component, computation) is not allowed. " +
   "Call it from an event handler or another imperative scope.";
-
-/** A slice of the body runs in the action's transaction: the flush that
- * carries its writes parks into it (`joinFuture` — merging whatever the tick
- * already joined: O1, an action that opens in a tick owns it; a second
- * action in the tick, or one called from the body, merges into the first).
- * A resumed slice drains at once: the seam parks what it wrote (the action
- * holds the transaction open) or, the body having returned, lands it. A
- * nested action resuming synchronously inside the outer body does not drain
- * — that would park the outer's remaining writes' frame mid-slice; the outer
- * step's own return does. */
-function inTransaction<T>(t: Transaction, q: number, fn: () => T): T {
-  // The slice and its flush ask this action's question (F-11):
-  // the guesses it writes and the flights it starts are stamped with it.
-  const prevQ = question;
-  setQuestion(q);
-  joinFuture(t);
-  const result = fn();
-  if (actionDepth === 0) flush();
-  setQuestion(prevQ);
-  return result;
-}
 
 /**
  * The primitive for mutations: imperative async workflows whose *writes span
@@ -203,6 +182,15 @@ export function action<Args extends any[], Y, R>(
         if (isThenable(r)) return void r.then(run, e => done(undefined, e, true));
         run(r);
       };
+      const resume = (read: () => unknown, failed?: boolean) => {
+        // The slice and its flush share the question that stamped the action's guesses (F-11).
+        const prevQ = question;
+        setQuestion(q);
+        joinFuture(t);
+        step(read(), failed);
+        if (actionDepth === 0) flush();
+        setQuestion(prevQ);
+      };
       const run = (r: IteratorResult<Y, R>) => {
         if (r.done) return done(r.value);
         // Thenable assimilation can itself throw synchronously (a `then`
@@ -213,25 +201,27 @@ export function action<Args extends any[], Y, R>(
         // after the thenable already called a callback is ignored.
         let settled = false;
         try {
-          if (isThenable(r.value))
-            return void r.value.then(
-              v => {
+          const value = r.value;
+          const then = isObject(value) && (value as Partial<PromiseLike<unknown>>).then;
+          if (typeof then === "function")
+            return void Reflect.apply(then, value, [
+              (v: unknown) => {
                 if (settled) return;
                 settled = true;
-                inTransaction(t, q, () => step(v));
+                resume(() => v);
               },
-              e => {
+              (e: unknown) => {
                 if (settled) return;
                 settled = true;
-                inTransaction(t, q, () => step(e, true));
+                resume(() => e, true);
               }
-            );
+            ]);
         } catch (e) {
           if (settled) return;
           settled = true;
-          return void inTransaction(t, q, () => step(e, true));
+          return resume(() => e, true);
         }
-        inTransaction(t, q, () => step(r.value));
+        resume(() => r.value);
       };
       // The first slice's writes are carried by the tick's scheduled flush;
       // the slice itself asks the action's question (its guesses are stamped
