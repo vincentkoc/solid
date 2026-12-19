@@ -3,6 +3,84 @@ import reconcileArrays from "../../src/reconcile.js";
 import { createRoot, createSignal, flush, onCleanup } from "solid-js";
 
 describe("r.insert", () => {
+  it("preserves the prior slot when a DOM placement throws", () => {
+    const parent = document.createElement("section");
+    const old = parent.appendChild(document.createComment("old"));
+    const other = parent.appendChild(document.createComment("other"));
+    const missing = document.createComment("missing");
+    const node = document.createElement("span");
+    r.insert(parent, [node], old, []);
+    expect(() => r.insert(parent, [node], missing, [])).toThrow();
+    expect(parent.firstChild).toBe(node);
+    expect(node.nextSibling).toBe(old);
+    r.insert(parent, [], other, [node]);
+    expect(parent.firstChild).toBe(node);
+    expect(node.nextSibling).toBe(old);
+    r.insert(parent, [], old, [node]);
+    expect(node.parentNode).toBe(null);
+  });
+
+  it("keeps a nested slot claim when the enclosing placement throws", () => {
+    const parent = document.createElement("section");
+    const prior = parent.appendChild(document.createComment("prior"));
+    const outer = parent.appendChild(document.createComment("outer"));
+    const inner = parent.appendChild(document.createComment("inner"));
+    const row = document.createElement("i");
+    r.insert(parent, [row], prior, []);
+
+    const failure = new Error("placement");
+    const place = vi.spyOn(parent, "insertBefore").mockImplementationOnce(() => {
+      r.insert(parent, [row], inner, []);
+      throw failure;
+    });
+    let caught;
+    try {
+      r.insert(parent, [row], outer, []);
+    } catch (error) {
+      caught = error;
+    } finally {
+      place.mockRestore();
+    }
+
+    expect(caught).toBe(failure);
+    for (const marker of [prior, outer]) {
+      r.insert(parent, [], marker, [row]);
+      expect(row.parentNode).toBe(parent);
+      expect(row.nextSibling).toBe(inner);
+    }
+    r.insert(parent, [], inner, [row]);
+    expect(row.parentNode).toBeNull();
+  });
+
+  it("claims a replacement placed after a sibling's removal callback", () => {
+    const parent = document.body.appendChild(document.createElement("section"));
+    const tag = "reentrant-sibling-removal";
+    customElements.define(
+      tag,
+      class extends HTMLElement {
+        disconnectedCallback() {
+          this.transfer?.();
+        }
+      }
+    );
+    const first = document.createElement("i");
+    const last = document.createElement(tag);
+    const replacement = document.createElement("b");
+    const other = parent.appendChild(document.createComment("other"));
+    try {
+      r.insert(parent, [first, last]);
+      last.transfer = () => r.insert(parent, [replacement], other, []);
+      r.insert(parent, replacement, undefined, [first, last]);
+      expect(replacement.previousSibling).toBe(other);
+      r.insert(parent, [], other, [replacement]);
+      expect(replacement.parentNode).toBe(parent);
+      r.insert(parent, [], undefined, [replacement]);
+      expect(replacement.parentNode).toBe(null);
+    } finally {
+      parent.remove();
+    }
+  });
+
   it.each([false, true])(
     "finishes a reversal after its front is reparented during placement (foreign row: %s)",
     foreign => {
