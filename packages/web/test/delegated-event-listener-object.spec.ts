@@ -5,6 +5,7 @@ import { describe, expect, test, vi } from "vitest";
 import {
   addEvent,
   delegateEvents,
+  getDelegatedRoot,
   registerDelegatedRoot,
   render,
   unregisterDelegatedRoot
@@ -127,3 +128,50 @@ test("a listener attached during final teardown is removed with its container", 
     unregisterDelegatedRoot(b);
   }
 });
+
+test.each([
+  ["capture", false],
+  ["capture", true],
+  ["bubble", false],
+  ["bubble", true]
+])(
+  "removing the old %s listener preserves a replacement group (forward first: %s)",
+  (phase, first) => {
+    const root = document.createElement("section");
+    const probe = root.appendChild(document.createElement("button"));
+    const names = ["replace-group", "replace-group-next"];
+    const delivered = vi.fn();
+    for (const name of names) addEvent(probe, name, delivered, true);
+    delegateEvents(names);
+    registerDelegatedRoot(root);
+    let armed = true;
+    const native = root.removeEventListener.bind(root);
+    const hook = vi.spyOn(root, "removeEventListener").mockImplementation((type, fn, capture) => {
+      if (armed && type === names[0] && !!capture === (phase === "capture")) {
+        armed = false;
+        if (first) native(type, fn, capture);
+        registerDelegatedRoot(root);
+        unregisterDelegatedRoot(root);
+        registerDelegatedRoot(root);
+        if (!first) native(type, fn, capture);
+      } else native(type, fn, capture);
+    });
+    try {
+      unregisterDelegatedRoot(root);
+      for (const name of names) {
+        const event = new Event(name, { bubbles: true });
+        probe.dispatchEvent(event);
+        probe.dispatchEvent(event);
+      }
+      expect(delivered).toHaveBeenCalledTimes(4);
+      expect(getDelegatedRoot(probe)).toBe(root);
+      unregisterDelegatedRoot(root);
+      probe.dispatchEvent(new Event(names[0], { bubbles: true }));
+      expect(delivered).toHaveBeenCalledTimes(4);
+      expect(getDelegatedRoot(probe)).toBeUndefined();
+    } finally {
+      hook.mockRestore();
+      unregisterDelegatedRoot(root);
+    }
+  }
+);

@@ -255,7 +255,8 @@ const hasOwn = Object.prototype.hasOwnProperty;
 const INNER_OWNED = {};
 let delegatedEvents: Set<string> | undefined;
 class DelegatedOwners extends Map {
-  handlers: Map<string, EventListener> | null = null;
+  reset = event => resetDelegatedEvent(event);
+  types: Map<string, EventListener> | null = null;
 }
 const delegatedContainers = new Map();
 const delegatedOwners = container => delegatedContainers.get(container);
@@ -603,11 +604,11 @@ export function unregisterDelegatedContainer(container, owner = container) {
   if (count > 1) state.set(owner, count - 1);
   else state.delete(owner);
   if (state.size) return;
-  state.handlers?.forEach((handler, name) => {
-    container.removeEventListener(name, resetDelegatedEvent, true);
+  state.types?.forEach((handler, name) => {
+    container.removeEventListener(name, state.reset, true);
     container.removeEventListener(name, handler);
   });
-  delegatedContainers.delete(container);
+  if (delegatedOwners(container) === state) delegatedContainers.delete(container);
 }
 
 function resetDelegatedEvent(e) {
@@ -617,13 +618,13 @@ function resetDelegatedEvent(e) {
 }
 
 function attachDelegatedEvent(name, container, state) {
-  const handlers = (state.handlers ||= new Map());
+  const handlers = (state.types ||= new Map());
   if (delegatedOwners(container) !== state || handlers.has(name)) return;
   const handler = "_SOLID_OBSERVE_"
     ? e => dispatchAsInteraction(e, () => eventHandler(e, container, state))
     : e => eventHandler(e, container, state);
   handlers.set(name, handler);
-  container.addEventListener(name, resetDelegatedEvent, true);
+  container.addEventListener(name, state.reset, true);
   if (delegatedOwners(container) === state) container.addEventListener(name, handler);
 }
 
@@ -2954,7 +2955,7 @@ export function runHydrationEvents() {
         const matches = [];
         for (const [container, state] of delegatedContainers) {
           const type = e.type;
-          if (!state.handlers?.has(type)) continue;
+          if (!state.types?.has(type)) continue;
           const distance = findOwner(target, state, true);
           if (distance != null) matches.push([distance, container, state]);
         }
