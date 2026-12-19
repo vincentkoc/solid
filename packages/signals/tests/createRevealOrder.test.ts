@@ -7,6 +7,8 @@ import {
   createRoot,
   createSignal,
   flush,
+  getOwner,
+  runWithOwner,
   mapArray,
   type RevealOrder
 } from "../src/index.js";
@@ -360,9 +362,69 @@ describe("createRevealOrder", () => {
     }
   );
 
-  it.each([false, true])(
-    "reads a ready slot when its pending predecessor is disposed during mount (collapsed: %s)",
-    collapsed => {
+  it("orders a sibling registered through the caller before the nested group completes", async () => {
+    const first = deferred<string>();
+    const second = deferred<string>();
+    const third = deferred<string>();
+    let result: readonly (string | undefined)[] = [];
+    const dispose = createRoot(dispose => {
+      const slots = createRevealOrder(
+        () => {
+          const outer = getOwner()!;
+          const a = createLoadingBoundary(
+            createMemo(() => first.promise),
+            () => "a?"
+          );
+          let c!: () => string | undefined;
+          const b = createRevealOrder(
+            () => {
+              const b = createLoadingBoundary(
+                createMemo(() => second.promise),
+                () => "b?"
+              );
+              runWithOwner(outer, () => {
+                c = createLoadingBoundary(
+                  createMemo(() => third.promise),
+                  () => "c?"
+                );
+              });
+              return b;
+            },
+            { order: "natural" }
+          );
+          return [a, b, c];
+        },
+        { collapsed: true }
+      );
+      createRenderEffect(
+        () => slots.map(read => read()),
+        next => void (result = next)
+      );
+      return dispose;
+    });
+    try {
+      flush();
+      third.resolve("C");
+      await settle();
+      first.resolve("A");
+      await settle();
+      expect(result).toEqual(["A", "b?", "C"]);
+      second.resolve("B");
+      await settle();
+      expect(result).toEqual(["A", "B", "C"]);
+    } finally {
+      dispose();
+    }
+  });
+
+  it.each([
+    [false, false],
+    [true, false],
+    [false, true],
+    [true, true]
+  ])(
+    "reads a ready slot when its pending predecessor is disposed during mount (collapsed: %s, already read: %s)",
+    (collapsed, alreadyRead) => {
       const first = deferred<string>();
       createRoot(dispose => {
         try {
@@ -377,11 +439,20 @@ describe("createRevealOrder", () => {
               });
               return createRevealOrder(
                 () => {
+                  const mount = () =>
+                    createLoadingBoundary(
+                      () => "ready",
+                      () => "wait"
+                    );
+                  if (alreadyRead) {
+                    const slot = mount();
+                    slot();
+                    remove();
+                    flush();
+                    return slot();
+                  }
                   remove();
-                  return createLoadingBoundary(
-                    () => "ready",
-                    () => "wait"
-                  )();
+                  return mount()();
                 },
                 { order: "natural" }
               );
