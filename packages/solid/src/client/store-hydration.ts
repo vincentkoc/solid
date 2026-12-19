@@ -140,6 +140,17 @@ function hydrateStoreFromAsyncIterable(
     terminal = true;
     throw e;
   };
+  const afterHydration = <T>(pull: () => T) =>
+    new Promise<T>((resolve, reject) => {
+      h.onHydrationEnd(() => {
+        try {
+          resolve(pull());
+        } catch (error) {
+          terminal = true;
+          reject(error);
+        }
+      });
+    });
   return coreFn(
     (draft: any) => {
       // A run after the serialized stream reached its terminal state (done
@@ -235,9 +246,7 @@ function hydrateStoreFromAsyncIterable(
                   // it mid-claim would hydrate real-data structure against
                   // seed markup, so the snapshot parks until hydration
                   // completes, exactly like the patch backlog.
-                  return new Promise(resolvePull => {
-                    h.onHydrationEnd(() => resolvePull(process(r)));
-                  });
+                  return afterHydration(() => process(r));
                 }
                 return h.syncThenable(process(r));
               }
@@ -267,20 +276,18 @@ function hydrateStoreFromAsyncIterable(
               // yields land. Conflated single-update semantics are kept —
               // every sync-available patch list still applies in one pull,
               // in order.
-              return new Promise(resolvePull => {
-                h.onHydrationEnd(() => {
-                  let result = process(r);
-                  while (!r.done) {
-                    const peek = srcIt.next();
-                    if (peek && typeof peek.then === "function") {
-                      buffered = peek;
-                      break;
-                    }
-                    r = peek;
-                    if (!r.done) result = process(r);
+              return afterHydration(() => {
+                let result = process(r);
+                while (!r.done) {
+                  const peek = srcIt.next();
+                  if (peek && typeof peek.then === "function") {
+                    buffered = peek;
+                    break;
                   }
-                  resolvePull(result);
-                });
+                  r = peek;
+                  if (!r.done) result = process(r);
+                }
+                return result;
               });
             },
             return(value?: any) {

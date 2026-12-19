@@ -13,6 +13,7 @@ import {
 } from "@solidjs/signals";
 import {
   enableHydration,
+  onHydrationEnd,
   sharedConfig,
   createEffect,
   createErrorBoundary,
@@ -1762,6 +1763,87 @@ describe("Async Iterable Hydration — createProjection", () => {
     expect(store.name).toBe("Bob");
     expect(store.count).toBe(0);
   });
+
+  test.each(["seed", "patch", "pull"] as const)(
+    "delivers a parked %s failure to its projection and lets hydration finish",
+    async failure => {
+      const error = new Error("parked projection failed");
+      const fail = () => {
+        throw error;
+      };
+      const snapshot =
+        failure === "seed"
+          ? {
+              get name() {
+                return fail();
+              }
+            }
+          : { name: "server" };
+      const patches = failure === "patch" ? { [Symbol.iterator]: fail } : [[["name"], "updated"]];
+      const [liveName, setLiveName] = coreSignal("client");
+      let pulls = 0;
+      startHydration({
+        t0: {
+          [Symbol.asyncIterator]() {
+            return {
+              next() {
+                switch (pulls++) {
+                  case 0:
+                    return { done: false, value: snapshot };
+                  case 1:
+                    return { done: false, value: patches };
+                  default:
+                    if (failure === "pull") fail();
+                    return { done: true };
+                }
+              }
+            };
+          }
+        }
+      });
+
+      let dispose!: () => void;
+      const store = createRoot(
+        stop => {
+          dispose = stop;
+          return createProjection<{ name: string }>(
+            draft => {
+              draft.name = liveName();
+            },
+            { name: "seed" },
+            failure === "seed" ? { seedLoadingValue: true } : undefined
+          );
+        },
+        { id: "t" }
+      );
+      try {
+        flush();
+        expect(store.name).toBe(failure === "seed" ? "seed" : "server");
+        const finished = vi.fn();
+        onHydrationEnd(finished);
+        stopHydration();
+        await Promise.resolve();
+        flush();
+        expect(finished).toHaveBeenCalledOnce();
+        let thrown: unknown;
+        try {
+          void store.name;
+        } catch (caught) {
+          thrown = caught;
+        }
+        expect(thrown).toBeInstanceOf(Error);
+        expect((thrown as Error).cause).toBe(error);
+
+        const pullsAtFailure = pulls;
+        setLiveName("recovered");
+        flush();
+        expect(store.name).toBe("recovered");
+        expect(pulls).toBe(pullsAtFailure);
+      } finally {
+        dispose();
+      }
+    }
+  );
 
   test("server+AI: deep nested patch application", async () => {
     const patches = [[["user", "profile", "bio"], "Updated"]];
