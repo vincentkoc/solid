@@ -198,6 +198,40 @@ describe("retries keep the reserved slot", () => {
     );
   });
 
+  test("retry resumes the suspended accessor at its own child id", () => {
+    createRoot(
+      dispose => {
+        try {
+          expect(createUniqueId()).toBe("0");
+          const ids: string[] = [];
+          let ready = false;
+          const hole = ssrScope(() => {
+            ids.push(createUniqueId());
+            return () => {
+              ids.push(createUniqueId());
+              return () => {
+                const id = createUniqueId();
+                ids.push(id);
+                if (!ready) throw new NotReadyError(Promise.resolve());
+                return id;
+              };
+            };
+          });
+          const sibling = ssrScope(() => createUniqueId());
+          expect(hole).toThrow(NotReadyError);
+          expect(sibling()).toBe("20");
+          ready = true;
+          expect(hole()).toBe("12");
+          expect(ids).toEqual(["10", "11", "12", "12"]);
+          expect(createUniqueId()).toBe("3");
+        } finally {
+          dispose();
+        }
+      },
+      { id: "" }
+    );
+  });
+
   test("a deferred hole re-run while another scope is swapped on the same owner", () => {
     // Retry order is the stream's, not source order: a deferred hole may be
     // re-run while an unrelated hole of the same owner is mid-evaluation.
