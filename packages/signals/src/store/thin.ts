@@ -618,7 +618,11 @@ GlobalQueue._storeEngine = {
   keys: keysOf,
   value: valueOf,
   sub: (t: Target) => subChains.get(t)?.values() ?? [],
-  view: (on: boolean) => void (writerView = on)
+  view(on: boolean) {
+    const previous = writerView;
+    writerView = on;
+    return previous;
+  }
 };
 /** The logical value of `key` in the reader's frame (ABSENT when not own). */
 function valueOf(t: Target, key: PropertyKey, mode = 0): any {

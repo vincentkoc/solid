@@ -1053,7 +1053,7 @@ export class GlobalQueue implements IQueue {
         keys(t: any): PropertyKey[];
         value(t: any, k: PropertyKey): any;
         sub(t: any): Iterable<any>;
-        view(on: boolean): void;
+        view(on: boolean): boolean;
       }
     | undefined;
   declare static _mark: ((node: Signal<any> | Computed<any>) => void) | undefined;

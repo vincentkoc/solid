@@ -106,11 +106,11 @@ export function storeMarks(t: StoreTarget, key: PropertyKey | undefined): Marked
         if (d.get === undefined) walk(d.value, fam);
       });
   }
-  e.view(true);
+  const previousView = e.view(true);
   try {
     walk((t as any).p, t._fam);
   } finally {
-    e.view(false);
+    e.view(previousView);
   }
   return found;
 }
