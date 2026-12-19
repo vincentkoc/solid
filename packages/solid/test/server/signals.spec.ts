@@ -534,6 +534,28 @@ describe("Server reconcile", () => {
     expect(target.b).toBeUndefined();
   });
 
+  test("a non-enumerable undefined source field does not keep an old value", () => {
+    const [state, set] = createStore({ x: 7 });
+    const source = Object.defineProperty({}, "x", { value: undefined });
+    set(draft => reconcile(source)(draft));
+    expect(Object.hasOwn(state, "x")).toBe(false);
+  });
+
+  test("a missing field read can revoke the source after returning undefined", () => {
+    const [state, set] = createStore({ x: 7 });
+    const source = Proxy.revocable(
+      {},
+      {
+        get(target, key, receiver) {
+          if (key === "x") source.revoke();
+          return Reflect.get(target, key, receiver);
+        }
+      }
+    );
+    set(draft => reconcile(source.proxy)(draft));
+    expect(Object.hasOwn(state, "x")).toBe(false);
+  });
+
   test("propagates a target getter failure on the second read of an undefined field", () => {
     const failure = new Error("second read");
     let reads = 0;
