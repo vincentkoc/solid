@@ -428,7 +428,7 @@ export function render(code, element, init, options = {}) {
   if ("_SOLID_DEV_") resetErrorHalt();
   if ("_SOLID_DEV_") enforceLoadingBoundary(true);
   let disposer;
-  registerDelegatedRoot(element);
+  registerDelegatedContainer(element);
   try {
     root(
       dispose => {
@@ -454,7 +454,7 @@ export function render(code, element, init, options = {}) {
     flush();
   } catch (err) {
     if (disposer) disposer();
-    unregisterDelegatedRoot(element);
+    unregisterDelegatedContainer(element);
     throw err;
   } finally {
     if ("_SOLID_DEV_") enforceLoadingBoundary(false);
@@ -462,7 +462,7 @@ export function render(code, element, init, options = {}) {
   return () => {
     if (!disposer) return;
     disposer();
-    unregisterDelegatedRoot(element);
+    unregisterDelegatedContainer(element);
     element.textContent = "";
     disposer = undefined;
   };
