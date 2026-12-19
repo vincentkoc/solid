@@ -210,6 +210,39 @@ describe("Projection basics", () => {
     expect(spy).toHaveBeenCalledTimes(2);
   });
 
+  type ReturnedRecord = { x: number; peer: number; ready?: boolean };
+
+  it.each([
+    ["value", (view: ReturnedRecord) => Math.min(2, view.x + 1)],
+    ["membership", (view: ReturnedRecord) => ("ready" in view ? 2 : 1)],
+    ["own keys", (view: ReturnedRecord) => (Reflect.ownKeys(view).includes("ready") ? 2 : 1)]
+  ] as const)("reads its own %s without subscribing to its return", (_, next) => {
+    let runs = 0;
+    const { view, enable, write, dispose } = createRoot(dispose => {
+      const [enabled, enable] = createSignal(false);
+      const [source, write] = createSignal(0);
+      const other = createProjection(() => ({ value: source() }));
+      const view: ReturnedRecord = createProjection<ReturnedRecord>(() => {
+        runs++;
+        const peer = other.value;
+        return enabled() ? { x: next(view), ready: true, peer } : { x: 0, peer };
+      });
+      return { view, enable, write, dispose };
+    });
+
+    try {
+      expect([view.x, view.peer, runs]).toEqual([0, 0, 1]);
+      enable(true);
+      flush();
+      expect([view.x, view.peer, runs]).toEqual([1, 0, 2]);
+      write(8);
+      flush();
+      expect([view.x, view.peer, runs]).toEqual([2, 8, 3]);
+    } finally {
+      dispose();
+    }
+  });
+
   it("should work for chained projections", () => {
     const [$x, setX] = createSignal(1);
 
