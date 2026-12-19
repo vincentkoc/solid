@@ -79,6 +79,7 @@ import {
   staleReader
 } from "../core/scheduler.js";
 import type { Computed, Signal } from "../core/types.js";
+import { createStoreTraversal } from "./traversal.js";
 import { storeOwners, type StoreFamily } from "./target.js";
 import { thinParents } from "./thinParents.js";
 import { signalHook } from "../core/identities.js";
@@ -2164,64 +2165,6 @@ function setProp(copy: any, raw: any, k: PropertyKey, v: any): void {
   else if (typeof k === "symbol" && !d.enumerable) return;
   else Object.defineProperty(copy, k, { ...d, value: v, configurable: true });
 }
-function createStoreTraversal() {
-  type Steps = Generator<OwnKey, void>;
-  type Frame = {
-    steps: Steps;
-    visit: (key: OwnKey) => void;
-    finish?: () => void;
-    parent?: Frame;
-  };
-  let depth = 0;
-  let stack: Frame | undefined;
-
-  function* steps(keys: OwnKey[], indexed: boolean): Steps {
-    if (indexed) {
-      for (let i = 0; i < keys.length; i++) yield keys[i];
-    } else {
-      for (const key of keys) yield key;
-    }
-  }
-
-  return (keys: OwnKey[], visit: (k: OwnKey) => void, finish?: () => void, indexed = false) => {
-    if (depth < 32) {
-      depth++;
-      try {
-        if (indexed) {
-          for (let i = 0; i < keys.length; i++) visit(keys[i]);
-        } else {
-          for (const key of keys) visit(key);
-        }
-        finish?.();
-      } finally {
-        depth--;
-      }
-      return;
-    }
-    const parent = stack;
-    stack = { steps: steps(keys, indexed), visit, finish, parent };
-    if (parent) return;
-    try {
-      while (stack) {
-        const current: Frame = stack;
-        const next = current.steps.next();
-        if (next.done) {
-          stack = current.parent;
-          current.finish?.();
-        } else current.visit(next.value);
-      }
-    } catch (cause) {
-      while (stack) {
-        try {
-          stack.steps.throw(cause);
-        } catch {}
-        stack = stack.parent;
-      }
-      throw cause;
-    }
-  };
-}
-
 function snapshotSlot(t: Target, key: PropertyKey): any {
   const node = t.n?.[key];
   let value;

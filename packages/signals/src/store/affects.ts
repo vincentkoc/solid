@@ -26,7 +26,8 @@ import { CONFIG_SLOT_NODE } from "../core/constants.js";
 import { GlobalQueue, releaseMarksHook } from "../core/scheduler.js";
 import type { Computed, Signal } from "../core/types.js";
 import { installAffectsHooks, type AffectsHooks } from "./hooks.js";
-import type { StoreTarget } from "./target.js";
+import { createStoreTraversal } from "./traversal.js";
+import type { StoreFamily, StoreTarget } from "./target.js";
 import { $THIN } from "./types.js";
 
 type Marked = Signal<any> | Computed<any>;
@@ -61,9 +62,25 @@ export function storeMarks(t: StoreTarget, key: PropertyKey | undefined): Marked
   if (key !== undefined) return (entry._scope.add(t.v), [node]);
   const found: Marked[] = [node];
   const visited = new Set<object>();
+  const each = createStoreTraversal();
+  function* linkedValues(
+    target: any,
+    input: any,
+    family: StoreFamily | null
+  ): Generator<[any, StoreFamily | null]> {
+    if (target?.c) for (const sub of e.sub(target)) yield [sub.p, family];
+    if (input) {
+      for (const key of e.keys(input)) {
+        const child = e.target(e.value(input, key), input._fam);
+        if (child !== undefined) yield [child.p, family];
+      }
+    } else if (target !== undefined && !target.c) {
+      for (const key of e.keys(target)) yield [e.value(target, key), target._fam ?? family];
+    }
+  }
   // Untracked by construction: raws and nodes, never traps; the writer's
   // view (a draft's or an optimistic family's guesses) is what is walked.
-  const walk = (v: any, fam: any): void => {
+  function walk(v: any, fam: StoreFamily | null) {
     let ct = e.target(v, fam);
     // Another store inside this family's value: the family's own view of
     // it is marked, never that store's data (#4914, A24 (4)).
@@ -80,21 +97,15 @@ export function storeMarks(t: StoreTarget, key: PropertyKey | undefined): Marked
         for (const k of Reflect.ownKeys(ct.n)) if (k !== $AFFECTS) found.push(ct.n[k as any]);
       if (ct.h !== null) for (const k of Reflect.ownKeys(ct.h)) found.push(ct.h[k as any]);
       if (ct.k !== null) found.push(ct.k);
-      if (ct.c) for (const st of e.sub(ct)) walk(st.p, fam);
     }
-    if (it)
-      for (const k of e.keys(it)) {
-        const ft = e.target(e.value(it, k), it._fam);
-        if (ft !== undefined) walk(ft.p, fam);
-      }
-    else if (ct !== undefined) {
-      if (!ct.c) for (const k of e.keys(ct)) walk(e.value(ct, k), ct._fam ?? fam);
-    } else
-      for (const k of Reflect.ownKeys(raw)) {
-        const d = Object.getOwnPropertyDescriptor(raw, k)!;
+    if (it || ct?.c) each(linkedValues(ct, it, fam), child => walk(child[0], child[1]));
+    else if (ct !== undefined) each(e.keys(ct), key => walk(e.value(ct, key), ct._fam ?? fam));
+    else
+      each(Reflect.ownKeys(raw), key => {
+        const d = Object.getOwnPropertyDescriptor(raw, key)!;
         if (d.get === undefined) walk(d.value, fam);
-      }
-  };
+      });
+  }
   e.view(true);
   try {
     walk((t as any).p, t._fam);

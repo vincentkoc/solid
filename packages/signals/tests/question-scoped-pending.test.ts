@@ -21,7 +21,7 @@
  * These supersede the A20/A21 mask pins. Scenario numbers reference the
  * question-scoped pending plan (Part 3).
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   action,
   affects,
@@ -778,6 +778,178 @@ describe("affects — captured proxies (#2882)", () => {
     flush();
     expect(isPending(() => tags.primary)).toBe(false);
   });
+
+  it("marks rows added when visiting a child breaks a store chain", () => {
+    const [base] = createStore<any[]>([[{ id: "A" }]]);
+    const [rows, setRows, dispose] = createRoot(
+      stop => [...createStore(() => base, [] as any[]), stop] as const
+    );
+    try {
+      flush();
+      void rows[0][0];
+      let armed = false;
+      const trigger = new Proxy(
+        {},
+        {
+          ownKeys(target) {
+            if (armed) {
+              armed = false;
+              setRows(draft => {
+                draft.push({ leaf: { value: 2 } });
+              });
+              flush();
+            }
+            return Reflect.ownKeys(target);
+          }
+        }
+      );
+      setRows(draft => {
+        draft[0].push(trigger);
+      });
+      flush();
+      armed = true;
+      affects(rows);
+      const leaf = rows[1].leaf;
+      expect(isPending(() => leaf.value)).toBe(true);
+    } finally {
+      flush();
+      dispose();
+    }
+  });
+
+  it("marks and releases a captured leaf in a deeply nested plain store", async () => {
+    type Entry = { child?: Entry; value?: number };
+    let root: Entry = { value: 3 };
+    for (let i = 0; i < 12_000; i++) root = { child: root };
+    const [store] = createStore(root);
+    let leaf = store;
+    while (leaf.child) leaf = leaf.child;
+    const log: boolean[] = [];
+    const dispose = createRoot(stop => {
+      createRenderEffect(
+        () => isPending(() => leaf.value),
+        pending => {
+          log.push(pending);
+        }
+      );
+      return stop;
+    });
+    let settle!: () => void;
+    const gate = new Promise<void>(resolve => {
+      settle = resolve;
+    });
+    const mark = action(function* () {
+      affects(store);
+      yield gate;
+    });
+    try {
+      flush();
+      const done = mark();
+      flush();
+      settle();
+      await done;
+      flush();
+      expect(log).toEqual([false, true, false]);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("finishes each raw child before inspecting the next property", async () => {
+    const log: string[] = [];
+    const tail = Symbol("tail");
+    const child = new Proxy(
+      {
+        get hidden() {
+          throw new Error("accessor invoked");
+        }
+      },
+      {
+        ownKeys(target) {
+          log.push("child keys");
+          return Reflect.ownKeys(target);
+        },
+        getOwnPropertyDescriptor(target, key) {
+          if (key === "hidden") log.push("hidden");
+          return Reflect.getOwnPropertyDescriptor(target, key);
+        }
+      }
+    );
+    const parent = new Proxy(
+      { first: child, [tail]: 1 },
+      {
+        ownKeys(target) {
+          log.push("parent keys");
+          return Reflect.ownKeys(target);
+        },
+        getOwnPropertyDescriptor(target, key) {
+          if (key === "first" || key === tail) log.push(key === tail ? "tail" : "first");
+          return Reflect.getOwnPropertyDescriptor(target, key);
+        }
+      }
+    );
+    const [store] = createStore({ parent });
+    await action(function* () {
+      affects(store);
+    })();
+    expect(log).toEqual(["parent keys", "first", "child keys", "hidden", "tail"]);
+  });
+
+  it.each(["complete", "reject", "invalid"])(
+    "preserves deep key iterator semantics on %s",
+    async mode => {
+      const failure = new Error("cannot enumerate child");
+      const leaf = new Proxy(
+        {},
+        {
+          ownKeys() {
+            if (mode === "reject") throw failure;
+            return [];
+          }
+        }
+      );
+      const parent = { leaf };
+      let root: object = parent;
+      for (let i = 0; i < 40; i++) root = { child: root };
+      const [store] = createStore(root);
+      const original = Reflect.ownKeys;
+      let nextReads = 0;
+      let closed = 0;
+      const inspect = vi.spyOn(Reflect, "ownKeys").mockImplementation(target => {
+        const keys = original(target);
+        if (target === parent) {
+          Object.defineProperty(keys, Symbol.iterator, {
+            value() {
+              const items = keys.values();
+              return {
+                get next() {
+                  if (++nextReads > 1) throw new Error("next looked up twice");
+                  return () => (mode === "invalid" ? 1 : items.next());
+                },
+                return() {
+                  closed++;
+                  throw new Error("iterator cleanup failed");
+                }
+              };
+            }
+          });
+        }
+        return keys;
+      });
+      try {
+        const mark = action(function* () {
+          affects(store);
+        });
+        if (mode === "complete") await mark();
+        if (mode === "reject") await expect(mark()).rejects.toBe(failure);
+        if (mode === "invalid") await expect(mark()).rejects.toThrow(TypeError);
+        expect(nextReads).toBe(1);
+        expect(closed).toBe(mode === "reject" ? 1 : 0);
+      } finally {
+        inspect.mockRestore();
+      }
+    }
+  );
 
   it("affects(plain store) covers an untouched symbol-keyed grandchild", async () => {
     const meta = Symbol("meta");
