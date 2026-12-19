@@ -733,6 +733,10 @@ export function setProperty(node, name, value) {
     !(name === "value" && value != null && node.nodeName === "SELECT" && !node.length)
   )
     return;
+  writeProperty(node, name, value, node.nodeName);
+}
+
+function writeProperty(node, name, value, nodeName) {
   // Stateful DOM properties (DOMWithState) route through here in hydratable
   // builds so the claim pass adopts pre-hydration user state instead of
   // clobbering it (#3182). <select value> remembers the value and
@@ -741,7 +745,6 @@ export function setProperty(node, name, value) {
   // instead of stringifying (#2957). Checkbox/radio inputs need the value
   // attribute removed to restore their default submission value of "on".
   // Non-hydratable inline bindings still coalesce nullish values to "".
-  const nodeName = node.nodeName;
   if ("_SOLID_DEV_") checkStatefulWrite(node, name, value);
   if (name === "value" && nodeName === "SELECT") writeSelectValue(node, value);
   else if (
@@ -3148,20 +3151,7 @@ function assignProp(node, prop, value, prev, skipRef, nodeName) {
       !(prop === "value" && value != null && nodeName === "SELECT" && !node.length)
     )
       return value; // TODO IS this correct?
-    if ("_SOLID_DEV_") checkStatefulWrite(node, prop, value);
-    if (prop === "value" && nodeName === "SELECT") writeSelectValue(node, value);
-    else if (
-      (prop === "value" || prop === "defaultValue") &&
-      (nodeName === "INPUT" || nodeName === "TEXTAREA")
-    ) {
-      // Text controls clear nullish values rather than stringifying them (#2957);
-      // checkbox/radio inputs drop the attribute so they submit "on".
-      if (value == null && /^(checkbox|radio)$/.test(node.type)) node.removeAttribute("value");
-      else node[prop] = value ?? "";
-    } else node[prop] = value;
-    if ("_SOLID_DEV_") recordStatefulWrite(node, prop, value);
-    // The claim contract is in plain names: `prop:href` re-claims as `href`.
-    reclaimAttribute(node, prop);
+    writeProperty(node, prop, value, nodeName);
   } else {
     const ns = namespaceEnd && Namespaces[prop.slice(0, namespaceEnd - 1)];
     if (ns) setAttributeNS(node, ns, prop, value);
