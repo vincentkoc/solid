@@ -198,12 +198,9 @@ function provisionalVerdict(c: Computed<any>, notFinal: boolean): void {
  * only through quiet flights. */
 function quietPending(el: Computed<any>): boolean {
   const x = el._x;
-  if (!x) return false;
-  if (x._pendingSources) {
-    for (const source of x._pendingSources) if (!source._x?._reask) return false;
-    return true;
-  }
-  return x._reask;
+  if (!x?._pendingSources) return !!x?._reask;
+  for (const source of x._pendingSources) if (!source._x?._reask) return false;
+  return true;
 }
 
 /** `isPending` of a held node with a committed value (F-9, D-23): a flight
@@ -217,7 +214,8 @@ function heldNotFinal(owner: Computed<any>): unknown {
     owner._pendingValue !== NOT_PENDING &&
     !latestActive &&
     !owner._x!._reask &&
-    (owner._x!._shownError ||
+    (owner._config & CONFIG_STAGED_ERROR ||
+      owner._x!._shownError ||
       !owner._equals ||
       !owner._equals(owner._value as any, owner._pendingValue as any))
   );
