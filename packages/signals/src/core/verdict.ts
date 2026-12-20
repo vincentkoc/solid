@@ -61,6 +61,7 @@ import {
   strictRead,
   strictReadActive,
   tracking,
+  throwShown,
   unflushedValue,
   verdict
 } from "./core.js";
@@ -572,6 +573,7 @@ function verdictValue(el: Signal<any> | Computed<any>, c: Computed<any> | null):
       }
       if (c) markLateLinker(c);
     }
+    throwShown(el);
     if (__TEST__) shadowActual(SLOT_C);
     return el._value;
   }

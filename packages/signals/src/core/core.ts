@@ -2125,10 +2125,11 @@ function bornOfLaneRerun(c: Computed<any>): unknown {
 
 /** A reader served the screen reads a shown error until its replacement
  * commits (D-41). */
-function throwShown(el: Signal<any> | Computed<any>): undefined {
-  if (el._x?._shownError) {
-    if (__DEV__) noteThrownRead(el, el._x._shownError);
-    throw el._x._shownError;
+export function throwShown(el: Signal<any> | Computed<any>): undefined {
+  const error = el._x?._shownError;
+  if (error) {
+    if (__DEV__) noteThrownRead(el, error);
+    throw error;
   }
 }
 

@@ -226,10 +226,10 @@ export function currentSeat(): Seat | null {
  * none, 1 `isPending`, 2 `latest` (2 wins — `latest` inside `isPending`
  * is `latest`'s value). */
 export function postureOf(c: Computed<any> | null, window: number): number {
-  if (c === null) return window ? (window === 2 ? POSTURE_VL : POSTURE_VP) : POSTURE_U;
+  if (window) return window === 2 ? POSTURE_VL : POSTURE_VP;
+  if (c === null) return POSTURE_U;
   if (c._config & CONFIG_CHILDREN_FORBIDDEN) return POSTURE_F;
   if (c._config & CONFIG_AUTHORITATIVE) return POSTURE_A;
-  if (window) return window === 2 ? POSTURE_VL : POSTURE_VP;
   // A pass's posture is its own reads in that pass (D-25): the sticky
   // CONFIG_VERDICT is not a posture (S-50). A plain read of a node this pass
   // also read ahead takes the V rows: `seat.probed`.
@@ -705,14 +705,14 @@ export function slot(
       // value and a late re-run. `isPending`: the screen.
       if (latest) {
         if (running) return pred("Vl2", stagedSlot, seam, flushTransaction);
-        return pred("Vl3", SLOT_C);
+        return pred("Vl3", screen);
       }
       // A node born staged has no screen (D-22, D-23: no answer, no verdict):
       // the probe's read does what a read does — the staging, and the owner
       // joins.
       if (uninit)
         return pred("Vp2", stagedSlot, running ? seam : tr ? MARK_W : 0, flushTransaction);
-      return pred("Vp1", SLOT_C, running ? seam : tr ? MARK_W : 0, flushTransaction);
+      return pred("Vp1", screen, running ? seam : tr ? MARK_W : 0, flushTransaction);
     }
     if (pending) {
       if (uninit) return pred(latest ? "Vl4" : "Vp2", SLOT_NR); // f0: loading, not pending
@@ -722,10 +722,10 @@ export function slot(
       if (latest && staged)
         return running
           ? pred("Vl4'", stagedSlot, seamFlight, flushTransaction)
-          : pred("Vl4'", SLOT_C); // outside a flush: an unflushed write (F-10), as Vl3
+          : pred("Vl4'", screen); // outside a flush: an unflushed write (F-10), as Vl3
       // f: below the async nothing newer exists — the seam's verdict
       // (`pendingVerdict`).
-      return pred(latest ? "Vl4" : "Vp1", SLOT_C, seamFlight, flushTransaction);
+      return pred(latest ? "Vl4" : "Vp1", staged ? screen : SLOT_C, seamFlight, flushTransaction);
     }
     if (errored) return pred(latest ? "Vl4" : "Vp1", SLOT_E);
     return pred(latest ? "Vl4" : "Vp1", SLOT_C);

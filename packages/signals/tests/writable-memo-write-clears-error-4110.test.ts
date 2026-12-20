@@ -10,12 +10,19 @@ import { afterEach, expect, it } from "vitest";
 import {
   action,
   createEffect,
+  createMemo,
   createErrorBoundary,
   createRenderEffect,
   createRoot,
   createSignal,
   flush,
+  getOwner,
+  isPending,
+  latest,
+  onSettled,
   resetErrorHalt,
+  runWithOwner,
+  until,
   untrack
 } from "../src/index.js";
 
@@ -38,6 +45,15 @@ const read = (f: () => unknown) => {
     return "throws:" + message(e);
   }
 };
+
+function thrown(get: () => unknown) {
+  try {
+    get();
+  } catch (error) {
+    return error;
+  }
+  throw new Error("expected the getter to throw");
+}
 
 it("a write clears an error the derivation left behind", () => {
   const seen: unknown[] = [];
@@ -87,23 +103,86 @@ it("a write of the last good value still recovers the memo", () => {
 
 // The error stays the display until the write commits (D-41): a read between
 // the write and its flush still throws instead of tearing to the old value.
-it("a read before the write's flush still throws the error", () => {
-  const { value, setValue, setFailing } = createRoot(() => {
+it("a read before the write's flush still throws the error", async () => {
+  const cause = new Error("boom");
+  let saved: ReturnType<typeof getOwner> = null;
+  const { value, setValue, setFailing, dispose } = createRoot(dispose => {
+    onSettled(() => {
+      saved = getOwner();
+    });
     const [failing, setFailing] = createSignal(false);
     const [value, setValue] = createSignal(() => {
-      if (failing()) throw new Error("boom");
+      if (failing()) throw cause;
       return 1;
     });
     createEffect(value, { effect: () => {}, error: () => {} });
-    return { value, setValue, setFailing };
+    return { value, setValue, setFailing, dispose };
   });
+  try {
+    flush();
+    expect(saved).not.toBeNull();
+    setFailing(true);
+    flush();
+    const answer = thrown(() => latest(value));
+    expect(answer).toHaveProperty("cause", cause);
+    setValue(2);
+    expect(thrown(value)).toBe(answer);
+    expect(thrown(() => latest(value))).toBe(answer);
+    expect(thrown(() => runWithOwner(saved, () => latest(value)))).toBe(answer);
+    const rejection = expect(until(() => untrack(() => latest(value)))).rejects.toBe(cause);
+    flush();
+    await rejection;
+    expect(value()).toBe(2);
+    expect(latest(value)).toBe(2);
+  } finally {
+    dispose();
+    flush();
+  }
+});
+
+it("a pending probe stops at the displayed error until recovery flushes (D-23, D-41)", async () => {
+  const gate = deferred();
+  const [failing, fail] = createSignal(false);
+  const [other, writeOther] = createSignal(0);
+  const cause = new Error("displayed error");
+  const { value, write, dispose } = createRoot(dispose => {
+    const [value, write] = createSignal(() => {
+      if (failing()) throw cause;
+      return 1;
+    });
+    createEffect(value, { effect: () => {}, error: () => {} });
+    return { value, write, dispose };
+  });
+  const probe = () =>
+    isPending(() => {
+      value();
+      other();
+    });
+
   flush();
-  setFailing(true);
+  fail(true);
   flush();
-  setValue(2);
-  expect(read(value)).toBe("throws:boom");
-  flush();
-  expect(value()).toBe(2);
+  const done = action(function* () {
+    writeOther(1);
+    yield gate.promise;
+  })();
+  try {
+    flush();
+    expect(isPending(other)).toBe(true);
+    expect(probe()).toBe(false);
+    write(2);
+    expect(probe()).toBe(false);
+    flush();
+    expect(probe()).toBe(true);
+  } finally {
+    gate.resolve();
+    try {
+      await done;
+    } finally {
+      dispose();
+      flush();
+    }
+  }
 });
 
 it("a write held by an action shows the error until the action commits", async () => {
