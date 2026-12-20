@@ -2346,6 +2346,7 @@ export function setSignal<T>(el: Signal<T> | Computed<T>, v: T | ((prev: T) => T
   }
 
   const currentValue = el._pendingValue === NOT_PENDING ? el._value : (el._pendingValue as T);
+  const stagedError = el._config & CONFIG_STAGED_ERROR;
 
   if (isFunction(v)) v = (v as (prev: T) => T)(currentValue);
 
@@ -2362,8 +2363,9 @@ export function setSignal<T>(el: Signal<T> | Computed<T>, v: T | ((prev: T) => T
   // the netting folds away.
   const custom = observeFlightHook ? el._equals !== isEqual : null;
   const valueChanged =
-    !!((el as Computed<T>)._statusFlags & STATUS_UNINITIALIZED) ||
-    !!el._x?._shownError ||
+    stagedError ||
+    (el as Computed<T>)._statusFlags & STATUS_UNINITIALIZED ||
+    el._x?._shownError ||
     (custom === false ? currentValue !== v : !isSame(el, currentValue, v));
   if (!valueChanged) return v;
 

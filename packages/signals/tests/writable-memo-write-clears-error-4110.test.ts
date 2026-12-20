@@ -338,3 +338,118 @@ it("holds a staged failure without comparing it to the last good value (D-41)", 
     }
   }
 });
+
+it("accepts a manual proposal over a held failure with custom equality (D-8, D-41)", async () => {
+  type Row = { id?: number };
+  const initial: Row = { id: 1 };
+  const proposal: Row = {};
+  const cause = new Error("held derivation");
+  const compared: Row[] = [];
+  const [failing, fail] = createSignal(false);
+  const { value, write, dispose } = createRoot(dispose => {
+    const [value, write] = createSignal<Row>(
+      previous => {
+        if (!failing()) return initial;
+        if (previous === proposal) return proposal;
+        throw cause;
+      },
+      {
+        equals(previous, next) {
+          compared.push(previous, next);
+          return previous.id === next.id;
+        }
+      }
+    );
+    return { value, write, dispose };
+  });
+  const gate = deferred();
+  flush();
+  const done = action(function* () {
+    fail(true);
+    yield gate.promise;
+  })();
+  try {
+    flush();
+    const status = thrown(() => latest(value));
+    expect((status as { cause: unknown }).cause).toBe(cause);
+    compared.length = 0;
+    expect(write(proposal)).toBe(proposal);
+    expect(compared).toHaveLength(2);
+    expect(compared[0]).toBe(initial);
+    expect(compared[1]).toBe(proposal);
+    flush();
+    expect(latest(value)).toBe(proposal);
+    expect(value()).toBe(initial);
+    gate.resolve();
+    await done;
+    flush();
+    expect(value()).toBe(proposal);
+  } finally {
+    gate.resolve();
+    try {
+      await done;
+    } finally {
+      dispose();
+      flush();
+    }
+  }
+});
+
+it("keeps the outer writable proposal when its updater replaces a held error (D-8, D-41)", async () => {
+  type Row = { id?: number };
+  const initial: Row = { id: 1 };
+  const inner: Row = { id: 2 };
+  const outer: Row = {};
+  const cause = new Error("held derivation");
+  const gate = deferred();
+  const compared: Row[] = [];
+  const [failing, fail] = createSignal(false);
+  const { value, write, dispose } = createRoot(dispose => {
+    const [value, write] = createSignal<Row>(
+      () => {
+        if (failing()) throw cause;
+        return initial;
+      },
+      {
+        equals(a, b) {
+          compared.push(a, b);
+          return a.id === b.id;
+        }
+      }
+    );
+    return { value, write, dispose };
+  });
+  flush();
+  const done = action(function* () {
+    fail(true);
+    yield gate.promise;
+    compared.length = 0;
+    expect(
+      write(() => {
+        write(inner);
+        return outer;
+      })
+    ).toBe(outer);
+    expect(compared).toHaveLength(4);
+    expect(compared[0]).toBe(initial);
+    expect(compared[1]).toBe(inner);
+    expect(compared[2]).toBe(initial);
+    expect(compared[3]).toBe(outer);
+  })();
+  try {
+    flush();
+    expect((thrown(() => latest(value)) as { cause: unknown }).cause).toBe(cause);
+    gate.resolve();
+    await done;
+    flush();
+    expect(value()).toBe(outer);
+  } finally {
+    gate.resolve();
+    try {
+      await done;
+    } finally {
+      dispose();
+      flush();
+    }
+  }
+});
