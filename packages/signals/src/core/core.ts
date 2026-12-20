@@ -572,7 +572,8 @@ export function recompute(el: Computed<any>, create: boolean = false): void {
       const prevInFlight = el._x?._inFlight;
       const fnResult = el._fn(value);
       const isAsyncResult = isObject(fnResult);
-      const selfRegistered = el._x?._inFlight !== prevInFlight;
+      // Allocating the extension changes an absent flight from undefined to null (D-42).
+      const selfRegistered = el._x?._inFlight != prevInFlight;
       // Dev: a body that returned after a read threw into it caught the throw,
       // unless it returned the flight the throw became (D-42).
       if (__DEV__) checkCaughtRead(el, selfRegistered ? el._x!._inFlight : fnResult);
