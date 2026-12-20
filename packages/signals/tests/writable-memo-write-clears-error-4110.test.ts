@@ -289,3 +289,52 @@ it("a write after a staged error in the same action lands as a value", async () 
   dispose();
   flush();
 });
+
+it("holds a staged failure without comparing it to the last good value (D-41)", async () => {
+  type Row = { id?: number };
+  const initial: Row = {};
+  const cause = new Error("held failure");
+  let comparisons = 0;
+  const [failing, fail] = createSignal(false);
+  const { value, dispose } = createRoot(dispose => {
+    const [value] = createSignal<Row>(
+      () => {
+        if (failing()) throw cause;
+        return initial;
+      },
+      {
+        equals(a, b) {
+          comparisons++;
+          return a.id === b.id;
+        }
+      }
+    );
+    return { value, dispose };
+  });
+  const gate = deferred();
+  flush();
+  const before = comparisons;
+  const done = action(function* () {
+    fail(true);
+    yield gate.promise;
+  })();
+  try {
+    flush();
+    expect(value()).toBe(initial);
+    const status = thrown(() => latest(value));
+    expect((status as { cause: unknown }).cause).toBe(cause);
+    expect(comparisons).toBe(before);
+    gate.resolve();
+    await done;
+    flush();
+    expect(thrown(value)).toBe(status);
+  } finally {
+    gate.resolve();
+    try {
+      await done;
+    } finally {
+      dispose();
+      flush();
+    }
+  }
+});

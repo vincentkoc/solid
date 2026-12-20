@@ -1164,10 +1164,7 @@ export class GlobalQueue implements IQueue {
         // Already held: the pass that re-staged it joined its transaction,
         // which is `t` (or merged into it). Lane work is the lane's (a
         // pending mark propagated onto it queued it here too).
-        if (
-          !(n._config & (CONFIG_HELD | CONFIG_OVERRIDE)) &&
-          (n._x === null || n._x._transaction === null || !n._x._transaction._lane)
-        ) {
+        if (!(n._config & (CONFIG_HELD | CONFIG_OVERRIDE)) && !n._x?._transaction?._lane) {
           // A loading source — pending with nothing staged and no committed
           // value (A16, A19 exc. 1: uninitialized is loading, not pending)
           // that is not an observer — is nobody's frame: not held. Its
@@ -1176,19 +1173,20 @@ export class GlobalQueue implements IQueue {
           // stale stamp was the bridge that entangled unrelated updates
           // with a never-resolving flight). Its observers are held and
           // wait on its flight (`blocked`).
-          if (
-            n._pendingValue === NOT_PENDING &&
-            (n as Computed<any>)._statusFlags & STATUS_UNINITIALIZED &&
-            (n as any)._type !== EFFECT_RENDER
-          )
-            continue;
+          if (n._pendingValue === NOT_PENDING) {
+            if (
+              (n as Computed<any>)._statusFlags & STATUS_UNINITIALIZED &&
+              (n as any)._type !== EFFECT_RENDER
+            )
+              continue;
+          }
           // A34 (2): a tick whose writes net to the committed value made no
           // proposal (`setShow(false); setShow(true)` on a committed true) —
           // not staged, not held, pends nothing; a later write to it is
           // plain mainline. (A node already held stays held when written
           // back: A34 (1).)
-          if (
-            n._pendingValue !== NOT_PENDING &&
+          else if (
+            !(n._config & CONFIG_STAGED_ERROR) &&
             !((n as Computed<any>)._statusFlags & (STATUS_PENDING | STATUS_UNINITIALIZED)) &&
             !hasParkedFrame(n._x) &&
             // A recovery to the last good value is a change of answer
