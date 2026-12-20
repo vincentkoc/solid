@@ -1024,8 +1024,25 @@ describe("Server utilities", () => {
     expect(action(fn)).toBe(fn);
   });
 
-  test("onSettled is no-op", () => {
-    expect(() => onSettled(() => {})).not.toThrow();
+  test.each(["r", ""])("onSettled reserves a child ID under prefix %j", async id => {
+    const callback = vi.fn();
+    onSettled(callback);
+    const [first, next, dispose] = createRoot(
+      stop => {
+        const first = createUniqueId();
+        onSettled(callback);
+        return [first, createUniqueId(), stop] as const;
+      },
+      { id }
+    );
+
+    flush();
+    await Promise.resolve();
+    dispose();
+    await Promise.resolve();
+
+    expect([first, next]).toEqual([`${id}0`, `${id}2`]);
+    expect(callback).not.toHaveBeenCalled();
   });
 
   test("getObserver returns null when not in computation", () => {
