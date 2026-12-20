@@ -1694,8 +1694,7 @@ export function markUnflushedStaged(): void {
 /** A write is visible from the flush that carries it (F-10): outside a flush
  * a staged node serves its committed value. Promoted writes are exempt. */
 export function unflushedValue(el: Signal<any> | Computed<any>): unknown {
-  if (globalQueue._running || el._pendingValue === NOT_PENDING || el._config & CONFIG_PROMOTED)
-    return NOT_PENDING;
+  if (globalQueue._running || el._config & CONFIG_PROMOTED) return NOT_PENDING;
   // A held node was flushed and parked: not unflushed unless rewritten since,
   // then the flushed staging is what the world sees until the next flush.
   if (el._config & CONFIG_HELD) return el._x!._flushedAt === clock ? el._x!._flushed : NOT_PENDING;
@@ -2159,14 +2158,15 @@ export function serve(el: Signal<any> | Computed<any>, c: Computed<any> | null):
     }
     throw new NotReadyError(null);
   }
-  const u = c && unflushedStaged ? unflushedValue(el) : NOT_PENDING;
+  const committed = readerSeesCommitted(el, c);
+  const u = !committed && unflushedStaged ? unflushedValue(el) : NOT_PENDING;
   if (u !== NOT_PENDING) {
     markLateLinker(c!);
     if (__TEST__) shadowActual(el._config & CONFIG_HELD ? SLOT_P : SLOT_C);
     return u;
   }
   if (
-    readerSeesCommitted(el, c) ||
+    committed ||
     (observeFlightHook &&
       c!._config & CONFIG_VERDICT &&
       !((el as Computed<any>)._statusFlags & STATUS_UNINITIALIZED) &&

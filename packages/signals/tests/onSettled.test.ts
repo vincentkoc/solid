@@ -1,12 +1,16 @@
 import {
+  action,
   createEffect,
   createMemo,
   createRoot,
   createSignal,
   flush,
+  getOwner,
+  latest,
   onCleanup,
   onSettled,
-  resetErrorHalt
+  resetErrorHalt,
+  runWithOwner
 } from "../src/index.js";
 
 afterEach(() => flush());
@@ -246,4 +250,37 @@ it("should call cleanup on re-run after async settles", async () => {
   flush();
   // Now callback runs
   expect(effect).toHaveBeenCalledWith("done");
+});
+
+it("an onSettled owner keeps the displayed value across unflushed rewrites (D-29)", async () => {
+  const [input, setInput] = createSignal(1);
+  let frame: ReturnType<typeof getOwner> = null;
+  const { read, write, dispose } = createRoot(dispose => {
+    onSettled(() => {
+      frame = getOwner();
+    });
+    const [read, write] = createSignal(() => input());
+    return { read, write, dispose };
+  });
+  flush();
+  const gate = Promise.withResolvers<void>();
+  const done = action(function* () {
+    setInput(3);
+    yield gate.promise;
+  })();
+
+  try {
+    flush();
+    expect(frame).not.toBeNull();
+    for (const value of [2, 5]) {
+      write(value);
+      expect(runWithOwner(frame, read)).toBe(1);
+      expect(runWithOwner(frame, () => latest(read))).toBe(3);
+    }
+  } finally {
+    gate.resolve();
+    await done;
+    flush();
+    dispose();
+  }
 });
