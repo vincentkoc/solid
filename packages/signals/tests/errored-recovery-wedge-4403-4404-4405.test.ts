@@ -210,3 +210,60 @@ it("#4405: a second action recovering the chain after a remounting landing recov
     app.dispose();
   }
 });
+
+it("reveals a latest reader reset before its action settles (S-53)", async () => {
+  const gate = Promise.withResolvers<void>();
+  let retry!: () => void;
+  let canRecover = false;
+  let shown: string | undefined;
+  let child: number | undefined;
+  const [value, setValue] = createSignal(0);
+  const dispose = createRoot(stop => {
+    const data = createMemo(() => {
+      const n = value();
+      if (n === 1 && !canRecover) throw new Error("unavailable");
+      return n;
+    });
+    const boundary = createErrorBoundary(
+      () => {
+        createRenderEffect(
+          () => latest(data),
+          n => void (child = n)
+        );
+        return "content";
+      },
+      (_, reset) => {
+        retry = reset;
+        return "error";
+      }
+    );
+    createRenderEffect(boundary, s => void (shown = s));
+    return stop;
+  });
+  let work: Promise<unknown> | undefined;
+  try {
+    flush();
+    expect([shown, child]).toEqual(["content", 0]);
+    work = action(function* () {
+      setValue(1);
+      yield gate.promise;
+    })();
+    flush();
+    expect([shown, child]).toEqual(["error", 0]);
+    canRecover = true;
+    retry();
+    flush();
+    expect([shown, child]).toEqual(["content", 1]);
+    gate.resolve();
+    await work;
+    flush();
+    expect([shown, child]).toEqual(["content", 1]);
+  } finally {
+    gate.resolve();
+    try {
+      await work;
+    } finally {
+      dispose();
+    }
+  }
+});

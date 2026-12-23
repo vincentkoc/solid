@@ -434,15 +434,13 @@ export function prune(b: Boundary, pass?: true | Computed<any>): number {
         if (pass && pass !== true) break;
         continue;
       }
+      const child = b._error && r !== b._tree;
+      const ahead = child && r._flags & REACTIVE_LANE_READ;
       const held =
+        !ahead &&
         (s !== b._tree || b._armed) &&
         (s._config & (CONFIG_HELD | CONFIG_OVERRIDE)) === CONFIG_HELD;
-      if (
-        pass &&
-        b._error &&
-        r !== b._tree &&
-        (held || (flushTransaction?._open && !passLane && !(r._flags & REACTIVE_LANE_READ)))
-      ) {
+      if (pass && child && !ahead && (held || (flushTransaction?._open && !passLane))) {
         if (pass !== true) break;
         // Only the recovering hold can stage this reader's content (F-1, D-41).
         if (!held || txOf(s) === flushTransaction) staged++;
