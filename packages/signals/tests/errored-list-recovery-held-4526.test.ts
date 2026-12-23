@@ -108,6 +108,27 @@ it("#4526: an errored list's held recovery keeps the error until its frame revea
   dispose();
 });
 
+function countMapSteps(run: () => void): number {
+  const proto = Map.prototype as any;
+  const iterate = proto[Symbol.iterator];
+  let steps = 0;
+  proto[Symbol.iterator] = function (this: Map<unknown, unknown>) {
+    const it = iterate.call(this);
+    return {
+      next: () => (steps++, it.next()),
+      [Symbol.iterator]() {
+        return this;
+      }
+    };
+  };
+  try {
+    run();
+    return steps;
+  } finally {
+    proto[Symbol.iterator] = iterate;
+  }
+}
+
 it.each([false, true])(
   "clears recovering boundary readers in linear work (held: %s)",
   async held => {
@@ -139,20 +160,8 @@ it.each([false, true])(
     expect(shown).toBe("err");
     const gate = Promise.withResolvers<void>();
     let recovery: Promise<unknown> | undefined;
-    const proto = Map.prototype as any;
-    const iterate = proto[Symbol.iterator];
-    let steps = 0;
-    proto[Symbol.iterator] = function (this: Map<unknown, unknown>) {
-      const it = iterate.call(this);
-      return {
-        next: () => (steps++, it.next()),
-        [Symbol.iterator]() {
-          return this;
-        }
-      };
-    };
     try {
-      try {
+      const steps = countMapSteps(() => {
         if (held) {
           recovery = action(function* () {
             setBad(false);
@@ -160,9 +169,7 @@ it.each([false, true])(
           })();
         } else setBad(false);
         flush();
-      } finally {
-        proto[Symbol.iterator] = iterate;
-      }
+      });
       expect(shown).toBe(held ? "err" : "ok");
       expect(steps).toBeLessThan(4 * N);
       gate.resolve();
@@ -179,3 +186,60 @@ it.each([false, true])(
     }
   }
 );
+
+it("keeps the fallback while a different group of readers is still held", async () => {
+  const N = 128;
+  const gate = Promise.withResolvers<void>();
+  const [first, setFirst] = createSignal(false);
+  const [second, setSecond] = createSignal(false);
+  let shown: unknown;
+  let recovery: Promise<unknown> | undefined;
+  const dispose = createRoot(stop => {
+    const readers = [first, second].map(source =>
+      createMemo(() => {
+        if (source()) throw new Error("unavailable");
+        return 1;
+      })
+    );
+    const output = createErrorBoundary(
+      () => {
+        for (const read of readers) for (let i = 0; i < N; i++) createRenderEffect(read, () => {});
+        return "content";
+      },
+      () => "error"
+    );
+    createRenderEffect(output, value => void (shown = value));
+    return stop;
+  });
+  try {
+    flush();
+    setFirst(true);
+    flush();
+    setSecond(true);
+    flush();
+    expect(shown).toBe("error");
+    recovery = action(function* () {
+      setFirst(false);
+      yield gate.promise;
+    })();
+    flush();
+    expect(shown).toBe("error");
+    const steps = countMapSteps(() => {
+      setSecond(false);
+      flush();
+    });
+    expect(shown).toBe("error");
+    expect(steps).toBeLessThan(4 * N);
+    gate.resolve();
+    await recovery;
+    flush();
+    expect(shown).toBe("content");
+  } finally {
+    gate.resolve();
+    try {
+      await recovery;
+    } finally {
+      dispose();
+    }
+  }
+});

@@ -443,6 +443,7 @@ export function prune(b: Boundary, pass?: true | Computed<any>): number {
         r !== b._tree &&
         (held || (flushTransaction?._open && !passLane && !(r._flags & REACTIVE_LANE_READ)))
       ) {
+        if (pass !== true) break;
         // Only the recovering hold can stage this reader's content (F-1, D-41).
         if (!held || txOf(s) === flushTransaction) staged++;
         continue;
@@ -800,7 +801,7 @@ function createBoundary<T>(
       // otherwise that successful answer is parked in the input's hold.
       if (laneStageHook && b._error) {
         if (b._fallback && self._config & CONFIG_OVERRIDE) b._lane ??= txOf(self);
-        if (b._lane !== null) {
+        if (b._lane) {
           setPassLane(b._lane);
           self._flags |= REACTIVE_LANE_READ;
           b._lane = null;
@@ -965,7 +966,7 @@ function fallback<T>(b: Boundary): T {
   // The swap a display-ahead re-arm asked for: this pass is the lane's — a
   // lane read by construction (REACTIVE_LANE_READ: `recompute`'s tail keeps
   // the pass in the lane).
-  if (b._lane !== null) {
+  if (b._lane) {
     if (__TEST__) shadowSwapSeat(out, b._lane);
     setPassLane(b._lane);
     out._flags |= REACTIVE_LANE_READ;
@@ -998,10 +999,9 @@ function fallback<T>(b: Boundary): T {
   // held). (Lazy also releases it when its one reader, the output, stops
   // reading it: where `drop` below disposes it, or with the commit of a held
   // swap.)
-  if (b._fb === null)
-    b._fb = runWithOwner(out._parent, () =>
-      computed(() => b._show(b), { id: out.id, lazy: 1 as any })
-    )!;
+  b._fb ??= runWithOwner(out._parent, () =>
+    computed(() => b._show(b), { id: out.id, lazy: 1 as any })
+  )!;
   // The swap is structure (#3540): what the fallback reads ahead — a
   // verdict (`latest()`), a lane — is the fallback's display-ahead, not the
   // swap's: the output's pass stays where it was (F-6 stays inside the
