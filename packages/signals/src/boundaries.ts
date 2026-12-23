@@ -29,6 +29,7 @@ import {
   CONFIG_REDERIVE,
   CONFIG_STAGED_ERROR,
   CONFIG_FRAME,
+  NewSet,
   CONFIG_HELD,
   CONFIG_OVERRIDE,
   CONFIG_VERDICT,
@@ -160,7 +161,7 @@ export function setRevealHooks(h: RevealHooks): void {
 export type { Boundary };
 
 /** Boundaries with readers to sweep (or an arm to resolve) at the seam. */
-const collecting = new Set<Boundary>();
+const collecting = new NewSet<Boundary>();
 
 const boundaryOf = (node: Owner): Boundary | undefined =>
   node._context[BOUNDARY] as Boundary | undefined;
@@ -353,7 +354,7 @@ function hiddenBy(r: Computed<any>, seen?: Set<Computed<any>>): Boundary | undef
     s = r._subs;
   if (seen || r._config & CONFIG_REDERIVE)
     for (
-      seen ||= new Set(), h = (r as any)._type != EFFECT_RENDER;
+      seen ||= new NewSet(), h = (r as any)._type != EFFECT_RENDER;
       s && (h = seen.size == seen.add(s._sub).size || hiddenBy(s._sub, seen));
     )
       s = s._nextSub;
@@ -378,7 +379,7 @@ function heldRun(node: Computed<any>): boolean {
     b._output!._config & (laneStageHook ? CONFIG_HELD | CONFIG_OVERRIDE : CONFIG_HELD)
   )
     return false;
-  (b._runs ??= new Set()).add(node);
+  (b._runs ??= new NewSet()).add(node);
   return true;
 }
 
@@ -416,7 +417,7 @@ function caughtBelow(b: Boundary, r: Computed<any>, s: Computed<any>): boolean {
  * size, not its paths. */
 function reads(n: Computed<any>, s: Computed<any>, seen?: Set<any>): any {
   for (let l = n._deps, h; l; l = l._nextDep)
-    if ((h = l._dep) === s || ((seen ||= new Set()).size < seen.add(h).size && reads(h, s, seen)))
+    if ((h = l._dep) === s || ((seen ||= new NewSet()).size < seen.add(h).size && reads(h, s, seen)))
       return 1;
 }
 
@@ -674,7 +675,7 @@ function arm(b: Boundary): void {
  * names a signal — nothing to re-run). */
 function reset(b: Boundary): void {
   // A snapshot: a source failing again is caught — and re-added — mid-walk.
-  for (const r of new Set(b._readers.values()))
+  for (const r of new NewSet(b._readers.values()))
     if (r._fn !== undefined && !(r._flags & REACTIVE_DISPOSED)) recompute(r);
   schedule();
 }
