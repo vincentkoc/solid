@@ -417,7 +417,10 @@ function caughtBelow(b: Boundary, r: Computed<any>, s: Computed<any>): boolean {
  * size, not its paths. */
 function reads(n: Computed<any>, s: Computed<any>, seen?: Set<any>): any {
   for (let l = n._deps, h; l; l = l._nextDep)
-    if ((h = l._dep) === s || ((seen ||= new NewSet()).size < seen.add(h).size && reads(h, s, seen)))
+    if (
+      (h = l._dep) === s ||
+      ((seen ||= new NewSet()).size < seen.add(h).size && reads(h, s, seen))
+    )
       return 1;
 }
 

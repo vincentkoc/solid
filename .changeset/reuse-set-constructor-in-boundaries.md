@@ -2,4 +2,4 @@
 "@solidjs/signals": patch
 ---
 
-Reduce the size of bundles that use reactive boundaries by reusing the signals runtime’s Set constructor binding.
+Reduce the minified size of bundles that use reactive boundaries by reusing the signals runtime’s Set constructor binding.
