@@ -186,7 +186,7 @@ const freshAbove = (b: Boundary | null): boolean =>
 
 /** The nearest error boundary at or above `b`, if any. */
 const erroredOf = (b: Boundary | null | undefined): Boundary | null | undefined =>
-  b && b._type !== STATUS_ERROR ? erroredOf(b._parent) : b;
+  b && !b._error ? erroredOf(b._parent) : b;
 
 /** The statuses that keep reader `r` of `b`: pending, `b`'s own — for an error
  * boundary, only when no inner error boundary handles `r`'s errors (D-38, F-12)
@@ -200,7 +200,7 @@ const erroredOf = (b: Boundary | null | undefined): Boundary | null | undefined 
 const keeps = (b: Boundary, r: Computed<any>): number =>
   STATUS_PENDING |
   ((
-    b._type === STATUS_ERROR
+    b._error
       ? erroredOf(r._context?.[BOUNDARY] as Boundary | undefined) === b
       : r._context?.[BOUNDARY] === b && behindError(b._parent)
   )
@@ -217,7 +217,7 @@ function record(b: Boundary, node: Computed<any>, source = node): void {
  * (a no-op while the output's own pass is running — its post-check
  * decides). */
 function caught(b: Boundary, node: Computed<any>, error?: unknown, source = node): void {
-  if (b._type === STATUS_ERROR) {
+  if (b._error) {
     // The error's source is the retry target, but the reader's selected
     // outcome owns publication. Do not lose a latest/optimistic lane when
     // converting its error into fallback content.
@@ -275,8 +275,9 @@ function flip(b: Boundary): void {
 }
 
 export function redraw(b: Boundary): void {
-  if (b._output !== null && !(b._output._flags & (REACTIVE_DISPOSED | REACTIVE_ZOMBIE))) {
-    enqueueSub(b._output);
+  const output = b._output;
+  if (output && !(output._flags & (REACTIVE_DISPOSED | REACTIVE_ZOMBIE))) {
+    enqueueSub(output);
     schedule();
   }
 }
@@ -290,28 +291,10 @@ function catchStatus(
   error?: unknown
 ): boolean | typeof CAUGHT_REARMED {
   if (flags === 0) {
-    // A status cleared. Judged by the node's status now, against each
-    // boundary's own rule (`prune`'s mask) — the error path clears pending
-    // first and the node is still errored then. The last reader a fallback
-    // waited on settling re-derives the output now, in the same heap (a
-    // held reader's landing has joined its transaction, so the content
-    // lands with its run, not a round after). Others still waiting: nothing
-    // on screen changes, the fallback stays as it is. `node` here is an
-    // effect reporting its own status. An error boundary records an effect
-    // only while it is errored, and a staged error keeps STATUS_ERROR on a
-    // node that had it (`stageError`), so `prune`'s CONFIG_STAGED_ERROR case
-    // cannot reach this path (#4364). "Last" is judged as the seam would
-    // (`prune`): readers the same held pass disposed — a list re-mapped
-    // under its parked pass drops the rows that read the error — are gone,
-    // and left for the seam, they revealed the stale content outside the
-    // hold (#4526).
+    // A held recovery keeps its reader until the frame that carries it can show (F-1, D-41).
     if (collecting.size)
       for (let b: Boundary | null | undefined = boundaryOf(node); b; b = b._parent)
-        if (
-          !((b._readers.get(node)?._statusFlags as number) & keeps(b, node)) &&
-          b._readers.delete(node) &&
-          !prune(b, 0)
-        ) {
+        if (b._readers.has(node) && ((b._error && flushTransaction) || !prune(b, node))) {
           if (b._fallback) redraw(b);
           if (revealHooks && b._reveal !== null) revealHooks._changed(b._reveal);
         }
@@ -432,11 +415,10 @@ function reads(n: Computed<any>, s: Computed<any>, seen?: Set<any>): any {
  * stays the display (D-41), unless a loading boundary under the error one
  * catches it (`caughtBelow`, #4627).
  *
- * `pass` 0: a reader clearing asks whether it was the last (`catchStatus`).
- * The first kept reader ends the walk, so a recovery of N readers walks
- * each once (#4526). */
-export function prune(b: Boundary, pass?: boolean | 0): number {
-  const mask = b._type | STATUS_PENDING;
+ * A clearing reader asks whether it was the last. Stop at the first other
+ * unready reader so clearing a group costs one walk (#4526). */
+export function prune(b: Boundary, pass?: true | Computed<any>): number {
+  let staged = 0;
   for (const [r, s] of b._readers) {
     if (!((r._flags | s._flags) & REACTIVE_DISPOSED)) {
       const k = keeps(b, r);
@@ -445,17 +427,27 @@ export function prune(b: Boundary, pass?: boolean | 0): number {
       // not its source's settling, is its answer (F-9, #4568).
       if (
         ((r._statusFlags & k || (s._statusFlags & k && reads(r, s))) &&
-          !(mask & STATUS_ERROR && caughtBelow(b, r, s))) ||
-        (mask & STATUS_ERROR && s._config & CONFIG_STAGED_ERROR) ||
+          !(b._error && caughtBelow(b, r, s))) ||
+        (b._error && s._config & CONFIG_STAGED_ERROR) ||
         (r._config & CONFIG_VERDICT && r._flags & REACTIVE_IN_HEAP)
       ) {
-        if (pass === 0) break;
+        if (pass && pass !== true) break;
         continue;
       }
-      if (
+      const held =
         (s !== b._tree || b._armed) &&
-        (s._config & (CONFIG_HELD | CONFIG_OVERRIDE)) === CONFIG_HELD
+        (s._config & (CONFIG_HELD | CONFIG_OVERRIDE)) === CONFIG_HELD;
+      if (
+        pass &&
+        b._error &&
+        r !== b._tree &&
+        (held || (flushTransaction?._open && !passLane && !(r._flags & REACTIVE_LANE_READ)))
       ) {
+        // Only the recovering hold can stage this reader's content (F-1, D-41).
+        if (!held || txOf(s) === flushTransaction) staged++;
+        continue;
+      }
+      if (held && (b._error || pass !== r)) {
         // Landed, held: the content is that transaction's — the output's
         // pass enters it and the reveal lands with the reader's run. The
         // seam, past its park decision, waits for the commit instead. (A
@@ -467,13 +459,13 @@ export function prune(b: Boundary, pass?: boolean | 0): number {
         // answer landing in the same hold replaces it there — the content
         // reveals with the commit, and nothing ever shows the superseded
         // error (D-41, #4527).
-        if (!pass || !b._initialized) continue;
+        if (pass !== true || !b._initialized) continue;
         joinFuture(txOf(s));
       }
     }
     b._readers.delete(r);
   }
-  return b._readers.size;
+  return b._readers.size - staged;
 }
 
 /** Reveal order: a slot is ready when its content can show — it has shown
@@ -806,7 +798,7 @@ function createBoundary<T>(
       // Reading the retained tree need not read the leaf that recovered.
       // Keep the ahead swap's lane for recovery as well as for the fallback;
       // otherwise that successful answer is parked in the input's hold.
-      if (laneStageHook && b._type === STATUS_ERROR) {
+      if (laneStageHook && b._error) {
         if (b._fallback && self._config & CONFIG_OVERRIDE) b._lane ??= txOf(self);
         if (b._lane !== null) {
           setPassLane(b._lane);
@@ -851,7 +843,7 @@ function createBoundary<T>(
         link(tree, self);
         if (status & type) {
           if (isCollecting(b)) {
-            caught(b, tree, undefined);
+            caught(b, tree);
             return fallback(b);
           }
           // Forwarded: a loading boundary showing content keeps it and
@@ -913,7 +905,8 @@ function createBoundary<T>(
       // (#4856).
       if (isCollecting(b)) {
         if (tree._statusFlags & type & STATUS_PENDING) caught(b, tree);
-        if (b._readers.size !== 0) return shown && passLane ? value : fallback(b);
+        if (b._error ? prune(b, true) : b._readers.size)
+          return shown && passLane ? value : fallback(b);
       }
       b._initialized = true;
       // Observe: the fallback stops showing (a hide before its commit means
@@ -943,7 +936,7 @@ function createBoundary<T>(
         }
       };
       if (fb !== null)
-        b._output!._value !== fb._value ? drop() : globalQueue.enqueue(EFFECT_RENDER, drop);
+        self._value !== fb._value ? drop() : globalQueue.enqueue(EFFECT_RENDER, drop);
       release(b);
       // Shown: the slot leaves its reveal order (a later re-arm gates nobody
       // else; the frontier moves on).
